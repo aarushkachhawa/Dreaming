@@ -24,6 +24,54 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-11-29** — `2026-11-29-black-sun.html`: a
+  hundred-and-sixteenth technique, and the archive's first total solar
+  eclipse. Last night the earth's shadow rose over the sea at dusk. Tonight
+  the moon's shadow, eighty kilometres wide, comes over a desert at noon. The
+  corona is not painted: it is the sun's outer atmosphere laid along a
+  potential magnetic field with a source surface, a sum of multipoles out to
+  the eighth order whose field lines are forced radial at 2.5 solar radii.
+  Solved in the plane of the sky, the field lines are the contours of a flux
+  function, so every pixel knows which line it sits on; from every point the
+  line is traced both ways on the GPU. Lines that come back down are closed
+  loops holding dense gas, stacked into helmet streamers; lines that reach the
+  source surface are open, and their density follows the expansion factor of
+  their flux tube (Wang-Sheeley): low over the poles, where coronal holes are
+  combed into plumes, and very high beside the current sheet above each
+  helmet, which is the bright stalk running straight out. Brightness falls
+  with height as Baumbach's K and F corona; each field line gets its own
+  slightly different density, so the light lies in hairs along the field;
+  three nearby fields are added along the line of sight. Solar minimum is
+  nearly a dipole (long equatorial streamers, polar brushes), maximum a
+  tangle of high orders. The moon's edge carries a profile of mountains and
+  valleys a thousandth of the sun's radius deep, and the visible photosphere
+  is integrated exactly along rays from the moon's centre past that profile,
+  limb-darkened, in sixty-four sectors: in the last seconds the light comes
+  only through the valleys, Baily's beads, then the diamond ring, each source
+  scattered in the eye at the strength of the CIE veiling-glare formula with a
+  faint ciliary star. Then the pink chromosphere and prominences, which a big
+  moon hides by mid-totality and uncovers again at third contact. The sky is
+  recomputed along every line of sight: the air it crosses, out to three
+  hundred kilometres, is located on the ground, and the eclipse is worked out
+  again from there, since moving across the ground shifts the moon against
+  the sun by parallax (about half a thousandth of a solar radius per
+  kilometre). So the umbra is an oval stretched long under a low sun, it comes
+  in as a dark wall, and in totality the zenith goes deep blue while the whole
+  horizon glows orange with light from air outside the shadow, reddened by
+  the long way back. Venus, Mercury, Jupiter and the bright stars come out at
+  the brightness they always have. Partial phases are watched through eclipse
+  glasses (an orange crescent on black); the glasses come off for the beads.
+  The eye adapts, slowly, across a factor of a million. Five eclipses: solar
+  minimum over a desert plateau; the declining years of a cycle from a
+  mountain pass; solar maximum low over the steppe; near the edge of the
+  path, with a short totality and long beads; the rising cycle from a ship at
+  sea. Partial phases run fast, the last half-minute and all of totality in
+  real time, and the view pulls back mid-totality to show the horizon. Drag
+  to look around, wheel or Z (or double-click) to zoom, left and right for
+  earlier and later, A to let the eye wander again, N for another eclipse, F
+  to hurry, H to hide the text, space to pause. Open the file directly in a
+  browser (it needs WebGL 2).
+
 - **2026-11-28** — `2026-11-28-rising-shadow.html`: a
   hundred-and-fifteenth technique, and the archive's first sky computed by
   atmospheric scattering. Last night the eye rested on a wet pane a few

@@ -1,0 +1,762 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Black Sun</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#020306; height:100%; width:100%; }
+  canvas { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
+  canvas:active { cursor:grabbing; }
+  #hud { position:fixed; top:14px; left:16px; color:#eef0f4; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.9), 0 0 2px rgba(0,0,0,0.8);
+    pointer-events:none; user-select:none; max-width:calc(100% - 32px); }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#eef0f4; opacity:.7; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #nogl { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#ccd; font-family:'Courier New', monospace; }
+  @media (max-width:640px){ #hud{ font-size:11px; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"></div>
+<div id="hint">drag &mdash; look around&nbsp;&nbsp;|&nbsp;&nbsp;wheel / Z &mdash; zoom&nbsp;&nbsp;|&nbsp;&nbsp;&larr; &rarr; &mdash; earlier / later&nbsp;&nbsp;|&nbsp;&nbsp;A &mdash; let the eye wander again&nbsp;&nbsp;|&nbsp;&nbsp;N &mdash; another eclipse&nbsp;&nbsp;|&nbsp;&nbsp;F &mdash; hurry&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; pause</div>
+<div id="nogl">this piece needs WebGL 2</div>
+<script>
+(function(){
+"use strict";
+// Black sun. A total eclipse, from the last crescent to the first, with nothing in it painted.
+//
+// THE CORONA is the sun's outer atmosphere, a millionth as bright as its face, and it is shaped by
+// the sun's magnetic field. Here the field is a potential field with a source surface: a sum of
+// multipoles (dipole, quadrupole, ... eighth order) whose field lines are forced to run radially
+// at 2.5 solar radii, the height past which the solar wind drags them open. It is solved in the
+// plane of the sky, where the field lines are exactly the contour lines of a flux function, so
+// every pixel knows which field line it sits on. From every point the line is traced both ways.
+// If both ends come back down to the sun it is closed: a loop that traps hot gas and stays dense,
+// and many of them stacked make a helmet streamer. If one end reaches the source surface it is
+// open; its density follows the expansion factor of its flux tube (how much faster than the
+// distance the tube widens on the way up, the Wang-Sheeley measure), small over the poles, where
+// coronal holes let the wind go and the corona is dark and combed into plumes, and huge beside
+// the current sheet above every helmet, where the field reverses: that is the bright stalk of
+// the streamer, running straight out for many radii. Brightness falls with height as Baumbach's
+// K and F corona do. Fine structure is the flux function itself: each field line gets its own
+// slightly different density, so the light lies in hairs along the field. Three such fields,
+// slightly different, are added along the line of sight, as the corona is a three-dimensional
+// thing seen flat. Solar minimum is nearly a pure dipole: long equatorial streamers and polar
+// brushes. Maximum is a tangle of high orders: streamers all round, a ragged starfish.
+//
+// THE MOON'S EDGE is not a circle. Its limb carries mountains and valleys a few kilometres high,
+// a thousandth of the sun's radius, and in the last seconds before totality the sun shines
+// through the valleys only: Baily's beads, then one bead, the diamond ring. The light from each
+// part of the crescent is integrated exactly (limb-darkened photosphere, out along rays from the
+// moon's centre past its profile) and scattered in the eye as glare. Then the pink chromosphere
+// flashes, a few thousand kilometres thick, and the prominences stand on it.
+//
+// THE SKY goes dark because the air overhead is in the moon's shadow, but air far away is not.
+// For every line of sight, the air it crosses at a few heights is found on the ground, and the
+// eclipse is recomputed for that place: moving across the ground shifts the moon against the sun
+// by parallax, about half a thousandth of the sun's radius per kilometre, so the umbra is a moving
+// oval eighty kilometres wide. The shadow comes in from one horizon as a dark wall, and in
+// totality the whole horizon glows orange-yellow with light from outside the shadow, while the
+// zenith goes deep blue. Venus and the bright stars come out at the brightness they always have.
+// The eye adapts, slowly, to a scene that has lost 99.9999 per cent of its light.
+const cv=document.getElementById('c');
+const hud=document.getElementById('hud'), hint=document.getElementById('hint');
+const QS=new URLSearchParams(location.search);
+const gl=cv.getContext('webgl2',{antialias:false,alpha:false,premultipliedAlpha:false,preserveDrawingBuffer:QS.has('shot')});
+if(!gl){ document.getElementById('nogl').style.display='flex'; return; }
+const PI=Math.PI, TAU=PI*2, DEG=PI/180;
+const clamp=(x,a,b)=>x<a?a:(x>b?b:x);
+const smooth=(a,b,x)=>{ const t=clamp((x-a)/(b-a),0,1); return t*t*(3-2*t); };
+function rng(seed){ let s=seed>>>0||1; return ()=>{ s^=s<<13; s>>>=0; s^=s>>>17; s^=s<<5; s>>>=0; return s/4294967296; }; }
+const nrm=v=>{ const l=Math.hypot(v[0],v[1],v[2]); return [v[0]/l,v[1]/l,v[2]/l]; };
+const cross=(a,b)=>[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]];
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const dirAE=(az,el)=>[Math.sin(az)*Math.cos(el),Math.sin(el),-Math.cos(az)*Math.cos(el)];
+
+// ---------- units ----------
+// Lengths on the sky are in solar radii (Rs); brightness in millionths of the sun's central
+// surface brightness (MSB), the unit coronal photometry uses: the photosphere's centre is 1e6.
+const SUN_ANG=0.004652;                 // the sun's angular radius, radians
+const KPAR=1/(384400*SUN_ANG);          // parallax: Rs of moon shift per km moved on the ground
+const RSS=2.5;                          // source surface
+const RMAXC=14;                         // the corona texture reaches 14 Rs
+const DAY=8;                            // blue sky, MSB
+const GL_K=2e-3;                         // glare in the eye: CIE veiling glare, 10 E / theta^2, is about 3e-3 F / d^2 in these units
+const LIMB_U=0.6;
+const FFULL=PI*1e6*(1-LIMB_U/3);
+
+// ---------- eclipses ----------
+// el, az: the sun's height and bearing. RM: the moon's apparent radius over the sun's. b: how far
+// from the central line (in Rs of the moon's offset at mid-eclipse). v: Rs per second.
+const ECL=[
+  { name:'solar minimum, from a desert plateau at noon', cyc:'min', el:38, az:182, RM:1.045, b:0.010, v:5.0e-4, path:-12, land:[0,0.004,0.024], seed:11 },
+  { name:'the declining years of a cycle, from a mountain pass', cyc:'dec', el:30, az:136, RM:1.036, b:0.012, v:5.2e-4, path:24, land:[1,0.006,0.06], seed:23 },
+  { name:'solar maximum, low over the steppe in late afternoon', cyc:'max', el:14, az:252, RM:1.055, b:0.008, v:5.6e-4, path:-35, land:[2,0.002,0.009], seed:37 },
+  { name:'near the edge of the path: a short totality and long beads', cyc:'rise', el:27, az:204, RM:1.024, b:0.0205, v:4.8e-4, path:8, land:[1,0.004,0.035], seed:41 },
+  { name:'the rising cycle, from the deck of a ship at sea', cyc:'rise', el:23, az:118, RM:1.040, b:0.005, v:5.3e-4, path:50, land:[3,0,0], seed:53 },
+];
+let ecI=QS.has('ec')?(+QS.get('ec'))%ECL.length:0;
+let EC=null;
+
+// ---------- GL helpers ----------
+const VS=`#version 300 es
+in vec2 aP; void main(){ gl_Position=vec4(aP,0.,1.); }`;
+function sh(type,src){ const s=gl.createShader(type); gl.shaderSource(s,src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){ console.error(gl.getShaderInfoLog(s)); throw new Error(gl.getShaderInfoLog(s)); } return s; }
+function prog(fs){ const p=gl.createProgram(); gl.attachShader(p,sh(gl.VERTEX_SHADER,VS)); gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));
+  gl.bindAttribLocation(p,0,'aP'); gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u={}; const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS);
+  for(let i=0;i<n;i++){ const a=gl.getActiveUniform(p,i); const nm=a.name.replace(/\[0\]$/,''); u[nm]=gl.getUniformLocation(p,a.name); }
+  return {p,u}; }
+const vao=gl.createVertexArray(); gl.bindVertexArray(vao);
+const vb=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,vb);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+const hasCBF=!!gl.getExtension('EXT_color_buffer_float');
+const hasHBF=!!gl.getExtension('EXT_color_buffer_half_float');
+gl.getExtension('OES_texture_float_linear');
+
+// the magnetic field, shared by both corona passes. Term n is c_n F_n(r) sin(n(theta - phi_n)),
+// stored as (a,b) = c(cos n phi, sin n phi); F_n = r^-n + r^n RSS^-2n makes the field radial at RSS.
+const FIELD=`
+uniform vec4 uMP[24];
+uniform float uRP[8];
+const float RSS=${RSS.toFixed(3)};
+// flux function: field lines are its contours
+float Aval(int L,float r,float th){
+  float rr=min(r,RSS), ir=1./rr, rin=1., rpn=1.;
+  float c1=cos(th), s1=sin(th), cn=1., sn=0., A=0.;
+  for(int n=1;n<=8;n++){
+    rin*=ir; rpn*=rr;
+    float t=cn*c1-sn*s1; sn=sn*c1+cn*s1; cn=t;
+    vec4 m=uMP[L*8+n-1];
+    A+=(rin+rpn*uRP[n-1])*(m.x*sn-m.y*cn);
+  }
+  return A;
+}
+vec2 Bc(int L,vec2 p){
+  float r=length(p), c1=p.x/r, s1=p.y/r;
+  float rr=min(r,RSS), ir=1./rr, rin=1., rpn=1., cn=1., sn=0., Br=0., Bt=0.;
+  for(int n=1;n<=8;n++){
+    rin*=ir; rpn*=rr;
+    float t=cn*c1-sn*s1; sn=sn*c1+cn*s1; cn=t;
+    vec4 m=uMP[L*8+n-1]; float fn=float(n);
+    float F=rin+rpn*uRP[n-1], Fp=fn*ir*(rpn*uRP[n-1]-rin);
+    Br+=fn*F*(m.x*cn+m.y*sn);
+    Bt-=Fp*(m.x*sn-m.y*cn);
+  }
+  Br*=ir;
+  if(r>RSS){ Br*=RSS/r; Bt=0.; }
+  return vec2(Br*c1-Bt*s1, Br*s1+Bt*c1);
+}`;
+
+// pass 1: topology. For each point under the source surface, trace the field line both ways.
+const FS_TOPO=`#version 300 es
+precision highp float;
+${FIELD}
+uniform vec2 uRes;
+out vec4 o;
+float topo(int L,vec2 p0){
+  int e[2]; float be[2]; float maxr=length(p0);
+  for(int s=0;s<2;s++){
+    float dir=s==0?1.:-1.; vec2 p=p0; int en=0; float b=0.;
+    for(int i=0;i<300;i++){
+      float r=length(p);
+      if(r<1.){ en=1; b=length(Bc(L,p/r)); break; }
+      if(r>=RSS){ en=2; b=length(Bc(L,p*(RSS*0.9995/r))); break; }
+      maxr=max(maxr,r);
+      float ds=0.005+0.016*(r-1.);
+      vec2 b1=Bc(L,p); vec2 k1=dir*b1/(length(b1)+1e-7);
+      vec2 b2=Bc(L,p+k1*ds*0.5); vec2 k2=dir*b2/(length(b2)+1e-7);
+      p+=k2*ds;
+    }
+    e[s]=en; be[s]=b;
+  }
+  if(e[0]!=2&&e[1]!=2){
+    // closed: dense, and denser where loops are big (the body of a helmet)
+    return 1.25*(0.8+0.55*smoothstep(1.12,RSS*0.96,maxr));
+  }
+  float f=40.;
+  if(e[0]==1) f=be[0]/(be[1]*RSS+1e-6);
+  else if(e[1]==1) f=be[1]/(be[0]*RSS+1e-6);
+  // open: density rises with the flux tube's expansion factor
+  return 0.12+2.9*(1.-exp(-max(f-1.,0.)/7.));
+}
+void main(){
+  float th=gl_FragCoord.x/uRes.x*6.2831853;
+  float r=1.+(RSS-1.)*gl_FragCoord.y/uRes.y;
+  vec2 p=r*vec2(cos(th),sin(th));
+  o=vec4(topo(0,p),topo(1,p),topo(2,p),3.)/3.;   // stored over 3 so bytes can hold it
+}`;
+
+// pass 2: the corona's brightness, in polar coordinates (theta, log r)
+const FS_COR=`#version 300 es
+precision highp float;
+${FIELD}
+uniform vec2 uRes;
+uniform sampler2D uTopo;
+uniform vec3 uW, uFreq;
+uniform float uMul, uEnc, uSeed;
+out vec4 o;
+float h1(float n){ return fract(sin(n*0.1271+uSeed)*43758.5453); }
+float vn(float x){ float i=floor(x), f=fract(x); f=f*f*(3.-2.*f); return mix(h1(i),h1(i+1.),f); }
+float h2(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233))+uSeed)*43758.5453); }
+float vn2(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
+void main(){
+  float th=gl_FragCoord.x/uRes.x*6.2831853;
+  float lr=gl_FragCoord.y/uRes.y*log(${RMAXC.toFixed(1)}), r=exp(lr), rr=min(r,RSS);
+  vec3 S=3.*texture(uTopo,vec2(th/6.2831853,(rr-1.)/(RSS-1.))).rgb;
+  float sum=0.;
+  for(int L=0;L<3;L++){
+    float x=Aval(L,r,th)*uFreq[L]+float(L)*37.1;
+    float a=vn(x), b=vn(x*2.71+11.3), c=vn(x*7.3+5.1);
+    float fib=0.22+1.55*(0.55*a*a+0.3*b*b+0.15*c);
+    fib=mix(0.8,fib,0.45+0.55*smoothstep(1.05,1.9,r));      // loops low down are packed too close to tell apart
+    fib*=0.65+0.7*vn2(vec2(x*0.37,lr*2.6+float(L)*5.));     // rays fade in and out along their length
+    sum+=uW[L]*S[L]*fib;
+  }
+  // hairs at a finer scale than the field model resolves, radial in the outer corona
+  sum*=0.8+0.4*vn(th*420.)*smoothstep(1.4,3.,r)+0.2*(1.-smoothstep(1.4,3.,r));
+  float K=(1.425*pow(r,-7.)+2.565*pow(r,-17.)+0.035*pow(r,-2.5))*uMul;
+  float F=0.03*pow(r,-2.5);
+  float v=K*sum+F;
+  o=uEnc>0.5?vec4((log2(v)+20.)/26.,0.,0.,1.):vec4(v,0.,0.,1.);
+}`;
+
+const FS_MAIN=`#version 300 es
+precision highp float;
+uniform vec2 uRes; uniform vec3 uCF,uCR,uCU; uniform float uTanV;
+uniform vec3 uSD,uSE,uSN; uniform float uPA;
+uniform vec2 uM; uniform float uRM;
+uniform highp sampler2D uLimb; uniform sampler2D uCor;
+uniform vec4 uSrc[64]; uniform int uNsrc;
+uniform float uExp, uDay, uFloc, uFloor, uK, uEnc, uFade, uTime, uFilt;
+uniform vec4 uObj[48]; uniform int uNobj;
+uniform vec4 uProm[8]; uniform int uNprom;
+uniform vec4 uLand;
+out vec4 o;
+const float PI=3.14159265, SA=${SUN_ANG}, GLK=${GL_K};
+float h1(float n){ return fract(sin(n)*43758.5453); }
+float vn(float x){ float i=floor(x), f=fract(x); f=f*f*(3.-2.*f); return mix(h1(i),h1(i+1.),f); }
+float h2(vec2 p){ return fract(sin(dot(p,vec2(12.9898,78.233)))*43758.5453); }
+float vn2(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
+float fbm2(vec2 p){ float s=0., a=0.5; for(int i=0;i<4;i++){ s+=a*vn2(p); p=p*2.03+vec2(1.7,9.2); a*=0.5; } return s; }
+float fbm1(float x){ float s=0., a=0.5; for(int i=0;i<5;i++){ s+=a*vn(x); x=x*2.1+3.7; a*=0.5; } return s; }
+float lum(vec3 c){ return dot(c,vec3(0.2126,0.7152,0.0722)); }
+// the moon's limb: mountains and valleys, in Rs
+float limbH(float psi){
+  float x=fract(psi/(2.*PI))*4096.-0.5; float i=floor(x); float f=x-i;
+  int a=int(mod(i,4096.)), b=int(mod(i+1.,4096.));
+  return mix(texelFetch(uLimb,ivec2(a,0),0).r,texelFetch(uLimb,ivec2(b,0),0).r,f);
+}
+// fraction of a uniform solar disc (radius 1) left uncovered by a disc of radius R at distance d
+float visFrac(float d,float R){
+  if(d>=1.+R) return 1.;
+  if(d<=R-1.) return 0.;
+  if(d<=1.-R) return 1.-R*R;
+  float a=acos(clamp((d*d+1.-R*R)/(2.*d),-1.,1.)), b=acos(clamp((d*d+R*R-1.)/(2.*d*R),-1.,1.));
+  float k=sqrt(max(0.,(-d+1.+R)*(d+1.-R)*(d-1.+R)*(d+1.+R)));
+  return max(0.,1.-(a+R*R*b-0.5*k)/PI);
+}
+float horizonEl(float az){
+  float t=uLand.x;
+  if(t>2.5) return -0.0006;
+  float n=fbm1(az*7.+uLand.w);
+  if(t<0.5) return uLand.y+uLand.z*smoothstep(0.5,0.58,n)*(0.75+0.25*vn(az*40.));      // mesas
+  if(t<1.5) return uLand.y+uLand.z*pow(n,1.6)*1.4;                                     // ridges
+  return uLand.y+uLand.z*n;                                                            // steppe
+}
+float nearEl(float az){
+  if(uLand.x>2.5) return -1.;
+  return uLand.y*0.4+uLand.z*0.45*pow(fbm1(az*16.+uLand.w*2.3),2.)-0.002;
+}
+const vec3 BLUE=vec3(0.58,1.0,1.95);
+vec3 skyL(vec3 d){
+  // march out along the line of sight; the air at each distance scatters light toward us in
+  // proportion to its density and to how much of the sun it can see from where it is, and that
+  // light is dimmed (more in the blue) on its way back. Normalised so that a fully lit sky has the
+  // brightness of a plain blue sky in that direction.
+  float e=max(asin(clamp(d.y,-1.,1.)),0.003);
+  vec2 g=normalize(vec2(d.x,d.z)+1e-6);
+  vec3 g3=vec3(g.x,0.,g.y);
+  vec2 gp=vec2(dot(g3,uSE),dot(g3,uSN));
+  vec3 num=vec3(0.), den=vec3(0.), tau=vec3(0.); float sd=0.;
+  const vec3 SIG=vec3(0.0065,0.0125,0.028);          // extinction per km at sea level, red/green/blue
+  float s0=0.;
+  for(int i=0;i<10;i++){
+    float s1=0.6*pow(2.,float(i));                    // 0.6 ... 307 km
+    float s=0.5*(s0+s1), ds=s1-s0; s0=s1;
+    float z=s*sin(e)+s*s/12740.;
+    float rho=exp(-z/7.5);
+    vec3 dt=SIG*rho*ds;
+    vec3 w=SIG*rho*ds*exp(-tau-0.5*dt);
+    tau+=dt;
+    vec2 me=uM-uK*s*cos(e)*gp;
+    float f=visFrac(length(me),uRM);
+    num+=w*f; den+=w; sd+=w.g*f*s;
+  }
+  vec3 L=num/den;
+  // the far air is lit by sunlight that came to it, and then to us, low through the air: redder
+  float dbar=clamp(sd/max(num.g,1e-12),0.,400.);
+  L*=exp(-(SIG-SIG.r)*dbar*0.7*(1.-uFloc));
+  float base=uDay*(0.55+1.1*pow(1.-e/1.5708,4.));
+  float gam=acos(clamp(dot(d,uSD),-1.,1.));
+  float aure=uDay*(5.*exp(-gam/0.07)+1.5*exp(-gam/0.35));
+  return L*base*BLUE+vec3(1.,0.97,0.93)*aure*uFloc+uFloor*vec3(0.42,0.58,1.25);
+}
+vec3 tonemap(vec3 c){
+  float L=lum(c)+1e-12;
+  float T=1.-exp(-1.15*pow(L,0.58));
+  vec3 v=c*(T/L);
+  float m=max(v.r,max(v.g,v.b));
+  if(m>1.){ v=mix(v/m,vec3(1.),clamp((m-1.)*0.12,0.,0.7)); }
+  return pow(clamp(v,0.,1.),vec3(1./2.2));
+}
+void main(){
+  vec2 ndc=(gl_FragCoord.xy*2.-uRes)/uRes.y;
+  vec3 d=normalize(uCF+ndc.x*uTanV*uCR+ndc.y*uTanV*uCU);
+  float px=(2.*uTanV/uRes.y)/SA;              // a pixel, in Rs
+  float el=asin(clamp(d.y,-1.,1.));
+  float az=atan(d.x,-d.z);
+  float hz=horizonEl(az);
+  bool ground=el<hz;
+  vec3 col;
+  vec3 hSky=vec3(0.);
+  if(ground) hSky=skyL(normalize(vec3(sin(az),0.02,-cos(az))));
+  if(!ground) col=skyL(d);
+  else if(uLand.x>2.5){
+    // sea: a dim mirror of the sky, roughened
+    vec3 r=vec3(d.x,-d.y,d.z);
+    float w=0.5+0.5*vn2(vec2(az*900.,log(-el+1e-4)*40.)+uTime*0.3);
+    col=skyL(r)*(0.05+0.06*w)+hSky*0.02;
+  } else {
+    float ne=nearEl(az);
+    vec3 alb=uLand.x<0.5?vec3(0.42,0.30,0.20):(uLand.x<1.5?vec3(0.16,0.19,0.14):vec3(0.30,0.28,0.18));
+    vec3 lit=alb*(uDay*0.55*uFloc)+alb*(hSky*0.02+skyL(vec3(0.,1.,0.))*0.3);
+    if(el<ne) col=lit*0.7;
+    else col=mix(lit,hSky,0.3);                                    // far ridges: air in front
+  }
+  float cs=dot(d,uSD);
+  if(cs>0.15){
+    vec2 p=vec2(dot(d,uSE),dot(d,uSN))/cs/SA;
+    float r=length(p);
+    vec3 em=vec3(0.);
+    if(r<14.){
+      // photosphere, limb-darkened (more at blue)
+      if(r<1.+px){
+        float mu=sqrt(max(0.,1.-r*r));
+        vec3 I=vec3(1.,0.96,0.88)*(1.-vec3(0.50,0.60,0.74)*(1.-mu))*1e6;
+        em+=I*clamp((1.-r)/px+0.5,0.,1.);
+      }
+      float th=atan(p.y,p.x);
+      float out1=clamp((r-1.)/px+0.5,0.,1.);
+      // chromosphere: a few thousand km of pink, frayed into spicules
+      if(r<1.05){
+        float hgt=max(r-1.,0.), hs=0.0035;
+        float sp=0.55+0.9*vn(th*1100.)*vn(th*260.+3.);
+        float ch=2200.*sp*exp(-max(hgt-0.5*px,0.)/(hs*(0.8+0.5*sp)))*min(1.,hs/px);
+        em+=vec3(1.,0.13,0.34)*ch*out1;
+      }
+      // prominences
+      if(r<1.2){
+        float hgt=r-1.;
+        for(int j=0;j<8;j++){
+          if(j>=uNprom) break;
+          vec4 P=uProm[j];
+          float s=atan(sin(th-P.x),cos(th-P.x))*r;
+          float env=exp(-s*s/(P.y*P.y));
+          if(env<0.02||hgt<0.) continue;
+          float n=fbm2(vec2(s*85.+P.x*17.,hgt*70.)+vec2(0.,-uTime*0.015));
+          float v=n*0.85+env*(1.-hgt/P.z)*0.55;
+          float pr=smoothstep(0.42,0.72,v)*smoothstep(P.z,P.z*0.4,hgt);
+          em+=vec3(1.,0.1,0.36)*P.w*pr*out1;
+        }
+      }
+      // the moon: its centre at uM, its edge at uRM plus the limb profile
+      vec2 q=p-uM; float rho=length(q);
+      float Rm=uRM+limbH(atan(q.y,q.x));
+      float mc=clamp((Rm-rho)/px+0.5,0.,1.);
+      em=em*(1.-mc)+mc*vec3(0.8,0.9,1.1)*2e-4;    // earthshine, faint
+    }
+    // corona (beyond the texture, it carries on falling as r^-2.5)
+    if(r>1.-px){
+      float th=atan(p.y,p.x);
+      float lod=max(0.,log2(px/(0.0045*r)));
+      float u=(th-uPA)/(2.*PI);
+      float v=log(min(r,${RMAXC-0.01}))/log(${RMAXC.toFixed(1)});
+      float c=textureLod(uCor,vec2(u,v),lod).r;
+      if(uEnc>0.5) c=exp2(c*26.-20.);
+      if(r>${RMAXC-0.01}) c*=pow(${RMAXC-0.01}/r,2.5);
+      vec2 q=p-uM;
+      float mc=clamp((uRM+limbH(atan(q.y,q.x))-length(q))/px+0.5,0.,1.);
+      em+=vec3(1.,0.965,0.92)*c*clamp((r-1.)/px+0.5,0.,1.)*(1.-mc);
+    }
+    if(!ground) col+=em;
+    // glare: the crescent, the beads, scattered inside the eye, with a ciliary star
+    vec3 gsum=vec3(0.);
+    for(int i=0;i<64;i++){
+      if(i>=uNsrc) break;
+      vec4 s=uSrc[i];
+      vec2 dd=p-s.xy; float d2=dot(dd,dd);
+      float a=atan(dd.y,dd.x);
+      float spk=0.75+0.6*pow(vn2(vec2(cos(a),sin(a))*7.+3.),3.)*smoothstep(0.,0.02,d2);
+      // a core a few pixels wide that holds a twentieth of the light, and a long halo
+      float w2=max(6.*px*px,0.0009);
+      gsum+=s.z*(0.05/(PI*w2)*exp(-d2/w2)+GLK/(d2+2e-5+px*px)/(1.+0.02*d2)*spk);
+    }
+    col+=gsum*vec3(1.,0.97,0.92);
+  }
+  // planets and stars, at the brightness they always have (flux in MSB Rs^2)
+  if(!ground){
+    float sg=0.8*px;
+    for(int i=0;i<48;i++){
+      if(i>=uNobj) break;
+      vec4 ob=uObj[i];
+      float c=dot(d,ob.xyz); if(c<0.99) continue;
+      float sep=length(cross(d,ob.xyz))/SA;
+      col+=vec3(1.,0.97,0.9)*ob.w/(6.2832*sg*sg)*exp(-sep*sep/(2.*sg*sg));
+    }
+  }
+  // eclipse glasses: a black-polymer filter passing one part in a hundred thousand, orange
+  col*=mix(vec3(1.),vec3(1.,0.5,0.17)*1.2e-5,uFilt);
+  vec3 t=tonemap(col*uExp)*uFade;
+  t+=(h2(gl_FragCoord.xy+fract(uTime)*91.)-0.5)/255.;
+  o=vec4(t,1.);
+}`;
+
+let pTopo, pCor, pMain;
+try { pTopo=prog(FS_TOPO); pCor=prog(FS_COR); pMain=prog(FS_MAIN); }
+catch(e){ document.getElementById('nogl').textContent='shader error: '+e.message; document.getElementById('nogl').style.display='flex'; return; }
+
+// render targets
+const NT1=1024, NR1=112, NT=2048, NR=512;
+function mkTex(w,h,ifmt,fmt,type,filter,wrapS){
+  const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t);
+  gl.texImage2D(gl.TEXTURE_2D,0,ifmt,w,h,0,fmt,type,null);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,filter); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,wrapS); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+  return t; }
+function mkFB(t){ const f=gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER,f);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,t,0);
+  const ok=gl.checkFramebufferStatus(gl.FRAMEBUFFER)===gl.FRAMEBUFFER_COMPLETE; gl.bindFramebuffer(gl.FRAMEBUFFER,null); return ok?f:null; }
+let ENC=0;
+let texTopo, fbTopo, texCor, fbCor;
+if(hasCBF||hasHBF){
+  texTopo=mkTex(NT1,NR1,gl.RGBA16F,gl.RGBA,gl.HALF_FLOAT,gl.LINEAR,gl.REPEAT); fbTopo=mkFB(texTopo);
+  texCor=mkTex(NT,NR,gl.RGBA16F,gl.RGBA,gl.HALF_FLOAT,gl.LINEAR_MIPMAP_LINEAR,gl.REPEAT); fbCor=mkFB(texCor);
+}
+if(!fbTopo||!fbCor){
+  // no float render targets: bytes, with the corona log-encoded
+  ENC=1;
+  texTopo=mkTex(NT1,NR1,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,gl.LINEAR,gl.REPEAT); fbTopo=mkFB(texTopo);
+  texCor=mkTex(NT,NR,gl.RGBA8,gl.RGBA,gl.UNSIGNED_BYTE,gl.LINEAR_MIPMAP_LINEAR,gl.REPEAT); fbCor=mkFB(texCor);
+}
+const texLimb=gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D,texLimb);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+
+// ---------- building an eclipse ----------
+const NL=4096;
+let limb=new Float32Array(NL), MP=new Float32Array(96), prom=[], objs=[], corMul=1, PA=0;
+function fieldFor(cyc,R){
+  // returns three layers of (c_n, phi_n), n=1..8: one corona seen as three nearby fields
+  const layers=[];
+  const tilt0=(R()-0.5)*(cyc==='min'?6:cyc==='dec'?40:cyc==='rise'?50:180)*DEG;
+  const base=[];
+  for(let n=1;n<=8;n++){
+    let c=0, ph=R()*TAU;
+    if(cyc==='min'){ c=n===1?1:n===3?0.2:0.035*R()/n*3; if(n===1) ph=-PI/2; if(n===3) ph=-PI/6; }
+    else if(cyc==='dec'){ c=n===1?1:n===2?0.28:n===3?0.2:0.12*R()*3/n; if(n===1) ph=-PI/2; if(n===3) ph=-PI/6; }
+    else if(cyc==='rise'){ c=n===1?0.6:n<=5?0.18+0.15*R():0.08*R(); if(n===1) ph=-PI/2; }
+    else { c=n===1?0.28:n<=7?0.2+0.3*R():0.1*R(); }
+    base.push([c,ph]);
+  }
+  for(let L=0;L<3;L++){
+    const jit=cyc==='max'?0.55:cyc==='min'?0.12:0.3;
+    const rot=tilt0+(R()-0.5)*(cyc==='min'?10:cyc==='max'?60:26)*DEG;
+    const lay=[];
+    for(let n=1;n<=8;n++){
+      let [c,ph]=base[n-1];
+      c*=1+(R()-0.5)*2*jit;
+      if(cyc==='max'||n>3) ph+=(R()-0.5)*jit*2;
+      lay.push([c,ph+rot]);
+    }
+    layers.push(lay);
+  }
+  return layers;
+}
+function buildEclipse(){
+  EC=ECL[ecI];
+  const R=rng(EC.seed*7919+((QS.get('seed')|0)));
+  corMul=EC.cyc==='max'?1.5:EC.cyc==='min'?0.85:1.1;
+  PA=(R()-0.5)*50*DEG;
+  // magnetic field
+  const layers=fieldFor(EC.cyc,R);
+  const freq=[0,0,0];
+  for(let L=0;L<3;L++){
+    let mx=0;
+    for(let n=1;n<=8;n++){ const [c,ph]=layers[L][n-1]; MP[(L*8+n-1)*4]=c*Math.cos(n*ph); MP[(L*8+n-1)*4+1]=c*Math.sin(n*ph);
+      mx+=n*Math.abs(c)*(1+Math.pow(RSS,-2*n)); }
+    freq[L]=34/mx;
+  }
+  const RP=new Float32Array(8); for(let n=1;n<=8;n++) RP[n-1]=Math.pow(RSS,-2*n);
+  // pass 1
+  gl.bindVertexArray(vao);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbTopo); gl.viewport(0,0,NT1,NR1);
+  gl.useProgram(pTopo.p); gl.uniform4fv(pTopo.u.uMP,MP); gl.uniform1fv(pTopo.u.uRP,RP); gl.uniform2f(pTopo.u.uRes,NT1,NR1);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  // pass 2
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fbCor); gl.viewport(0,0,NT,NR);
+  gl.useProgram(pCor.p); const u=pCor.u;
+  gl.uniform4fv(u.uMP,MP); gl.uniform1fv(u.uRP,RP); gl.uniform2f(u.uRes,NT,NR);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,texTopo); gl.uniform1i(u.uTopo,0);
+  gl.uniform3fv(u.uW,[0.5,0.3,0.2]); gl.uniform3fv(u.uFreq,freq); gl.uniform1f(u.uMul,corMul);
+  gl.uniform1f(u.uEnc,ENC); gl.uniform1f(u.uSeed,R()*100);
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  gl.bindTexture(gl.TEXTURE_2D,texCor); gl.generateMipmap(gl.TEXTURE_2D);
+  // the moon's limb: a rough profile (power-law spectrum) and a few deep valleys
+  const ph=[], am=[];
+  for(let k=1;k<=700;k++){ ph.push(R()*TAU); am.push(Math.pow(k,-1.05)*(0.6+0.8*R())); }
+  let mean=0;
+  for(let i=0;i<NL;i++){
+    const a=i/NL*TAU; let s=0;
+    for(let k=1;k<=700;k+=1) s+=am[k-1]*Math.cos(k*a+ph[k-1]);
+    limb[i]=s; mean+=s;
+  }
+  mean/=NL; let sd=0; for(let i=0;i<NL;i++){ limb[i]-=mean; sd+=limb[i]*limb[i]; } sd=Math.sqrt(sd/NL);
+  for(let i=0;i<NL;i++) limb[i]*=0.00075/sd;
+  for(let v=0;v<26;v++){
+    const c=R()*TAU, w=(0.002+0.01*R()), dep=0.0008+0.0022*R()*R();
+    for(let i=0;i<NL;i++){ let da=i/NL*TAU-c; da=Math.atan2(Math.sin(da),Math.cos(da));
+      const z=da/w; if(Math.abs(z)<4) limb[i]-=dep*Math.exp(-z*z*z*z*0.5); }
+  }
+  gl.bindTexture(gl.TEXTURE_2D,texLimb);
+  gl.texImage2D(gl.TEXTURE_2D,0,gl.R32F,NL,1,0,gl.RED,gl.FLOAT,limb);
+  // prominences
+  prom=[]; const np=3+Math.floor(R()*(EC.cyc==='max'?6:EC.cyc==='min'?2:4));
+  for(let i=0;i<np&&i<8;i++) prom.push([R()*TAU, 0.025+0.05*R(), 0.06+0.1*R()*R(), 15+25*R()]);
+  // planets along the ecliptic, and the bright stars
+  const sun=dirAE(EC.az*DEG,EC.el*DEG), se=nrm(cross(sun,[0,1,0])), sn=cross(se,sun);
+  const ea=R()*TAU, et=[se[0]*Math.cos(ea)+sn[0]*Math.sin(ea),se[1]*Math.cos(ea)+sn[1]*Math.sin(ea),se[2]*Math.cos(ea)+sn[2]*Math.sin(ea)];
+  const along=(e)=>nrm([sun[0]*Math.cos(e)+et[0]*Math.sin(e),sun[1]*Math.cos(e)+et[1]*Math.sin(e),sun[2]*Math.cos(e)+et[2]*Math.sin(e)]);
+  const fluxM=m=>2.5e6*Math.pow(10,-0.4*(m+26.74));
+  const sgn=()=>R()<0.5?-1:1;
+  objs=[];
+  objs.push([...along(sgn()*(24+20*R())*DEG),fluxM(-4.2)]);      // Venus
+  objs.push([...along(sgn()*(12+10*R())*DEG),fluxM(-0.4)]);      // Mercury
+  objs.push([...along(sgn()*(45+70*R())*DEG),fluxM(-2.3)]);      // Jupiter
+  if(R()<0.6) objs.push([...along(sgn()*(30+90*R())*DEG),fluxM(0.6)]);  // Saturn or Mars
+  while(objs.length<44){
+    const z=R()*2-1, a=R()*TAU, s=Math.sqrt(1-z*z), mag=-1.4+3.6*Math.pow(R(),0.6);
+    objs.push([s*Math.cos(a),z,s*Math.sin(a),fluxM(mag)]);
+  }
+}
+
+// ---------- the eclipse in time ----------
+let tE=0, speed=1, paused=false, wall=0, fade=1, fadeDir=0;
+let expo=null, filt=0;
+function moonAt(t){
+  const a=EC.path*DEG, e=[Math.cos(a),Math.sin(a)], n=[-Math.sin(a),Math.cos(a)];
+  return [EC.b*n[0]+EC.v*t*e[0], EC.b*n[1]+EC.v*t*e[1]];
+}
+const T_END=()=>1.55/EC.v;
+function contacts(){ const q=(EC.RM-1)**2-EC.b**2; return q>0?Math.sqrt(q)/EC.v:0; }
+function limbAt(psi){ let x=(psi/TAU%1+1)%1*NL-0.5; const i=Math.floor(x), f=x-i; return limb[(i%NL+NL)%NL]*(1-f)+limb[((i+1)%NL+NL)%NL]*f; }
+// the visible photosphere, integrated along rays from the moon's centre: total flux, and 64 sources
+const NB=64, NS=2048, src=new Float32Array(NB*4);
+const GX=[-0.8611363116,-0.3399810436,0.3399810436,0.8611363116], GW=[0.3478548451,0.6521451549,0.6521451549,0.3478548451];
+function sunFlux(m){
+  src.fill(0);
+  const bx=new Float64Array(NB), by=new Float64Array(NB), bf=new Float64Array(NB);
+  const mm=m[0]*m[0]+m[1]*m[1], dpsi=TAU/NS;
+  let F=0;
+  for(let i=0;i<NS;i++){
+    const psi=(i+0.5)*dpsi, ux=Math.cos(psi), uy=Math.sin(psi);
+    const mu=m[0]*ux+m[1]*uy, disc=mu*mu-mm+1;
+    if(disc<=0) continue;
+    const sq=Math.sqrt(disc), s1=-mu+sq, s0=Math.max(EC.RM+limbAt(psi),-mu-sq);
+    if(s0>=s1) continue;
+    const h=(s1-s0)*0.5, c=(s1+s0)*0.5; let I=0;
+    for(let k=0;k<4;k++){ const s=c+h*GX[k], px=m[0]+s*ux, py=m[1]+s*uy, rr=Math.min(1,px*px+py*py);
+      I+=GW[k]*1e6*(1-LIMB_U*(1-Math.sqrt(1-rr)))*s; }
+    I*=h*dpsi; F+=I;
+    const b=Math.floor(i*NB/NS); bf[b]+=I; bx[b]+=I*(m[0]+c*ux); by[b]+=I*(m[1]+c*uy);
+  }
+  let n=0, beads=0;
+  for(let b=0;b<NB;b++) if(bf[b]>0){ src[n*4]=bx[b]/bf[b]; src[n*4+1]=by[b]/bf[b]; src[n*4+2]=bf[b]; n++; if(bf[b]>0.05) beads++; }
+  return {F,n,beads};
+}
+function visFrac(d,R){
+  if(d>=1+R) return 1; if(d<=R-1) return 0; if(d<=1-R) return 1-R*R;
+  const a=Math.acos(clamp((d*d+1-R*R)/(2*d),-1,1)), b=Math.acos(clamp((d*d+R*R-1)/(2*d*R),-1,1));
+  const k=Math.sqrt(Math.max(0,(-d+1+R)*(d+1-R)*(d-1+R)*(d+1+R)));
+  return 1-(a+R*R*b-0.5*k)/PI;
+}
+
+// ---------- camera ----------
+let W=0,H=0;
+function resize(){ const dpr=Math.min(window.devicePixelRatio||1,1.5); W=Math.floor(innerWidth*dpr); H=Math.floor(innerHeight*dpr); cv.width=W; cv.height=H; }
+resize(); addEventListener('resize',resize);
+const FOV_N=4.4, FOV_W=64;
+let fov=QS.has('fov')?+QS.get('fov'):FOV_N, auto=!QS.has('fov'), offY=0, offP=0, zoomW=0;
+function camera(){
+  const fovV=fov*DEG;
+  const w=smooth(7,28,fov);
+  const sEl=EC.el*DEG;
+  const cEl=sEl*(1-w)+w*Math.max(0.3*fovV,sEl-0.36*fovV);
+  return {f:dirAE(EC.az*DEG+offY,cEl+offP), fovV};
+}
+
+// ---------- the frame ----------
+let state={F:0,fl:1,n:0,beads:0};
+function render(dt){
+  const m=moonAt(tE);
+  const sf=sunFlux(m);
+  const fl=sf.F/FFULL;
+  state={F:sf.F,fl,n:sf.n,beads:sf.beads,m};
+  const sun=dirAE(EC.az*DEG,EC.el*DEG), se=nrm(cross(sun,[0,1,0])), sn=cross(se,sun);
+  // the far air, outside the shadow: light for the zenith by second scattering
+  let far=0; for(let i=0;i<8;i++){ const g=[Math.cos(i*PI/4),0,Math.sin(i*PI/4)];
+    far+=visFrac(Math.hypot(m[0]-KPAR*150*dot(g,se),m[1]-KPAR*150*dot(g,sn)),EC.RM)/8; }
+  const floorL=0.00015+0.002*far*DAY;
+  // the eye: what lies around the sun, what fills a wide view
+  const {f,fovV}=camera();
+  const wv=smooth(7,28,fov);
+  const near=DAY*(0.55+5*Math.exp(-0.019/0.07)+1.5)*fl+sf.F*GL_K/16+0.5*corMul+floorL;
+  const wide=DAY*(1.1*fl+0.25*far)+floorL+sf.F*GL_K/900;
+  // glasses on for the partial phases when looking at the sun; off for the beads and totality
+  const gTarget=(wv<0.5&&fl>6e-4)?1:0;
+  filt=dt>1?gTarget:clamp(filt+(gTarget-filt)*Math.min(1,dt*3),0,1);
+  const Lbg=Math.exp(Math.log(near*(1-wv)+wide*wv)*(1-filt)+Math.log(0.6)*filt);
+  const target=clamp(0.2/Lbg,1e-4,40);
+  if(expo===null) expo=target;
+  else { const k=target>expo?0.55:2.5; expo=Math.exp(Math.log(expo)+(Math.log(target)-Math.log(expo))*Math.min(1,dt*k)); }
+  // draw
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,W,H);
+  gl.useProgram(pMain.p); const u=pMain.u;
+  const rt=nrm(cross(f,[0,1,0])), cu=cross(rt,f);
+  gl.uniform2f(u.uRes,W,H); gl.uniform3fv(u.uCF,f); gl.uniform3fv(u.uCR,rt); gl.uniform3fv(u.uCU,cu); gl.uniform1f(u.uTanV,Math.tan(fovV/2));
+  gl.uniform3fv(u.uSD,sun); gl.uniform3fv(u.uSE,se); gl.uniform3fv(u.uSN,sn); gl.uniform1f(u.uPA,PA);
+  gl.uniform2f(u.uM,m[0],m[1]); gl.uniform1f(u.uRM,EC.RM);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,texLimb); gl.uniform1i(u.uLimb,0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,texCor); gl.uniform1i(u.uCor,1);
+  gl.uniform4fv(u.uSrc,src); gl.uniform1i(u.uNsrc,sf.n);
+  gl.uniform1f(u.uExp,expo); gl.uniform1f(u.uDay,DAY); gl.uniform1f(u.uFloc,fl); gl.uniform1f(u.uFloor,floorL);
+  gl.uniform1f(u.uK,KPAR); gl.uniform1f(u.uEnc,ENC); gl.uniform1f(u.uFade,fade); gl.uniform1f(u.uTime,wall); gl.uniform1f(u.uFilt,filt);
+  const ob=new Float32Array(48*4); objs.forEach((o,i)=>ob.set(o,i*4));
+  gl.uniform4fv(u.uObj,ob); gl.uniform1i(u.uNobj,objs.length);
+  const pr=new Float32Array(32); prom.forEach((p,i)=>{ pr.set([p[0]+PA,p[1],p[2],p[3]],i*4); });
+  gl.uniform4fv(u.uProm,pr); gl.uniform1i(u.uNprom,prom.length);
+  gl.uniform4f(u.uLand,EC.land[0],EC.land[1],EC.land[2],EC.seed*1.37);
+  gl.bindVertexArray(vao); gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+}
+
+// ---------- pacing and the eye's wandering ----------
+// partial phases pass quickly (the first bite to the thin crescent in about half a minute); the last half-minute before second contact and all of totality run in real time
+function pace(){
+  const m=moonAt(tE), q=Math.hypot(m[0],m[1])-(EC.RM-1);
+  return 1+44*smooth(0.014,0.09,q)+70*smooth(0.25,0.7,q);
+}
+function autoCam(dt){
+  if(!auto) return;
+  const T=contacts();
+  let target=FOV_N;
+  if(T>50){
+    const tau=tE+T, rem=T-tE;          // time since second contact, time to third
+    target=FOV_N+(FOV_W-FOV_N)*smooth(0.40*T,0.62*T,tau)*smooth(0.30*T,0.48*T,rem);
+  }
+  fov=Math.exp(Math.log(fov)+(Math.log(target)-Math.log(fov))*Math.min(1,dt*0.35));
+  offY*=Math.max(0,1-dt); offP*=Math.max(0,1-dt);
+}
+function step(dt){
+  if(fadeDir!==0){
+    fade=clamp(fade+fadeDir*dt*1.2,0,1);
+    if(fade===0&&fadeDir<0){ ecI=(ecI+1)%ECL.length; buildEclipse(); tE=-T_END(); expo=null; fadeDir=1; }
+    if(fade===1&&fadeDir>0) fadeDir=0;
+  }
+  if(!paused){
+    wall+=dt;
+    tE+=dt*pace()*speed;
+    if(tE>T_END()&&fadeDir===0) fadeDir=-1;
+  }
+  autoCam(dt);
+}
+
+// ---------- input ----------
+let drag=null;
+cv.addEventListener('pointerdown',e=>{ drag={x:e.clientX,y:e.clientY,y0:offY,p0:offP}; cv.setPointerCapture(e.pointerId); auto=false; });
+cv.addEventListener('pointermove',e=>{ if(!drag) return; const k=fov*DEG/Math.max(innerHeight,1);
+  offY=drag.y0-(e.clientX-drag.x)*k; offP=clamp(drag.p0+(e.clientY-drag.y)*k,-80*DEG,80*DEG); });
+const upE=()=>{ drag=null; }; cv.addEventListener('pointerup',upE); cv.addEventListener('pointercancel',upE);
+cv.addEventListener('wheel',e=>{ e.preventDefault(); auto=false; fov=clamp(fov*Math.exp(e.deltaY*0.0012),1.1,100); },{passive:false});
+cv.addEventListener('dblclick',()=>{ auto=false; fov=fov<15?FOV_W:FOV_N; offY=0; offP=0; });
+
+// ---------- text ----------
+const HINT=hint.innerHTML;
+let showText=!QS.has('notext');
+function mmss(s){ s=Math.max(0,Math.round(s)); return Math.floor(s/60)+':'+String(s%60).padStart(2,'0'); }
+function hudText(){
+  if(!showText){ hud.innerHTML=''; hint.style.display='none'; return; }
+  hint.style.display=''; hint.innerHTML=HINT;
+  const T=contacts(), fl=state.fl, before=tE<0;
+  let s1='', s2='';
+  if(fl>0.03){
+    s1=(before?'partial phase':'partial phase, ending')+' &mdash; the moon covers '+Math.round((1-fl)*100)+'% of the sun';
+    s2=filt>0.5?(before?'through eclipse glasses: the moon walks onto the sun':'through eclipse glasses: the moon walks off the sun')
+       :(before?'the light thins and cools; shadows sharpen. Nothing to see in the sun but glare'
+               :'the sun comes back; the sky fills with blue again');
+  } else if(fl>0.0015){
+    s1=before?'the last crescent':'the first crescent';
+    s2=before?(filt>0.5?'through eclipse glasses, the last crescent; around you, the shadow is coming over the horizon':'look at the sky: the moon&rsquo;s shadow is coming over the horizon, eighty kilometres wide')
+             :'the shadow is leaving, a dark wall going over the far horizon';
+  } else if(fl>0){
+    if(state.beads>2){ s1='Baily&rsquo;s beads'; s2='the last sunlight comes through valleys on the moon&rsquo;s edge, a few kilometres deep'; }
+    else { s1='the diamond ring'; s2='one valley still open; in a moment, the pink of the chromosphere'; }
+  } else {
+    const rem=T-tE;
+    s1='totality &mdash; '+mmss(rem)+' left';
+    s2=rem>T*2-6?'the chromosphere flashes pink, and prominences stand on it'
+      :(fov>20?'all round the horizon, light from air outside the shadow; Venus, and the bright stars'
+               :'the corona, a millionth as bright as the sun, lies along its magnetic field');
+  }
+  let t='<b>black sun</b><br>'+EC.name+'<br>'+s1+'<br>'+s2;
+  if(paused) t+='<br>paused';
+  if(speed>1) t+='<br>hurrying';
+  hud.innerHTML=t;
+}
+addEventListener('keydown',ev=>{
+  const k=ev.key.toLowerCase();
+  if(k===' '){ paused=!paused; ev.preventDefault(); }
+  else if(k==='arrowleft'){ tE=Math.max(-T_END(),tE-(Math.abs(tE)<contacts()+40?8:60)); }
+  else if(k==='arrowright'){ tE=Math.min(T_END(),tE+(Math.abs(tE)<contacts()+40?8:60)); }
+  else if(k==='a'){ auto=true; }
+  else if(k==='z'){ auto=false; fov=fov<15?FOV_W:FOV_N; offY=0; offP=0; }
+  else if(k==='n'){ if(fadeDir===0) fadeDir=-1; }
+  else if(k==='f'){ speed=speed===1?6:1; }
+  else if(k==='h'){ showText=!showText; }
+  hudText();
+});
+
+buildEclipse();
+tE=QS.has('t')?+QS.get('t'):-T_END();
+let last=performance.now(), hudT=0;
+function frame(t){
+  const dt=Math.min(0.05,(t-last)/1000); last=t;
+  step(dt); render(dt);
+  hudT-=dt; if(hudT<=0){ hudText(); hudT=0.25; }
+  requestAnimationFrame(frame);
+}
+window.__bs={ set:(t,f)=>{ tE=t; if(f!==undefined){ fov=f; auto=false; } expo=null; render(0.016); render(5); render(5); hudText(); return state; },
+  get state(){ return state; }, contacts, ecl:i=>{ ecI=i; buildEclipse(); tE=-T_END(); expo=null; }, get enc(){ return ENC; } };
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
