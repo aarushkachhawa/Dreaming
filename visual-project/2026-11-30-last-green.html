@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Last Green</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#06060a; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
+  canvas#c:active { cursor:grabbing; }
+  #hud { position:fixed; top:14px; left:16px; color:#eef0f4; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.9), 0 0 2px rgba(0,0,0,0.8);
+    pointer-events:none; user-select:none; max-width:calc(100% - 32px); }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#eef0f4; opacity:.7; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #dg { position:fixed; right:16px; top:14px; width:340px; height:190px; pointer-events:none; }
+  #nogl { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#ccd; font-family:'Courier New', monospace; }
+  @media (max-width:640px){ #hud{ font-size:11px; } #hint{ font-size:10px; } #dg{ width:200px; height:112px; right:8px; top:auto; bottom:64px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="dg"></canvas>
+<div id="hud"></div>
+<div id="hint">drag &mdash; look along the horizon&nbsp;&nbsp;|&nbsp;&nbsp;wheel / Z &mdash; zoom&nbsp;&nbsp;|&nbsp;&nbsp;&larr; &rarr; &mdash; earlier / later&nbsp;&nbsp;|&nbsp;&nbsp;A &mdash; follow the sun again&nbsp;&nbsp;|&nbsp;&nbsp;N &mdash; another evening&nbsp;&nbsp;|&nbsp;&nbsp;F &mdash; hurry&nbsp;&nbsp;|&nbsp;&nbsp;D &mdash; ray diagram&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; pause</div>
+<div id="nogl">this piece needs WebGL 2 with float render targets</div>
+<script>
+(function(){
+"use strict";
+// Last green. A sunset over the sea, seen through a long lens, and the air between computed ray by ray.
+//
+// Light does not travel straight through the lower atmosphere. The refractive index of air is
+// 1 + 77.6e-6 p/T (p in hPa, T in kelvin), so it falls with height as the pressure falls, and a ray
+// bends toward the denser air below: a ray leaving the eye horizontally curves down, by about a
+// sixth of the earth's curvature in a standard atmosphere. Where the temperature changes quickly
+// with height the bending changes with it. A sea warmer than the air above makes a thin layer that
+// bends rays up again before they touch the water (an inferior mirage: the sun grows a stem, a
+// reflected copy, the omega). Warm air lying on cold air bends them down hard (a superior mirage:
+// the image is stretched, sliced, stacked; strong enough and it becomes a duct that holds light
+// round the curve of the earth).
+//
+// Here nothing is drawn by rule. Every row of the screen is a direction leaving the eye; its ray is
+// integrated through a horizontally layered atmosphere over a spherical earth (height h, angle round
+// the earth phi, and the ray's direction alpha fixed against the stars: d alpha/ds = cos(theta) dn/dh,
+// with theta = alpha + phi its angle to the local horizontal), in six wavebands, because the index of
+// air depends on wavelength (Edlen's formula): violet is bent a little more than red. On the way
+// each ray collects its optical depth from molecules (Rayleigh, falling as 1/lambda^4) and sea haze.
+// Where a ray ends up decides the pixel: out of the atmosphere at some direction alpha (the sky,
+// and the sun if alpha falls on its disc); onto the sea (reflected, glitter, and traced on); trapped
+// in a duct; or, as it crosses the distance of a ship or a coast, below that thing's outline.
+//
+// So the sun's disc flattens as it sets, its top edge is bent up more in green and blue than in red,
+// and the long path through the air takes out the blue. In the last second or two, when the red has
+// gone below the horizon, what is left is a green rim: the green flash. Mirages magnify that rim, cut
+// it off as a separate strip, and make it last.
+const cv=document.getElementById('c'), dg=document.getElementById('dg');
+const hud=document.getElementById('hud'), hint=document.getElementById('hint');
+const QS=new URLSearchParams(location.search);
+const gl=cv.getContext('webgl2',{antialias:false,alpha:false,premultipliedAlpha:false,preserveDrawingBuffer:QS.has('shot')});
+const noGL=()=>{ document.getElementById('nogl').style.display='flex'; };
+if(!gl){ noGL(); return; }
+if(!gl.getExtension('EXT_color_buffer_float')){ noGL(); return; }
+const PI=Math.PI, DEG=PI/180, ARCMIN=DEG/60;
+const clamp=(x,a,b)=>x<a?a:(x>b?b:x);
+const smooth=(a,b,x)=>{ const t=clamp((x-a)/(b-a),0,1); return t*t*(3-2*t); };
+const RE=6371000, RSUN=0.2665*DEG;
+
+// ---------- six wavebands ----------
+const LAM=[680,630,585,545,505,455];
+// refractivity of standard air (15 C, 1013.25 hPa) by Edlen, scaled to the 77.6 p/T law at 288 K
+function edlen(nm){ const s2=Math.pow(1000/nm,2); return (8342.54+2406147/(130-s2)+15998/(38.9-s2))*1e-8; }
+const N1=LAM.map(l=>edlen(l)*(1013.25/1013.25));
+// contribution of each band to display red, green, blue (rough CIE matching, positive part), then balanced to white
+const CRAW=[[0.35,0.0,0.0],[1.0,0.10,0.0],[0.85,0.62,0.0],[0.18,1.0,0.06],[0.0,0.62,0.48],[0.12,0.0,1.0]];
+const CS=[0,1,2].map(k=>CRAW.reduce((s,c)=>s+c[k],0));
+const COL=CRAW.map(c=>[c[0]/CS[0],c[1]/CS[1],c[2]/CS[2]]);
+const WY=COL.map(c=>0.2126*c[0]+0.7152*c[1]+0.0722*c[2]);
+const LIMB=[0.48,0.52,0.56,0.6,0.65,0.72];       // limb darkening, stronger toward the blue
+const BRAY=LAM.map(l=>1.2e-5*Math.pow(550/l,4.08)); // Rayleigh extinction at sea level, per metre
+
+// ---------- evenings ----------
+// h0: eye above the sea (m). T0: air temperature at the surface away from the skin layer (K). dS, hs: the sea's
+// skin layer (excess temperature at the water, e-folding height). inv: inversions [height m, half-thickness m,
+// warming K]. aer: haze extinction per metre at 550 nm, ha its scale height. slant: the sun's path against the
+// horizon (90 = straight down). breathe: how much the layers rise and fall (m). diag: the ray diagram's range.
+const SCENES=[
+  { name:'a still evening, the sea a little cooler than the air', h0:12, T0:289, dS:-0.3, hs:12, inv:[[0,1,0],[0,1,0]],
+    aer:1.5e-5, ha:900, slant:64, ship:{D:16500, off:-0.55, v:0.0021}, land:null, shim:0.9, breathe:0, diagX:60, diagH:40 },
+  { name:'a warm sea under cold air: an inferior mirage', h0:4.5, T0:283, dS:4.5, hs:2.0, inv:[[0,1,0],[0,1,0]],
+    aer:1.9e-5, ha:900, slant:72, ship:{D:15000, off:0.9, v:-0.0024}, land:null, shim:1.7, breathe:0.12, diagX:20, diagH:12 },
+  { name:'from a cliff, over a warm layer lying on cold water: a mock mirage', h0:34, T0:281, dS:-1.0, hs:4, inv:[[12,3,2.6],[0,1,0]],
+    aer:1.3e-5, ha:800, slant:50, ship:{D:23000, off:0.7, v:-0.0018}, land:null, shim:1.1, breathe:0.6, diagX:80, diagH:50 },
+  { name:'an Arctic duct, the sun skimming the horizon: the Novaya Zemlya effect', h0:20, T0:258, dS:-1.5, hs:8, inv:[[62,22,13],[0,1,0]],
+    aer:0.7e-5, ha:900, slant:12, ship:null, land:{D:78000, a0:-1.6, a1:1.4, h:240}, shim:0.7, breathe:1.6, diagX:400, diagH:160 },
+  { name:'layered air over a cold strait: Fata Morgana', h0:8, T0:279, dS:-2.5, hs:3.5, inv:[[20,5,2.3],[52,8,2.6]],
+    aer:0.9e-5, ha:800, slant:36, ship:{D:24000, off:-0.45, v:0.0016}, land:{D:44000, a0:-1.3, a1:0.9, h:85}, shim:1.3, breathe:0.8, diagX:100, diagH:60 },
+];
+let scI=QS.has('scene')?(+QS.get('scene'))%SCENES.length:0;
+let SC=SCENES[scI];
+
+// ---------- atmosphere (shared by GPU and CPU) ----------
+const tanhS=x=>{ x=clamp(x,-15,15); const e=Math.exp(2*x); return (e-1)/(e+1); };
+let INV=[[0,1,0],[0,1,0]];       // current (breathing) inversions
+function atmT(h){
+  h=Math.max(h,0);
+  const e=Math.exp(-h/SC.hs);
+  let T=SC.T0-0.0065*Math.min(h,11000)+SC.dS*e, Tp=-(h<11000?0.0065:0)-SC.dS/SC.hs*e;
+  for(const v of INV){ if(!v[2]) continue; const a=tanhS((h-v[0])/v[1]); T+=v[2]*0.5*(1+a); Tp+=v[2]*0.5/v[1]*(1-a*a); }
+  return [T,Tp];
+}
+function atm(h,n1){ const [T,Tp]=atmT(h); const nm=n1*Math.exp(-Math.max(h,0)/8400)*288/T; return [nm, nm*(-0.034164/T-Tp/T)]; }
+
+// CPU ray trace, same scheme as the shader (band 3, 545 nm, by default)
+function traceCPU(th0, band, pts, xMax){
+  band=band===undefined?3:band;
+  const n1=N1[band], br=BRAY[band], ba=SC.aer*550/LAM[band];
+  let h=SC.h0, phi=0, al=th0, tau=0, refl=0, st=2, hitX=-1;
+  if(pts) pts.push([0,h]);
+  let nextP=0;
+  for(let i=0;i<5000;i++){
+    const th=al+phi;
+    const dn=atm(h,n1)[1];
+    const s=Math.abs(Math.sin(th));
+    const dhm=h<400?0.5:(h<3000?12:120);
+    let ds=dhm/Math.max(s,1e-7);
+    ds=Math.min(ds,2.5e-4/(Math.abs(dn)+1.6e-7));
+    ds=clamp(ds,2,4000);
+    const c=Math.cos(th);
+    const hm=h+0.5*ds*Math.sin(th), phim=phi+0.5*ds*c/(RE+h), alm=al+0.5*ds*c*dn;
+    const dnm=atm(hm,n1)[1], thm=alm+phim, cm=Math.cos(thm);
+    const hp=h, x0=phi*RE;
+    h+=ds*Math.sin(thm); phi+=ds*cm/(RE+hm); al+=ds*cm*dnm;
+    tau+=ds*(br*Math.exp(-Math.max(hm,0)/8400)+ba*Math.exp(-Math.max(hm,0)/SC.ha));
+    const x1=phi*RE;
+    if(h<0){ const f=hp/(hp-h); if(refl===0) hitX=x0+(x1-x0)*f; refl++; const thn=al+phi; al=-thn-phi; h=-h; if(pts) pts.push([x0+(x1-x0)*f,0]); }
+    if(pts && x1>=nextP){ pts.push([x1,h]); nextP=x1+xMax/160; }
+    if(pts && x1>xMax*1.02){ st=h>3000?0:st; break; }
+    if(h>30000){ st=0; break; }
+    if(x1>9e5||refl>6){ st=2; break; }
+  }
+  return {al,tau,st,refl,hitX};
+}
+// the apparent horizon: the highest direction whose ray does not escape to the sky
+function findHorizon(){
+  const dip=Math.sqrt(2*SC.h0/RE);
+  let top=-dip-0.6*DEG;
+  for(let k=0;k<=240;k++){
+    const th=-dip-0.6*DEG+k*(0.9*DEG/240);
+    const r=traceCPU(th,3);
+    if(!(r.st===0&&r.refl===0)) top=th;
+  }
+  // refine
+  let lo=top, hi=top+0.9*DEG/240;
+  for(let k=0;k<14;k++){ const m=(lo+hi)/2, r=traceCPU(m,3); if(r.st===0&&r.refl===0) hi=m; else lo=m; }
+  const r=traceCPU(hi+2e-7,3);
+  return {el:hi, alpha:r.al, tau:r.tau};
+}
+
+// ---------- GL ----------
+function sh(type,src){ const s=gl.createShader(type); gl.shaderSource(s,src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){ console.error(gl.getShaderInfoLog(s)); throw new Error('shader'); } return s; }
+const VS=`#version 300 es
+in vec2 a; void main(){ gl_Position=vec4(a,0.,1.); }`;
+function prog(fs){ const p=gl.createProgram(); gl.attachShader(p,sh(gl.VERTEX_SHADER,VS)); gl.attachShader(p,sh(gl.FRAGMENT_SHADER,fs));
+  gl.bindAttribLocation(p,0,'a'); gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS)){ console.error(gl.getProgramInfoLog(p)); throw new Error('link'); }
+  const u={}; const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS); for(let i=0;i<n;i++){ const a=gl.getActiveUniform(p,i); u[a.name.replace('[0]','')]=gl.getUniformLocation(p,a.name); }
+  return {p,u}; }
+
+const TRACE_FS=`#version 300 es
+precision highp float;
+uniform float uElLo, uElHi, uNR, uH0, uT0, uDS, uHS, uHA, uDs, uDl;
+uniform vec3 uInv0, uInv1;
+uniform float uN[6], uBR[6], uBA[6];
+layout(location=0) out vec4 o0;
+layout(location=1) out vec4 o1;
+const float RE=6371000.;
+float N1;
+float tnh(float x){ x=clamp(x,-15.,15.); float e=exp(2.*x); return (e-1.)/(e+1.); }
+float dndh(float h){
+  h=max(h,0.);
+  float e=exp(-h/uHS);
+  float T=uT0-0.0065*min(h,11000.)+uDS*e;
+  float Tp=-(h<11000.?0.0065:0.)-uDS/uHS*e;
+  if(uInv0.z!=0.){ float a=tnh((h-uInv0.x)/uInv0.y); T+=uInv0.z*.5*(1.+a); Tp+=uInv0.z*.5/uInv0.y*(1.-a*a); }
+  if(uInv1.z!=0.){ float a=tnh((h-uInv1.x)/uInv1.y); T+=uInv1.z*.5*(1.+a); Tp+=uInv1.z*.5/uInv1.y*(1.-a*a); }
+  float nm=N1*exp(-h/8400.)*288./T;
+  return nm*(-0.034164/T-Tp/T);
+}
+void main(){
+  int li=int(gl_FragCoord.x);
+  N1=uN[li]; float br=uBR[li], ba=uBA[li];
+  float th0=uElLo+(gl_FragCoord.y/uNR)*(uElHi-uElLo);
+  float h=uH0, phi=0., al=th0, tau=0., refl=0., hitX=-1., hS=-9999., hL=-9999., gr=0., st=2.;
+  for(int i=0;i<5000;i++){
+    float th=al+phi;
+    float dn=dndh(h);
+    float s=abs(sin(th));
+    float dhm=h<400.?0.5:(h<3000.?12.:120.);
+    float ds=dhm/max(s,1e-7);
+    ds=min(ds,2.5e-4/(abs(dn)+1.6e-7));
+    ds=clamp(ds,2.,4000.);
+    float c=cos(th);
+    float hm=h+0.5*ds*sin(th), phim=phi+0.5*ds*c/(RE+h), alm=al+0.5*ds*c*dn;
+    float dnm=dndh(hm), thm=alm+phim, cm=cos(thm);
+    float hp=h, x0=phi*RE;
+    h+=ds*sin(thm); phi+=ds*cm/(RE+hm); al+=ds*cm*dnm;
+    float hq=max(hm,0.);
+    tau+=ds*(br*exp(-hq/8400.)+ba*exp(-hq/uHA));
+    float x1=phi*RE;
+    if(refl<.5){
+      if(x0<uDs && x1>=uDs) hS=mix(hp,h,(uDs-x0)/(x1-x0));
+      if(x0<uDl && x1>=uDl) hL=mix(hp,h,(uDl-x0)/(x1-x0));
+    }
+    if(h<0.){
+      float f=hp/(hp-h);
+      if(refl<.5){ hitX=mix(x0,x1,f); gr=abs(thm); }
+      refl+=1.;
+      float thn=al+phi; al=-thn-phi; h=-h;
+    }
+    if(h>30000.){ st=0.; break; }
+    if(x1>9e5 || refl>6.){ st=2.; break; }
+  }
+  o0=vec4(al,tau,hitX,st+(refl>.5?1.:0.));
+  o1=vec4(hS,hL,gr,refl);
+}`;
+
+const VIEW_FS=`#version 300 es
+precision highp float;
+uniform sampler2D uA, uB;
+uniform float uNR, uElLo, uElHi;
+uniform vec2 uRes;
+uniform float uElC, uAzC, uFov;
+uniform float uElS, uAzS, uRS, uTime, uExp, uShim, uKsky, uTw, uFade, uSig;
+uniform float uDs, uDl, uAzShip, uHasShip, uHasLand, uLandA0, uLandA1, uLandH;
+uniform vec3 uCol[6];
+uniform float uLimb[6], uTauHz[6], uExtG[6];
+out vec4 fc;
+float h13(vec3 p){ p=fract(p*vec3(.1031,.1030,.0973)); p+=dot(p,p.yxz+33.33); return fract((p.x+p.y)*p.z); }
+float vn(vec3 p){ vec3 i=floor(p), f=fract(p); f=f*f*(3.-2.*f);
+  return mix(mix(mix(h13(i),h13(i+vec3(1,0,0)),f.x),mix(h13(i+vec3(0,1,0)),h13(i+vec3(1,1,0)),f.x),f.y),
+             mix(mix(h13(i+vec3(0,0,1)),h13(i+vec3(1,0,1)),f.x),mix(h13(i+vec3(0,1,1)),h13(i+vec3(1,1,1)),f.x),f.y),f.z); }
+float n1(float x){ float i=floor(x), f=fract(x); f=f*f*(3.-2.*f); return mix(h13(vec3(i,1.7,3.1)),h13(vec3(i+1.,1.7,3.1)),f); }
+float shipH(float x){
+  if(abs(x)>62.) return -1.;
+  float hull=x>0.? 8.5+3.*smoothstep(28.,60.,x) : 8.;
+  hull*=1.-0.55*smoothstep(52.,62.,abs(x));
+  float top=hull;
+  if(x>-50. && x<-16.) top=max(top,15.5);
+  if(x>-42. && x<-27.) top=max(top,20.5);
+  if(x>-39. && x<-34.) top=max(top,23.);
+  if(x>-12. && x<-5.) top=max(top,24.5);
+  if(x>2. && x<34.) top=max(top,10.5+1.5*step(18.,x));
+  if(abs(x+55.)<0.5) top=max(top,27.);
+  if(abs(x-40.)<0.45) top=max(top,25.);
+  if(abs(x+31.)<0.35) top=max(top,29.);
+  return top;
+}
+float landH(float az){
+  if(az<uLandA0 || az>uLandA1) return -1.;
+  float u=(az-uLandA0)/(uLandA1-uLandA0);
+  float t=smoothstep(0.,0.12,u)*smoothstep(1.,0.8,u);
+  float x=az*260.;
+  float r=0.;
+  r+=0.55*(1.-abs(2.*n1(x)-1.));
+  r+=0.28*(1.-abs(2.*n1(x*2.3+5.)-1.));
+  r+=0.12*n1(x*6.1+11.);
+  r+=0.05*n1(x*17.+3.);
+  return uLandH*t*(0.18+0.82*r);
+}
+float sky(float al, float az, float tau, float thz){
+  tau=min(tau,thz+0.6);
+  float g=length(vec2(az-uAzS, al-uElS));
+  float ph=0.35+2.4/(1.+pow(g/0.011,2.))+0.9/(1.+pow(g/0.05,2.));
+  return uKsky*exp(-0.8*tau)*(1.-exp(-tau))*ph*uTw;
+}
+float sunDisc(int l, float al, float dal, float az){
+  float dx=(az-uAzS)/uRS; if(abs(dx)>=1.) return 0.;
+  float c=uRS*sqrt(1.-dx*dx);
+  float lo=al-0.5*dal, hi=al+0.5*dal;
+  float ov=max(0.,min(hi,uElS+c)-max(lo,uElS-c));
+  float cov=ov/max(dal,1e-9);
+  float dy=(al-uElS)/uRS; float r2=dx*dx+dy*dy;
+  float mu=sqrt(max(0.,1.-min(r2,1.)));
+  return cov*(1.-uLimb[l]*(1.-mu));
+}
+void main(){
+  vec2 p=gl_FragCoord.xy;
+  float py=uFov/uRes.y;
+  float az=uAzC+(p.x-0.5*uRes.x)*py;
+  float el=uElC+(p.y-0.5*uRes.y)*py;
+  // seeing: small cells of warm and cool air drifting through the line of sight
+  float sn=vn(vec3(az/2.6e-4+uTime*0.6, el/0.9e-4, uTime*0.7))+0.5*vn(vec3(az/0.9e-4-uTime*1.3, el/0.35e-4, uTime*1.9+7.));
+  float elS=el+uShim*2.2e-5*(sn-0.75);
+  float span=uElHi-uElLo;
+  float fr=(elS-uElLo)/span*uNR-0.5;
+  int i0=clamp(int(floor(fr)),0,int(uNR)-2);
+  float w=clamp(fr-float(i0),0.,1.);
+  float rpp=py/(span/uNR);
+  vec3 col=vec3(0.);
+  for(int l=0;l<6;l++){
+    vec4 a0=texelFetch(uA,ivec2(l,i0),0), a1=texelFetch(uA,ivec2(l,i0+1),0);
+    vec4 b0=texelFetch(uB,ivec2(l,i0),0), b1=texelFetch(uB,ivec2(l,i0+1),0);
+    bool same=abs(a0.w-a1.w)<.5;
+    vec4 a=same?mix(a0,a1,w):(w<.5?a0:a1);
+    vec4 b=(same && min(b0.x,b1.x)>-9000. && min(b0.y,b1.y)>-9000.)?mix(b0,b1,w):(w<.5?b0:b1);
+    float dal=max(abs(a1.x-a0.x)*rpp, 1e-7);
+    int st=int(a.w+.5);
+    float L;
+    if(st==0){
+      L=sky(a.x,az,a.y,uTauHz[l])+exp(-a.y)*sunDisc(l,a.x,dal,az);
+    } else if(st==1 || st==3){
+      // the sea: sky reflected in it, ruffled by waves, and the glitter path where facets tilt toward the sun
+      float x=max(a.z,1.), gr=b.z;
+      float fade=exp(-x/2600.);
+      float wv=vn(vec3(az*x/7., x/22.-uTime*0.35, uTime*0.25))*0.65+vn(vec3(az*x/2.3, x/7.+uTime*0.5, uTime*0.6))*0.35;
+      float refl=(st==1?sky(a.x,az,a.y,uTauHz[l]):sky(0.0005,az,uTauHz[l],uTauHz[l]))*0.62*(1.+0.9*fade*(wv-0.5));
+      float tsl=gr+(uElS-a.x);
+      float elOk=smoothstep(-0.0004,0.0012,tsl)*exp(-pow((uElS-a.x)/(2.*uSig),2.));
+      float wAz=uRS*0.9+2.*uSig*max(gr,2e-4)+0.0012;
+      float sp=vn(vec3(az*x/1.1, x/3.2, uTime*2.2)); sp=pow(sp,7.)*9.;
+      float spark=mix(1.,sp,fade*0.85+0.1);
+      float gl=(b.w<1.5?0.045:0.006)*exp(-a.y)*exp(-pow((az-uAzS)/wAz,2.))*elOk*spark;
+      L=refl+gl;
+    } else {
+      L=sky(0.0005,az,uTauHz[l],uTauHz[l])*0.8;
+    }
+    // things on the horizon, wherever the ray passes under their outline
+    float cov=0., D=0.;
+    if(uHasShip>.5 && b.x>-9000.){
+      float hp=shipH((az-uAzShip)*uDs);
+      float dh=max(abs(b1.x-b0.x)*rpp,1e-3);
+      cov=clamp((hp-b.x)/dh+0.5,0.,1.); D=uDs;
+    }
+    if(cov<1. && uHasLand>.5 && b.y>-9000.){
+      float hp=landH(az);
+      float dh=max(abs(b1.y-b0.y)*rpp,1e-3);
+      float c2=clamp((hp-b.y)/dh+0.5,0.,1.);
+      if(c2>cov){ cov=c2; D=uDl; }
+    }
+    if(cov>0.){
+      float tr=exp(-uExtG[l]*D);
+      float air=sky(0.0006,az,uTauHz[l],uTauHz[l]);
+      float Lo=air*(1.-tr)+air*0.05*tr;
+      L=mix(L,Lo,cov);
+    }
+    col+=uCol[l]*L;
+  }
+  col*=uExp;
+  // tone: half per channel, half by luminance, so the dazzled sun stays gold rather than white
+  float Y=max(dot(col,vec3(0.2126,0.7152,0.0722)),1e-6);
+  vec3 pc=1.-exp(-col), pl=col*(1.-exp(-Y))/Y;
+  col=clamp(mix(pc,pl,0.5),0.,1.);
+  float lu=dot(col,vec3(0.2126,0.7152,0.0722)); col=max(mix(vec3(lu),col,1.15),0.);
+  col=pow(col,vec3(1./2.2));
+  col+=(h13(vec3(p,uTime))-0.5)/255.;
+  fc=vec4(col*uFade,1.);
+}`;
+
+const pTrace=prog(TRACE_FS), pView=prog(VIEW_FS);
+const vao=gl.createVertexArray(); gl.bindVertexArray(vao);
+const vb=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,vb);
+gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,1,-1,-1,1,1,1]),gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0,2,gl.FLOAT,false,0,0);
+
+let NR=1024;
+let texA=null, texB=null, fb=null, rb=null;
+function mkTables(){
+  for(const t of [texA,texB]) if(t) gl.deleteTexture(t);
+  const mk=()=>{ const t=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,t);
+    gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA32F,6,NR,0,gl.RGBA,gl.FLOAT,null);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.NEAREST);
+    gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE); return t; };
+  texA=mk(); texB=mk();
+  if(!fb) fb=gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT0,gl.TEXTURE_2D,texA,0);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER,gl.COLOR_ATTACHMENT1,gl.TEXTURE_2D,texB,0);
+  gl.drawBuffers([gl.COLOR_ATTACHMENT0,gl.COLOR_ATTACHMENT1]);
+  if(gl.checkFramebufferStatus(gl.FRAMEBUFFER)!==gl.FRAMEBUFFER_COMPLETE){ noGL(); throw new Error('fbo'); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  rb=new Float32Array(6*NR*4);
+}
+
+let W=0,H=0;
+function resize(){
+  const dpr=Math.min(window.devicePixelRatio||1,1.5);
+  W=Math.floor(innerWidth*dpr); H=Math.floor(innerHeight*dpr); cv.width=W; cv.height=H;
+  const nr=clamp(Math.ceil(H*1.15/64)*64,512,1600);
+  if(nr!==NR||!texA){ NR=nr; mkTables(); }
+  const dd=Math.min(window.devicePixelRatio||1,2), r=dg.getBoundingClientRect();
+  dg.width=Math.max(1,Math.round(r.width*dd)); dg.height=Math.max(1,Math.round(r.height*dd));
+}
+resize(); addEventListener('resize',resize);
+
+// ---------- state ----------
+let tSc=0, wall=0, paused=false, speed=1, fade=0, showText=!QS.has('notext'), showDiag=!QS.has('nodiag');
+let fov=1.25*DEG, autoZoom=true, userEl=0, userAz=0, follow=true, azCam=0;
+let hz={el:0,alpha:0,tau:0}, hzT=0;
+let el0=0, az0=0, vEl=0.008*DEG;
+let peakY=0, expo=null, sunSeenT=0, goneT=0, lastY=0, bandsVis=[0,0,0,0,0,0], everSeen=false;
+let tauHz=[0,0,0,0,0,0];
+let leaving=false;
+const shipAz0={v:0};
+
+function sunPos(t){ const cot=1/Math.tan(SC.slant*DEG); return {el:el0-vEl*t, az:az0+vEl*cot*t}; }
+function setupScene(){
+  INV=SC.inv.map(v=>v.slice());
+  hz=findHorizon();
+  // start with the sun's lower edge a little over half a degree above the horizon you see
+  const thStart=hz.el+RSUN+0.62*DEG;
+  el0=traceCPU(thStart,3).al; az0=0;
+  const cot=1/Math.tan(SC.slant*DEG);
+  const tSet=(el0-hz.alpha)/vEl;               // roughly when the sun's centre reaches the horizon
+  const azSet=az0+vEl*cot*tSet;
+  SC._azSet=azSet;
+  if(SC.ship) shipAz0.v=azSet+SC.ship.off*DEG-SC.ship.v*DEG*tSet*0.9;
+  // optical depth of an ordinary grazing path, the airlight that a very long path saturates to
+  tauHz=LAM.map((l,i)=>BRAY[i]*Math.sqrt(PI*RE*8400/2)*Math.exp(-SC.h0/8400)+SC.aer*550/l*Math.sqrt(PI*RE*SC.ha/2)*Math.exp(-SC.h0/SC.ha));
+  tSc=QS.has('t')&&!setupScene.done?+QS.get('t'):0; setupScene.done=true;
+  expo=null; peakY=0; sunSeenT=0; goneT=0; everSeen=false; azCam=sunPos(tSc).az; diagT=0;
+}
+function breathe(t){
+  const b=SC.breathe;
+  INV=SC.inv.map((v,i)=>[v[0]+b*(Math.sin(t*0.21+i*1.7)*0.7+Math.sin(t*0.077+i)*0.3), v[1], v[2]]);
+}
+
+// ---------- the eye ----------
+function skyJS(al,az,tau,s,l){
+  tau=Math.min(tau,tauHz[l]+0.6);
+  const g=Math.hypot(az-s.az,al-s.el);
+  const ph=0.35+2.4/(1+Math.pow(g/0.011,2))+0.9/(1+Math.pow(g/0.05,2));
+  return KSKY*Math.exp(-0.8*tau)*(1-Math.exp(-tau))*ph*twilight(s);
+}
+const KSKY=0.00035;
+function twilight(s){ return Math.exp(Math.min(0,s.el+0.15*DEG)/(0.9*DEG)); }
+function adapt(dt,s,elLo,elHi){
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fb); gl.readBuffer(gl.COLOR_ATTACHMENT0);
+  gl.readPixels(0,0,6,NR,gl.RGBA,gl.FLOAT,rb);
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null);
+  let ySun=0, ySky=0; const vis=[0,0,0,0,0,0];
+  for(let i=0;i<NR;i++){
+    let ys=0, yk=0;
+    for(let l=0;l<6;l++){
+      const o=(i*6+l)*4, al=rb[o], tau=rb[o+1], st=Math.round(rb[o+3]);
+      if(st!==0) continue;
+      if(Math.abs(al-s.el)<RSUN){ ys+=WY[l]*Math.exp(-tau)*0.8; vis[l]=1; }
+      yk+=WY[l]*skyJS(al,s.az,tau,s,l);
+    }
+    if(ys>ySun) ySun=ys; if(yk>ySky) ySky=yk;
+  }
+  bandsVis=vis; lastY=ySun; peakY=Math.max(peakY,ySun);
+  // the eye settles on the sky; the sun is left to dazzle
+  const target=Math.min(0.16/Math.max(ySky,1e-9),45/Math.max(ySun,1e-9));
+  if(expo===null||dt<0) expo=target;
+  else { const k=target<expo?2.2:0.28; expo=Math.exp(Math.log(expo)+(Math.log(target)-Math.log(expo))*Math.min(1,dt*k)); }
+  if(ySun>0){ everSeen=true; goneT=0; } else if(everSeen) goneT+=dt;
+}
+
+// ---------- ray diagram ----------
+let diagT=0, diagRays=[];
+function buildDiag(elLo,elHi,s){
+  const X=SC.diagX*1000, rays=[];
+  const N=34;
+  for(let k=0;k<N;k++){
+    const th=elLo+(elHi-elLo)*(k+0.5)/N;
+    const pts=[];
+    const r=traceCPU(th,3,pts,X);
+    const full=traceCPU(th,3);
+    let kind=full.st===0?(full.refl?1:0):2;
+    const onSun=kind===0&&Math.abs(full.al-s.el)<RSUN;
+    rays.push({pts,kind,onSun});
+  }
+  diagRays=rays;
+}
+function drawDiag(s){
+  const c=dg.getContext('2d'), w=dg.width, h=dg.height;
+  c.clearRect(0,0,w,h);
+  if(!showText||!showDiag) return;
+  const dpr=w/Math.max(1,dg.getBoundingClientRect().width);
+  c.fillStyle='rgba(4,6,12,0.62)'; c.fillRect(0,0,w,h);
+  const pl=Math.round(w*0.2), pr=w-6*dpr, pt=16*dpr, pb=h-16*dpr;
+  const X=SC.diagX*1000, Hm=SC.diagH;
+  const fx=x=>pl+(pr-pl)*x/X, fy=y=>pb-(pb-pt)*y/Hm;
+  // temperature profile
+  let Tmin=1e9,Tmax=-1e9; const Ts=[];
+  for(let k=0;k<=60;k++){ const hh=Hm*k/60, T=atmT(hh)[0]; Ts.push(T); Tmin=Math.min(Tmin,T); Tmax=Math.max(Tmax,T); }
+  if(Tmax-Tmin<1){ const m=(Tmax+Tmin)/2; Tmin=m-0.5; Tmax=m+0.5; }
+  const tl=5*dpr, tr=pl-8*dpr;
+  c.strokeStyle='rgba(255,170,120,0.85)'; c.lineWidth=1.3*dpr; c.beginPath();
+  Ts.forEach((T,k)=>{ const x=tl+(tr-tl)*(T-Tmin)/(Tmax-Tmin), y=fy(Hm*k/60); k?c.lineTo(x,y):c.moveTo(x,y); }); c.stroke();
+  c.fillStyle='rgba(238,240,244,0.75)'; c.font=(9*dpr)+'px Courier New, monospace';
+  c.fillText('T',tl,pt-4*dpr);
+  c.fillText(Hm+' m',pl+3*dpr,pt+8*dpr);
+  c.fillText(SC.diagX+' km',pr-34*dpr,pb+12*dpr);
+  // sea and objects
+  c.strokeStyle='rgba(120,160,200,0.6)'; c.lineWidth=1*dpr; c.beginPath(); c.moveTo(pl,pb); c.lineTo(pr,pb); c.stroke();
+  c.fillStyle='rgba(200,210,220,0.5)';
+  if(SC.ship&&SC.ship.D<X) c.fillRect(fx(SC.ship.D)-1.5*dpr,fy(25),3*dpr,fy(0)-fy(25));
+  if(SC.land&&SC.land.D<X) c.fillRect(fx(SC.land.D)-2*dpr,fy(Math.min(SC.land.h,Hm)),4*dpr,fy(0)-fy(Math.min(SC.land.h,Hm)));
+  // rays
+  c.save(); c.beginPath(); c.rect(pl,pt-2,pr-pl,pb-pt+2); c.clip();
+  for(const r of diagRays){
+    c.strokeStyle=r.onSun?'rgba(255,236,170,0.95)':(r.kind===0?'rgba(235,160,90,0.45)':(r.kind===1?'rgba(110,160,230,0.5)':'rgba(230,110,140,0.6)'));
+    c.lineWidth=(r.onSun?1.5:0.9)*dpr; c.beginPath();
+    r.pts.forEach((p,k)=>{ const x=fx(p[0]), y=fy(p[1]); k?c.lineTo(x,y):c.moveTo(x,y); }); c.stroke();
+  }
+  c.restore();
+  c.fillStyle='rgba(255,236,170,0.95)'; c.beginPath(); c.arc(fx(0),fy(SC.h0),2.2*dpr,0,7); c.fill();
+}
+
+// ---------- render ----------
+function render(dt){
+  const s=sunPos(tSc);
+  // camera: follow the sun along the horizon, keep the horizon a little below the middle
+  if(autoZoom&&dt>=0){
+    // lean in on the lens once most of the sun has gone
+    const tf=(everSeen&&lastY<0.3*peakY)?0.5*DEG:1.25*DEG;
+    fov=Math.exp(Math.log(fov)+(Math.log(tf)-Math.log(fov))*Math.min(1,dt*0.35));
+  }
+  if(follow){ azCam+=(s.az-azCam)*Math.min(1,dt<0?1:dt*1.5); }
+  const azC=follow?azCam+userAz:userAz+azCam;
+  const elC=hz.el+0.13*fov+userEl;
+  const margin=0.08*fov+3e-5;
+  const elLo=elC-0.5*fov-margin, elHi=elC+0.5*fov+margin;
+  // 1. trace one ray per row per waveband
+  gl.bindFramebuffer(gl.FRAMEBUFFER,fb); gl.viewport(0,0,6,NR);
+  gl.useProgram(pTrace.p); let u=pTrace.u;
+  gl.uniform1f(u.uElLo,elLo); gl.uniform1f(u.uElHi,elHi); gl.uniform1f(u.uNR,NR);
+  gl.uniform1f(u.uH0,SC.h0); gl.uniform1f(u.uT0,SC.T0); gl.uniform1f(u.uDS,SC.dS); gl.uniform1f(u.uHS,SC.hs); gl.uniform1f(u.uHA,SC.ha);
+  gl.uniform1f(u.uDs,SC.ship?SC.ship.D:1e9); gl.uniform1f(u.uDl,SC.land?SC.land.D:1e9);
+  gl.uniform3fv(u.uInv0,INV[0]); gl.uniform3fv(u.uInv1,INV[1]);
+  gl.uniform1fv(u.uN,N1); gl.uniform1fv(u.uBR,BRAY); gl.uniform1fv(u.uBA,LAM.map(l=>SC.aer*550/l));
+  gl.bindVertexArray(vao); gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  // 2. the eye adapts (read the table back now and then)
+  if(dt<0||(frameN%5)===0) adapt(dt<0?-1:dt*5,s,elLo,elHi);
+  // 3. the view
+  gl.bindFramebuffer(gl.FRAMEBUFFER,null); gl.viewport(0,0,W,H);
+  gl.useProgram(pView.p); u=pView.u;
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,texA); gl.uniform1i(u.uA,0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D,texB); gl.uniform1i(u.uB,1);
+  gl.uniform1f(u.uNR,NR); gl.uniform1f(u.uElLo,elLo); gl.uniform1f(u.uElHi,elHi);
+  gl.uniform2f(u.uRes,W,H); gl.uniform1f(u.uElC,elC); gl.uniform1f(u.uAzC,azC); gl.uniform1f(u.uFov,fov);
+  gl.uniform1f(u.uElS,s.el); gl.uniform1f(u.uAzS,s.az); gl.uniform1f(u.uRS,RSUN);
+  gl.uniform1f(u.uTime,wall); gl.uniform1f(u.uExp,expo); gl.uniform1f(u.uShim,SC.shim); gl.uniform1f(u.uKsky,KSKY);
+  gl.uniform1f(u.uTw,twilight(s)); gl.uniform1f(u.uFade,fade); gl.uniform1f(u.uSig,0.09);
+  gl.uniform1f(u.uDs,SC.ship?SC.ship.D:1e9); gl.uniform1f(u.uDl,SC.land?SC.land.D:1e9);
+  gl.uniform1f(u.uHasShip,SC.ship?1:0); gl.uniform1f(u.uHasLand,SC.land?1:0);
+  gl.uniform1f(u.uAzShip,SC.ship?shipAz0.v+SC.ship.v*DEG*tSc:0);
+  if(SC.land){ gl.uniform1f(u.uLandA0,SC._azSet+SC.land.a0*DEG); gl.uniform1f(u.uLandA1,SC._azSet+SC.land.a1*DEG); gl.uniform1f(u.uLandH,SC.land.h); }
+  gl.uniform3fv(u.uCol,COL.flat()); gl.uniform1fv(u.uLimb,LIMB); gl.uniform1fv(u.uTauHz,tauHz);
+  gl.uniform1fv(u.uExtG,LAM.map((l,i)=>BRAY[i]*Math.exp(-SC.h0/8400)+SC.aer*550/l*Math.exp(-SC.h0/SC.ha)));
+  gl.drawArrays(gl.TRIANGLE_STRIP,0,4);
+  // 4. the diagram
+  diagT-=Math.max(dt,0);
+  if(diagT<=0&&showText&&showDiag){ buildDiag(elLo,elHi,s); diagT=0.6; }
+  drawDiag(s);
+}
+
+// ---------- text ----------
+const HINT=hint.innerHTML;
+function fmtA(x){ const m=x/ARCMIN; return (m<0?'&minus;':'')+Math.abs(m).toFixed(1)+'&prime;'; }
+function fmtD(x){ const d=x/DEG; return (d<0?'&minus;':'+')+Math.abs(d).toFixed(2)+'&deg;'; }
+function hudText(){
+  if(!showText){ hud.innerHTML=''; hint.style.display='none'; return; }
+  hint.style.display=''; hint.innerHTML=HINT;
+  const s=sunPos(tSc);
+  let t='<b>last green</b><br>'+SC.name+'<br>';
+  t+='eye '+SC.h0+' m above the sea &middot; at the horizon the light is bent by '+fmtA(hz.el-hz.alpha)+'<br>';
+  t+='the sun&rsquo;s centre is truly at '+fmtD(s.el)+' &middot; horizon seen at '+fmtD(hz.el)+'<br>';
+  const red=bandsVis[0]||bandsVis[1], grn=bandsVis[3]||bandsVis[4];
+  if(lastY>0&&!red&&grn) t+='<span style="color:#9dffb0">the red has set; what is left is green</span>';
+  else if(lastY>0&&!bandsVis[0]&&bandsVis[2]) t+='the deep red is gone below; yellow and green remain';
+  else if(lastY>0) t+=(s.el<hz.alpha?'the sun is below the horizon, and still seen':'the sun is setting');
+  else if(everSeen) t+='set';
+  else t+='&nbsp;';
+  if(paused) t+='<br>paused';
+  hud.innerHTML=t;
+}
+
+// ---------- input ----------
+let drag=null;
+cv.addEventListener('pointerdown',e=>{ drag={x:e.clientX,y:e.clientY,az:userAz,el:userEl}; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove',e=>{ if(!drag) return; const k=fov/Math.max(innerHeight,1);
+  userAz=drag.az-(e.clientX-drag.x)*k; userEl=clamp(drag.el+(e.clientY-drag.y)*k,-3*DEG,4*DEG); });
+const upE=()=>{ drag=null; }; cv.addEventListener('pointerup',upE); cv.addEventListener('pointercancel',upE);
+cv.addEventListener('wheel',e=>{ e.preventDefault(); autoZoom=false; fov=clamp(fov*Math.exp(e.deltaY*0.0012),0.25*DEG,6*DEG); },{passive:false});
+cv.addEventListener('dblclick',()=>{ autoZoom=false; fov=fov>0.9*DEG?0.45*DEG:1.25*DEG; });
+function nextScene(i){ scI=i===undefined?(scI+1)%SCENES.length:i; SC=SCENES[scI]; userAz=0; userEl=0; setupScene(); fade=0; leaving=false; if(autoZoom) fov=1.25*DEG; }
+addEventListener('keydown',ev=>{
+  const k=ev.key.toLowerCase();
+  if(k===' '){ paused=!paused; ev.preventDefault(); }
+  else if(k==='arrowleft'){ tSc=Math.max(0,tSc-6/speed*speed); expo=null; goneT=0; }
+  else if(k==='arrowright'){ tSc+=6; }
+  else if(k==='a'){ userAz=0; userEl=0; follow=true; autoZoom=true; }
+  else if(k==='n'){ leaving=true; }
+  else if(k==='f'){ speed=speed===1?5:1; }
+  else if(k==='z'){ autoZoom=false; fov=fov>0.9*DEG?0.45*DEG:(fov>0.4*DEG?3*DEG:1.25*DEG); }
+  else if(k==='d'){ showDiag=!showDiag; }
+  else if(k==='h'){ showText=!showText; }
+  else if(k>='1'&&k<='5'){ nextScene(+k-1); }
+  hudText();
+});
+
+// ---------- loop ----------
+let last=performance.now(), hudT=0, frameN=0;
+function step(dt){
+  if(paused) return;
+  wall+=dt; tSc+=dt*speed;
+  breathe(wall);
+  hzT-=dt; if(hzT<=0&&SC.breathe>0){ hz=findHorizon(); hzT=1.0; }
+  if(everSeen&&goneT>9) leaving=true;
+  if(tSc>480) leaving=true;
+  if(leaving){ fade-=dt*0.7; if(fade<=0){ nextScene(); } }
+  else fade=Math.min(1,fade+dt*0.6);
+}
+setupScene();
+if(QS.has('shot')) fade=1;
+function frame(t){
+  const dt=Math.min(0.05,(t-last)/1000); last=t;
+  step(dt);
+  render(dt); frameN++;
+  hudT-=dt; if(hudT<=0){ hudText(); hudT=0.3; }
+  requestAnimationFrame(frame);
+}
+render(-1); hudText();
+requestAnimationFrame(frame);
+window.__lg={ at:(i,t,f)=>{ SC=SCENES[scI=i]; setupScene(); tSc=t; if(f) fov=f*DEG; fade=1; paused=true; breathe(0); expo=null; render(-1); render(0.016); hudText(); },
+  get rb(){ return rb; }, cpu:(th)=>traceCPU(th*DEG,3), get NR(){return NR;}, get state(){ const s=sunPos(tSc); return {sunEl:s.el/DEG, hz:hz.el/DEG, hzAlpha:hz.alpha/DEG, y:lastY, vis:bandsVis, expo, tSc}; } };
+})();
+</script>
+</body>
+</html>

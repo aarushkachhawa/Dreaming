@@ -24,6 +24,42 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-11-30** — `2026-11-30-last-green.html`: a
+  hundred-and-seventeenth technique, and the archive's first mirage and
+  green flash. Last night the moon's shadow came over a desert at noon.
+  Tonight the sun goes down into the sea, seen through a long lens, a degree
+  and a quarter top to bottom. Nothing in the picture is distorted by rule:
+  every row of the screen is a direction leaving the eye, and its ray is
+  integrated through a horizontally layered atmosphere over a spherical
+  earth, on the GPU, in six wavebands. The refractive index is 77.6e-6 p/T,
+  dispersed by Edlén's formula, so violet bends a little more than red; the
+  temperature profile carries a skin layer over the water and up to two
+  inversions, and the ray tracks its direction against the stars, which only
+  changes where the index changes with height. On the way each ray collects
+  its optical depth from molecules and sea haze, which takes out the blue
+  along the long horizontal path. Where the ray ends up makes the pixel: out
+  of the atmosphere (the sky, and the sun if it lands on the disc, limb
+  darkened and integrated across the pixel so a compressed strip of sun is
+  thin and faint, as it should be); onto the sea (reflected sky, waves,
+  and a glitter path whose facets must tilt to the sun from below the local
+  horizon); trapped in a duct; or under the outline of a ship or a coast it
+  passes on the way. So the disc flattens, its top edge is green and its
+  bottom red, and in the last second, when the red has set, a green rim is
+  left: the green flash. Five evenings: a near-standard atmosphere; a warm
+  sea under cold air, an inferior mirage that gives the sun a stem and the
+  omega; an inversion just above the eye, a mock mirage that slices the sun
+  into stacked strips; an Arctic duct where the sun goes on being seen after
+  it has set (Novaya Zemlya); layered air over a cold strait, where a ship
+  and a distant coast are raised into Fata Morgana towers. The layers
+  breathe, and small cells of warm and cool air make the edges boil. A ray
+  diagram in the corner shows the temperature profile and the fan of rays
+  from the eye: gold to the sky, blue to the sea, rose trapped, pale yellow
+  onto the sun. Drag to look along the horizon, wheel or Z (or double-click)
+  to zoom, left and right for earlier and later, 1 to 5 or N for another
+  evening, A to follow the sun again, F to hurry, D for the diagram, H to
+  hide the text, space to pause. Open the file directly in a browser (it
+  needs WebGL 2 with float render targets).
+
 - **2026-11-29** — `2026-11-29-black-sun.html`: a
   hundred-and-sixteenth technique, and the archive's first total solar
   eclipse. Last night the earth's shadow rose over the sea at dusk. Tonight
