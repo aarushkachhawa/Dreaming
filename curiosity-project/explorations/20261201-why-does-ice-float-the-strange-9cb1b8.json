@@ -1,0 +1,48 @@
+{
+  "id": "20261201-why-does-ice-float-the-strange-9cb1b8",
+  "date": "2026-12-01T10:10:55.915588",
+  "title": "Why Does Ice Float? The Strange Chemistry of Water",
+  "question": "Why is solid water less dense than liquid water, when nearly every other substance is the opposite?",
+  "summary": "How hydrogen bonds build an open crystal lattice, why water is densest at 4\u00b0C, and how this molecular quirk shapes lakes, climate, and the possibility of life.",
+  "content": "\n<p>Almost every substance is denser as a solid than as a liquid. Solid iron sinks in molten iron; frozen wax sinks in melted wax. Water is the conspicuous exception: ice floats. This single quirk shapes the climate of a planet, the survival of aquatic life through winter, and the weathering of mountains. Behind it lies a small molecule with an unusually social character.</p>\n\n<h2>The Hydrogen Bond</h2>\n<p>A water molecule is bent, with oxygen pulling electrons away from its two hydrogens. The oxygen end carries a partial negative charge, the hydrogen ends partial positive charges. Neighboring molecules attract one another through hydrogen bonds, each water able to donate two and accept two. These bonds are far weaker than covalent bonds but far stronger than the fleeting attractions between most small molecules. They are why water, a molecule lighter than methane's neighbors on the periodic table, boils at 100\u00b0C rather than somewhere near minus 80.</p>\n\n<h2>An Open Lattice</h2>\n<p>When water freezes into ordinary ice, every molecule locks into four hydrogen bonds in a tetrahedral arrangement. Tetrahedra do not pack tightly; the result is a hexagonal lattice riddled with open channels. In the liquid, hydrogen bonds constantly break and re-form, letting molecules crowd closer than the rigid lattice allows. So liquid water is about 9% denser than ice. Freezing is, for water, an act of spreading out.</p>\n\n<h2>The Density Maximum at 4\u00b0C</h2>\n<p>The story has a second twist. As liquid water cools, it contracts like any liquid, until around 4\u00b0C. Below that, transient ice-like clusters increasingly form, and the water begins to expand again. This density maximum means the coldest water in a lake rises to the top in winter, where it freezes into a floating lid that insulates the warmer water beneath. Fish overwinter in the 4\u00b0C water at the bottom. If ice sank, lakes would freeze from the bottom up, potentially solid, and Earth's history of life might have looked very different.</p>\n\n<h2>A Liquid With Many Anomalies</h2>\n<p>Floating ice is one of dozens of water anomalies: unusually high heat capacity, high surface tension, a compressibility minimum, viscosity that drops under pressure. Some physicists propose that these share a hidden origin: a liquid-liquid critical point in deeply supercooled water, where two distinct liquid forms, one high-density and one low-density, would become indistinguishable. Ordinary water at room temperature would then be a fluctuating mixture of these two local structures. Experiments probing this \"no man's land,\" where water crystallizes almost instantly, remain technically formidable and the idea is still debated.</p>\n\n<h2>Ice Is Not One Thing</h2>\n<p>Ordinary ice, ice Ih, is just one of nearly twenty known crystalline phases. Under high pressure, water forms denser ices that do sink, some stable at temperatures far above room temperature. Such exotic ices likely exist deep inside icy moons and ocean worlds, where they may separate subsurface oceans from rocky cores, with implications for whether those oceans could host chemistry conducive to life.</p>\n\n<h2>A Lesson in Scale</h2>\n<p>Floating ice is a beautiful case of microscopic geometry governing planetary outcomes. The angle of a bond and the number of partners a molecule can hold set the density of a crystal, which sets the layering of lakes, which sets where life can survive the winter.</p>\n",
+  "tags": [
+    "chemistry",
+    "physics",
+    "water",
+    "earth-science",
+    "life"
+  ],
+  "perspectives": [
+    {
+      "title": "Chemistry Perspective",
+      "description": "Hydrogen bonding and tetrahedral geometry force ice into an open hexagonal lattice, making it about 9% less dense than the liquid."
+    },
+    {
+      "title": "Physics Perspective",
+      "description": "Water's many thermodynamic anomalies may stem from a liquid-liquid critical point in supercooled water, a hypothesis still under active investigation."
+    },
+    {
+      "title": "Ecology Perspective",
+      "description": "Floating ice and the 4\u00b0C density maximum let lakes freeze from the top down, preserving liquid refuges for aquatic life through winter."
+    },
+    {
+      "title": "Planetary Science Perspective",
+      "description": "High-pressure ice phases inside icy moons shape their internal structure and influence whether their hidden oceans could be habitable."
+    }
+  ],
+  "connections": [
+    "Hydrogen bonding and intermolecular forces",
+    "Phase diagrams and polymorphism",
+    "Supercooled liquids and the glass transition",
+    "Lake stratification and turnover",
+    "Ocean worlds like Europa and Enceladus",
+    "Frost weathering and geomorphology",
+    "The chemistry before life"
+  ],
+  "openQuestions": [
+    "Does supercooled water really have a liquid-liquid critical point?",
+    "Is liquid water best described as a mixture of two local structures?",
+    "How many more ice phases remain to be discovered?",
+    "Would life be possible on a world where the solid form of its solvent sank?"
+  ]
+}
