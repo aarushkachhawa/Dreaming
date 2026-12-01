@@ -24,6 +24,36 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-01** — `2026-12-01-second-self.html`: a
+  hundred-and-eighteenth technique, and the archive's first glory and
+  Brocken spectre. Last night the sun went down into the sea; tonight it has
+  just come up behind you, and you stand on a ridge above a sea of fog. Your
+  shadow falls on the fog and round the shadow of your head there are rings of
+  coloured light. Nothing is painted on the fog. Every pixel is a ray from the
+  eye, followed into the billowing deck (and through loose wisps above it) by
+  importance sampling its transmittance, and at each depth it asks whether the
+  droplet there is lit: shadows are parallel columns along the sunlight, so a
+  point is in shadow when its position across the beam falls inside the
+  outline of you, your friend or the ridge, softened by a penumbra that grows
+  with distance from the sun's half-degree disc. All of them converge, in
+  perspective, on the antisolar point, which is why the spectre is a long dim
+  giant whose head is always there. The light the droplets send back is Mie's
+  exact solution for a sphere of water: a background worker sums the partial
+  wave series (Riccati-Bessel functions, D_n by downward recurrence, a few
+  hundred terms) for eight wavelengths with water's index at each, and for
+  drop sizes drawn one at a time from a gamma distribution, so the glory
+  sharpens as you watch. The phase function from 120 to 180 degrees is mixed
+  through the CIE observer and smeared by the sun's disc; it holds the glory,
+  which no ray picture explains, and the nearly white cloud bow at 40 degrees.
+  Your shadow runs across the rock at your feet and on into the fog. Five
+  mornings: the Brocken, small drops with a wide glory, a friend beside you
+  whose shadow has no glory (theirs is round their own head), fog boiling up
+  to just below your boots, and old cloud with large drops, tight rings and a
+  coloured bow. Drag to look around, wheel, Z or double-click to zoom on the
+  glory, click or W to wave (the giant waves back), C for a friend, 1 to 5 or
+  N for another morning, D for the phase function, H to hide the text, space
+  to pause. Open the file directly in a browser (it needs WebGL 2).
+
 - **2026-11-30** — `2026-11-30-last-green.html`: a
   hundred-and-seventeenth technique, and the archive's first mirage and
   green flash. Last night the moon's shadow came over a desert at noon.
