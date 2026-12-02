@@ -1,0 +1,48 @@
+{
+  "id": "20261202-the-banach-tarski-paradox-one--d5d062",
+  "date": "2026-12-02T10:11:06.772216",
+  "title": "The Banach\u2013Tarski Paradox: One Ball Becomes Two",
+  "question": "How can a ball be cut into finitely many pieces and reassembled into two balls of the same size \u2014 and what does this say about space and infinity?",
+  "summary": "A 1924 theorem shows a solid ball can be split into five pieces and rigidly reassembled into two identical copies. Exploring non-measurable sets, the self-duplicating free group of rotations, the Axiom of Choice, and why the paradox says more about our models than about matter.",
+  "content": "\n<p>Take a solid ball. Cut it into five pieces. Move and rotate those pieces \u2014 no stretching, no shrinking, no gaps \u2014 and reassemble them into two solid balls, each identical in size to the original. This is the Banach\u2013Tarski paradox, proved in 1924 by Stefan Banach and Alfred Tarski. It is not a trick or an error. It is a theorem, and it tells us something unsettling about the gap between mathematical space and physical intuition.</p>\n\n<h2>How Can Volume Double?</h2>\n<p>The resolution is that the pieces are not pieces in any ordinary sense. They are so infinitely scattered and intricate that they have no well-defined volume at all \u2014 they are \"non-measurable sets.\" Volume is preserved by rigid motions only for sets that have a volume to begin with. Since the five pieces don't, there is no contradiction when the total appears to double. You cannot carve them with a knife, or even describe them point by point; their existence is proved, not exhibited.</p>\n\n<h2>The Engine: A Paradoxical Group</h2>\n<p>The heart of the proof is a fact about rotations. Pick two rotations of a sphere about different axes by an irrational angle, call them <em>a</em> and <em>b</em>. Every sequence of these rotations and their inverses produces a distinct rotation, forming a \"free group.\" This group has a strange self-similarity: it can be split into pieces that, after shifting one of them by a single rotation, reassemble into two full copies of the whole group. Words starting with <em>a</em>, once multiplied by <em>a</em> inverse, become everything except words starting with <em>a</em> inverse. The group duplicates itself using only its own structure.</p>\n<p>Because these rotations act on the sphere, the duplication of the group can be transferred to the points of the sphere, and then, ray by ray, to the solid ball. The same trick fails in one and two dimensions, because the groups of rigid motions there are \"amenable\" \u2014 too commutative to contain a free group. Three dimensions is the first place where rotations are rich enough to tangle.</p>\n\n<h2>The Axiom of Choice</h2>\n<p>One step requires choosing a single representative point from each of uncountably many orbits, with no rule to specify which. That step needs the Axiom of Choice, which asserts such selections always exist. Choice is independent of the other standard axioms: you can do consistent mathematics with it or without it. Without Choice (and with certain alternatives), every subset of space can be measurable and the paradox disappears. With it, we gain powerful theorems \u2014 every vector space has a basis, every product of compact spaces is compact \u2014 and inherit monsters like these.</p>\n\n<h2>Is the Paradox About Reality?</h2>\n<p>Almost certainly not. Matter is made of finitely many atoms, and physical cutting produces measurable pieces. The paradox reveals that the real number continuum, our model of space, contains far more structure than physical space needs or perhaps has. Some see it as evidence that Choice is false of \"true\" sets; most mathematicians see it as the price of a clean, powerful theory, and a reminder that intuition built from apples and clay does not extend to the infinite.</p>\n",
+  "tags": [
+    "mathematics",
+    "set theory",
+    "infinity",
+    "geometry",
+    "axiom of choice"
+  ],
+  "perspectives": [
+    {
+      "title": "Measure Theory Perspective",
+      "description": "The pieces are non-measurable: they have no volume, so conservation of volume never applies. The paradox marks the boundary of what 'size' can mean."
+    },
+    {
+      "title": "Group Theory Perspective",
+      "description": "The free group on two generators is paradoxical \u2014 it splits into parts that rebuild two copies of itself. Rotations in 3D contain such a group; those in 1D and 2D do not."
+    },
+    {
+      "title": "Foundations Perspective",
+      "description": "The proof depends on the Axiom of Choice. Banach\u2013Tarski is a test case for which axioms we accept and what we pay for their power."
+    },
+    {
+      "title": "Physics Perspective",
+      "description": "Real matter is discrete and physical cuts are measurable, so no lab can duplicate a ball. The theorem distinguishes mathematical continuum from physical space."
+    }
+  ],
+  "connections": [
+    "Cantor's different sizes of infinity",
+    "Hilbert's Grand Hotel",
+    "Vitali's non-measurable set",
+    "Amenable groups and von Neumann",
+    "G\u00f6del, Cohen and independence of the Axiom of Choice",
+    "Lebesgue measure and integration",
+    "Fractals and self-similarity"
+  ],
+  "openQuestions": [
+    "Should the Axiom of Choice be accepted as true, or merely as a useful convention?",
+    "Is physical space truly a continuum, and if so, could it contain non-measurable structure?",
+    "What is the minimum number of pieces needed in variants of the paradox, and why is five optimal for the ball?",
+    "Why do such counterintuitive results arise exactly at dimension three?"
+  ]
+}
