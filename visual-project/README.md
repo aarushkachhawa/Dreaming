@@ -24,6 +24,37 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-02** — `2026-12-02-sleeping-fire.html`: a
+  hundred-and-nineteenth technique, and the archive's first precious opal
+  and its first structural colour in a stone. Three nights of light bending
+  in air and water; tonight the colour is in the stone itself, and there is
+  no pigment in it. Opal is silica spheres a couple of hundred nanometres
+  across, settled into close-packed crystals, each patch of the stone a
+  domain with its own tilt of layers. Every pixel is a ray from the eye: it
+  meets the domed cabochon, picks up the polish's Fresnel reflection of the
+  room (a softbox lamp, a small fill, a dark ceiling), refracts in, and
+  visits five depths. At each it finds its domain (a 3-D Voronoi cell, so
+  domains have real shapes and lie over one another), and the domain's
+  layers act as a mirror: the reflected ray is followed back to the surface,
+  refracted out, and asked whether it finds the lamp. Its colour is the one
+  wavelength Bragg's law allows at that angle, 2 n d cos(theta) / m with
+  d = D sqrt(2/3) for face-centred cubic spheres of diameter D and n = 1.45,
+  first and second orders, through the CIE observer. A wobble of the layers
+  across each domain (mosaic spread) and stacking-fault striations let
+  colour roll across a patch, and the stone rocks gently in the fingers so
+  patches go out and others light. Five stones: a black opal from Lightning
+  Ridge with big harlequin domains on dark potch; a crystal opal with broad
+  flash seen through several layers; a white opal whose milky body scatters
+  light back around tiny pinfire domains; a boulder opal, a thin seam grown
+  through brown ironstone; and an Ethiopian honeycomb opal whose domains are
+  columns running down into a honey body. Hover anywhere to read the domain
+  under the cursor (sphere size, layer spacing, angle, wavelength, whether
+  it is lit). Drag to tilt the stone, shift-drag or right-drag to move the
+  lamp, wheel to come closer, double-click to level it, 1 to 5 for another
+  kind, N for another stone, D for the Bragg diagram, H to hide the text,
+  space to stop it rocking. Open the file directly in a browser (it needs
+  WebGL 2).
+
 - **2026-12-01** — `2026-12-01-second-self.html`: a
   hundred-and-eighteenth technique, and the archive's first glory and
   Brocken spectre. Last night the sun went down into the sea; tonight it has

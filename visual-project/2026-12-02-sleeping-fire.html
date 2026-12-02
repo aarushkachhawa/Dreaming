@@ -1,0 +1,543 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sleeping Fire</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#070608; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
+  canvas#c:active { cursor:grabbing; }
+  #hud { position:fixed; top:14px; left:16px; color:#f2efe9; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.9), 0 0 2px rgba(0,0,0,0.8);
+    pointer-events:none; user-select:none; max-width:min(560px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #probe { opacity:.86; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#f2efe9; opacity:.66; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #dg { position:fixed; right:16px; top:14px; width:340px; height:210px; pointer-events:none; display:none; }
+  #nogl { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#ccd; font-family:'Courier New', monospace; }
+  @media (max-width:640px){ #hud{ font-size:11px; } #hint{ font-size:10px; } #dg{ width:220px; height:136px; right:8px; top:auto; bottom:72px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="dg"></canvas>
+<div id="hud"><b>Sleeping Fire</b><br><span id="kind"></span><br><span id="desc"></span><br><span id="probe"></span></div>
+<div id="hint">drag &mdash; tilt the stone&nbsp;&nbsp;|&nbsp;&nbsp;shift-drag / right-drag &mdash; move the lamp&nbsp;&nbsp;|&nbsp;&nbsp;wheel &mdash; closer&nbsp;&nbsp;|&nbsp;&nbsp;double-click &mdash; level it&nbsp;&nbsp;|&nbsp;&nbsp;1&ndash;5 &mdash; another kind&nbsp;&nbsp;|&nbsp;&nbsp;N &mdash; another stone&nbsp;&nbsp;|&nbsp;&nbsp;D &mdash; Bragg diagram&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; stop rocking</div>
+<div id="nogl">this piece needs WebGL 2</div>
+<script>
+(function(){
+"use strict";
+// Sleeping fire. A polished opal turned in the fingers under a lamp. Opal has no pigment: it is
+// silica, the same stuff as glass, laid down from groundwater as spheres a few hundred nanometres
+// across. In common opal ("potch") the spheres are jumbled and the stone is a milky nothing. In
+// precious opal they are all one size and have settled into crystals: close-packed layers, stacked
+// like oranges in a crate, with each patch ("domain") of the stone a crystal of its own, its layers
+// tipped at its own angle. Light reflected from successive layers adds up only for the one wavelength
+// that fits the spacing (Bragg's law), so each domain is a coloured mirror, and it flashes only when
+// the lamp, the domain's layers and your eye line up. Turn the stone and the patches go out and
+// others light: the play of colour.
+//
+// Nothing is painted. Each pixel is a ray from the eye. It meets the domed surface of the cabochon,
+// picks up the polish's Fresnel reflection of the room, and refracts in. Along the way down it visits
+// a few depths, finds which domain it is in (a 3-D Voronoi cell, so domains have real shapes and
+// depth), and asks that domain's layers: reflect this ray, follow it back up to the surface, refract
+// it out, and see whether it finds the lamp. The colour is the wavelength Bragg allows at that angle,
+// lambda = 2 n d cos(theta) / m, with d the layer spacing of spheres of diameter D in a face-centred
+// cubic packing (d = D sqrt(2/3)) and n = 1.45, then pushed through the CIE observer. Big spheres put
+// the first order in the infrared and show their second order in violet; small ones top out in blue.
+// A slight wobble of the layers across each domain (mosaic spread) and stacking faults (striations)
+// let colour roll across a patch rather than switch.
+
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { antialias:false, preserveDrawingBuffer:false });
+if (!gl) { document.getElementById('nogl').style.display = 'flex'; return; }
+
+const VS = `#version 300 es
+in vec2 aP; void main(){ gl_Position = vec4(aP, 0.0, 1.0); }`;
+
+const FS = `#version 300 es
+precision highp float;
+precision highp int;
+uniform vec2 uRes;
+uniform mat3 uRot;
+uniform float uFov;
+uniform vec3 uKey, uFill;
+uniform float uDom; uniform vec3 uAniso;
+uniform float uDmean, uDspread, uGspread, uMosaic, uPotch, uStri, uMilk, uMatrix, uHoney, uClarity, uGain, uDgrad;
+uniform vec3 uBody;
+uniform vec3 uSeed;
+uniform vec3 uProbe;
+out vec4 o;
+
+const vec3 AX = vec3(1.0, 0.74, 0.40);
+const float NS = 1.45;
+
+uvec3 pcg3d(uvec3 v){
+  v = v * 1664525u + 1013904223u;
+  v.x += v.y*v.z; v.y += v.z*v.x; v.z += v.x*v.y;
+  v ^= v >> 16u;
+  v.x += v.y*v.z; v.y += v.z*v.x; v.z += v.x*v.y;
+  return v;
+}
+vec3 h33(vec3 p){ return vec3(pcg3d(uvec3(ivec3(floor(p)) + 65536))) * (1.0/4294967295.0); }
+float vn(vec3 p){
+  vec3 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+  float a = h33(i).x, b = h33(i+vec3(1,0,0)).x, c = h33(i+vec3(0,1,0)).x, d = h33(i+vec3(1,1,0)).x;
+  float e = h33(i+vec3(0,0,1)).x, g = h33(i+vec3(1,0,1)).x, h = h33(i+vec3(0,1,1)).x, k = h33(i+vec3(1,1,1)).x;
+  return mix(mix(mix(a,b,f.x), mix(c,d,f.x), f.y), mix(mix(e,g,f.x), mix(h,k,f.x), f.y), f.z);
+}
+float fbm(vec3 p){ return 0.55*vn(p) + 0.28*vn(p*2.03+7.1) + 0.17*vn(p*4.11+3.7); }
+
+void vor(vec3 c, out vec3 id, out float f1, out float f2){
+  vec3 i = floor(c), f = fract(c);
+  f1 = 9.0; f2 = 9.0; id = i;
+  for (int z=-1; z<=1; z++) for (int y=-1; y<=1; y++) for (int x=-1; x<=1; x++){
+    vec3 of = vec3(float(x), float(y), float(z));
+    vec3 r = of + 0.08 + 0.84*h33(i+of) - f;
+    float d = dot(r,r);
+    if (d < f1){ f2 = f1; f1 = d; id = i+of; } else if (d < f2) f2 = d;
+  }
+  f1 = sqrt(f1); f2 = sqrt(f2);
+}
+
+// CIE 1931 colour matching, multi-lobe Gaussian fit (Wyman, Sloan & Shirley 2013)
+float g2(float x, float m, float s1, float s2){ float t = (x-m)/(x<m ? s1 : s2); return exp(-0.5*t*t); }
+vec3 cie(float l){
+  return vec3(1.056*g2(l,599.8,37.9,31.0) + 0.362*g2(l,442.0,16.0,26.7) - 0.065*g2(l,501.1,20.4,26.2),
+              0.821*g2(l,568.8,46.9,40.5) + 0.286*g2(l,530.9,16.3,31.1),
+              1.217*g2(l,437.0,11.8,36.0) + 0.681*g2(l,459.0,26.0,13.8));
+}
+vec3 xyz2rgb(vec3 c){
+  vec3 r = vec3( 3.2406*c.x - 1.5372*c.y - 0.4986*c.z,
+                -0.9689*c.x + 1.8758*c.y + 0.0415*c.z,
+                 0.0557*c.x - 0.2040*c.y + 1.0570*c.z);
+  float m = min(r.r, min(r.g, r.b));
+  if (m < 0.0) r = max(r - 0.4*m, 0.0);   // a spectral line is outside sRGB: wash it a little toward white, clip the rest
+  return r;
+}
+
+// the room: a rectangular softbox (the lamp), a small round fill, a dim ceiling
+vec3 env(vec3 d){
+  vec3 col = vec3(0.0025, 0.0023, 0.0025) + vec3(0.010, 0.0095, 0.009) * max(d.z, 0.0);
+  float a = dot(d, uKey);
+  if (a > 0.0){
+    vec3 u = normalize(cross(uKey, abs(uKey.z) < 0.95 ? vec3(0,0,1) : vec3(0,1,0)));
+    vec3 w = cross(u, uKey);
+    float x = dot(d,u)/a, y = dot(d,w)/a;
+    float box = (1.0 - smoothstep(0.12, 0.17, abs(x))) * (1.0 - smoothstep(0.19, 0.25, abs(y)));
+    col += vec3(1.0, 0.96, 0.90) * 12.0 * box + vec3(1.0,0.95,0.88) * 0.10 * pow(a, 12.0);
+  }
+  col += vec3(0.85, 0.92, 1.0) * 2.4 * pow(max(dot(d, uFill), 0.0), 220.0);
+  return col;
+}
+float lum(vec3 c){ return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
+
+vec3 ironstone(vec3 q, vec3 nw){
+  float n = fbm(q*vec3(9.0,9.0,9.0) + uSeed);
+  vec3 c = mix(vec3(0.20, 0.09, 0.035), vec3(0.42, 0.24, 0.10), n);
+  c *= 0.75 + 0.5*vn(q*60.0);
+  float dif = 0.10 + 0.9*max(dot(nw, uKey), 0.0);
+  return c * dif * 0.55;
+}
+
+void main(){
+  bool probe = uProbe.z > 0.5;
+  vec2 fc = probe ? uProbe.xy : gl_FragCoord.xy;
+  vec2 uv = (fc - 0.5*uRes) / uRes.y;
+
+  vec3 ro = vec3(0.0, -1.25, 3.0);
+  vec3 fw = normalize(-ro);
+  vec3 rt = normalize(cross(fw, vec3(0,0,1)));
+  vec3 up = cross(rt, fw);
+  vec3 rd = normalize(fw + uFov*(uv.x*rt + uv.y*up));
+
+  mat3 Rt = transpose(uRot);
+  vec3 ros = Rt*ro, rds = Rt*rd;
+
+  vec3 q0 = ros/AX, d0 = rds/AX;
+  float qa = dot(d0,d0), qb = dot(q0,d0), qc = dot(q0,q0) - 1.0;
+  float disc = qb*qb - qa*qc;
+
+  // background: dark cloth with a soft pool of lamp light
+  float vig = 1.0 - 0.6*length(uv);
+  vec3 bg = vec3(0.0065, 0.0052, 0.0060) * vig * (0.85 + 0.15*vn(vec3(fc*0.9, 1.0)));
+  vec3 col = bg;
+  float kind = 0.0, pD = 0.0, pAng = 0.0, pL = 0.0, pBest = -1.0;
+
+  bool hit = false;
+  if (disc > 0.0){
+    float t = (-qb - sqrt(disc))/qa;
+    vec3 p = ros + t*rds;
+    if (t > 0.0 && p.z < 0.0){
+      // seen from below: the flat unpolished back
+      float tp = -ros.z / rds.z;
+      vec3 pb = ros + tp*rds;
+      if (tp > 0.0 && dot(pb.xy/AX.xy, pb.xy/AX.xy) < 1.0){
+        vec3 nw = uRot*vec3(0,0,-1);
+        col = vec3(0.05,0.045,0.04) * (0.15 + 0.85*max(dot(nw,uKey),0.0));
+        kind = 1.0; hit = true;
+      }
+    } else if (t > 0.0){
+      hit = true;
+      vec3 N = normalize(p/(AX*AX));
+      vec3 Nw = uRot*N;
+      float cosi = clamp(dot(-rds, N), 0.0, 1.0);
+      float F = 0.0337 + (1.0-0.0337)*pow(1.0-cosi, 5.0);
+      vec3 spec = env(reflect(rd, Nw)) * F;
+      vec3 v = refract(rds, N, 1.0/NS);
+      float dif = 0.06 + 0.94*max(dot(Nw, uKey), 0.0);
+
+      vec3 acc = vec3(0.0);
+      float tr = 1.0;
+      kind = 2.0;
+
+      // boulder opal: ironstone breaks the surface in places, and backs a thin opal seam
+      float layer = 1.0;
+      if (uMatrix > 0.0){
+        float m = fbm(p*vec3(1.6,1.6,2.5) + uSeed*0.37);
+        layer = 0.025 + 0.13*smoothstep(0.30, 0.75, m);
+        if (m < 0.30 + 0.25*(1.0-uMatrix)){ acc = ironstone(p, Nw); tr = 0.0; kind = 1.0; }
+      }
+
+      float depths[5] = float[5](0.008, 0.032, 0.065, 0.11, 0.17);
+      for (int k = 0; k < 5; k++){
+        if (tr < 0.01) break;
+        float tk = depths[k] * mix(0.7, 1.2, uClarity);
+        vec3 q = p + v*tk;
+        if (q.z < 0.006) { acc += tr * uBody * dif; tr = 0.0; break; }
+        if (tk > layer){ acc += tr * ironstone(q, Nw) * 0.6; tr = 0.0; break; }
+
+        // milky body scatters white light back from every depth
+        acc += tr * uMilk * 0.10 * vec3(0.96, 0.95, 0.92) * dif;
+
+        vec3 id; float f1, f2;
+        vor(q*uDom*uAniso + uSeed, id, f1, f2);
+        vec3 h  = h33(id + vec3(5.0, 11.0, 23.0));
+        vec3 h2 = h33(id + vec3(71.0, 3.0, 41.0));
+        float wall = smoothstep(0.0, 0.10, f2 - f1);
+        if (h2.x < uPotch){ tr *= 0.72 - 0.3*uMilk; continue; }
+
+        float D = uDmean + uDspread*(2.0*h.x - 1.0) + uDgrad*(vn(q*1.3 + uSeed*0.1) - 0.5);
+        float th = uGspread*sqrt(h.y), ph = 6.2831853*h.z;
+        vec3 g = vec3(sin(th)*cos(ph), sin(th)*sin(ph), cos(th));
+        vec3 wob = vec3(vn(q*7.0 + 1.3), vn(q*7.0 + 17.9), vn(q*7.0 + 33.1)) - 0.5;
+        vec3 wob2 = vec3(vn(q*31.0 + 5.7), vn(q*31.0 + 41.2), vn(q*31.0 + 77.7)) - 0.5;
+        g = normalize(g + uMosaic*2.2*wob + uMosaic*0.9*wob2);
+
+        float stri = 1.0 - uStri + uStri * smoothstep(-0.2, 0.9, sin(dot(q, g)*(90.0 + 80.0*h2.y) + 40.0*h2.z));
+        stri *= mix(1.0, wall, uHoney);
+        float dd = 0.8165*D;
+
+        vec3 dom = vec3(0.0);
+        float bestL = -1.0, bestLam = 0.0, bestC = 1.0;
+        for (int j = 0; j < 3; j++){
+          vec3 jt = (h33(id + vec3(float(j)*13.0 + 3.0, 7.0, 1.0)) - 0.5);
+          vec3 gj = normalize(g + uMosaic*0.9*jt);
+          float c = abs(dot(v, gj));
+          vec3 r = reflect(v, gj);
+          float L = 0.0;
+          if (r.z > 0.01){
+            vec3 q2 = q/AX, d2 = r/AX;
+            float a2 = dot(d2,d2), b2 = dot(q2,d2), c2 = dot(q2,q2) - 1.0;
+            float t2 = (-b2 + sqrt(max(b2*b2 - a2*c2, 0.0)))/a2;
+            vec3 pe = q + r*t2;
+            vec3 Ne = normalize(pe/(AX*AX));
+            vec3 ou = refract(r, -Ne, NS);
+            if (dot(ou,ou) < 0.5) L = 0.04; else L = lum(env(uRot*ou)) * 0.96;
+          }
+          float lam1 = 2.0*NS*dd*c;
+          vec3 cc = vec3(0.0);
+          if (lam1 > 380.0 && lam1 < 780.0) cc += xyz2rgb(cie(lam1));
+          float lam2 = 0.5*lam1;
+          if (lam2 > 380.0 && lam2 < 780.0) cc += 0.4*xyz2rgb(cie(lam2));
+          dom += cc * L;
+          if (L > bestL){ bestL = L; bestLam = lam1; bestC = c; }
+        }
+        dom *= (1.0/3.0) * stri;
+        float R = 0.20 * uGain;
+        vec3 add = tr * dom * R;
+        acc += add;
+        if (probe && lum(add) + 0.001*tr > pBest){
+          pBest = lum(add) + 0.001*tr; pD = D; pAng = acos(clamp(bestC, 0.0, 1.0)); pL = bestLam;
+          kind = bestL > 0.5 ? 4.0 : 3.0;
+        }
+        tr *= mix(0.58, 0.86, uClarity) * (1.0 - 0.55*uMilk);
+      }
+      if (tr > 0.0) acc += tr * uBody * dif;
+      col = acc * (1.0 - F) + spec;
+    }
+  }
+
+  if (probe){
+    o = vec4(clamp((pD-100.0)/300.0, 0.0, 1.0), clamp(pAng/1.5707963, 0.0, 1.0), clamp((pL-300.0)/600.0, 0.0, 1.0), kind*0.2 + 0.05);
+    return;
+  }
+
+  // tone map on the brightest channel so a blue flash stays blue instead of drifting to magenta,
+  // then let only the very brightest light bleach toward white
+  float mx = max(max(col.r, col.g), max(col.b, 1e-5));
+  float tm = 1.0 - exp(-mx*1.5);
+  col = col * (tm/mx);
+  col = mix(col, vec3(tm), smoothstep(1.2, 6.0, mx) * 0.6);
+  col = pow(col, vec3(1.0/2.2));
+  col += (h33(vec3(gl_FragCoord.xy, 7.0)).x - 0.5)/255.0;
+  o = vec4(col, 1.0);
+}`;
+
+function sh(type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { console.error(gl.getShaderInfoLog(s)); throw new Error('shader'); }
+  return s;
+}
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+gl.bindAttribLocation(prog, 0, 'aP');
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { console.error(gl.getProgramInfoLog(prog)); return; }
+gl.useProgram(prog);
+const vb = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const U = {};
+['uRes','uRot','uFov','uKey','uFill','uDom','uAniso','uDmean','uDspread','uGspread','uMosaic','uPotch','uStri','uMilk',
+ 'uMatrix','uHoney','uClarity','uGain','uDgrad','uBody','uSeed','uProbe'].forEach(n => U[n] = gl.getUniformLocation(prog, n));
+
+// probe target: one pixel, read back to say what is under the cursor
+const ptex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, ptex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+const pfb = gl.createFramebuffer();
+gl.bindFramebuffer(gl.FRAMEBUFFER, pfb);
+gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, ptex, 0);
+gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+
+const KINDS = [
+  { name:'black opal, harlequin', where:'Lightning Ridge, New South Wales',
+    desc:'dark potch behind thin colour bars, so every lit domain stands out on black; big angular domains',
+    dom:4.2, aniso:[1,1,0.55], Dmean:232, Dspread:42, Dgrad:20, gspread:0.42, mosaic:0.05, potch:0.05, stri:0.25,
+    milk:0.0, matrix:0, honey:0, clarity:0.35, gain:1.0, body:[0.004,0.004,0.005] },
+  { name:'crystal opal, broad flash', where:'Coober Pedy, South Australia',
+    desc:'clear body, so you see down through several layers of domains; wide domains that light all at once',
+    dom:1.5, aniso:[1,1,1.3], Dmean:218, Dspread:50, Dgrad:40, gspread:0.30, mosaic:0.13, potch:0.08, stri:0.35,
+    milk:0.04, matrix:0, honey:0, clarity:1.0, gain:0.85, body:[0.012,0.012,0.014] },
+  { name:'white opal, pinfire', where:'Andamooka, South Australia',
+    desc:'milky body that scatters white light back; tiny domains, each a pinpoint that winks as the stone turns',
+    dom:15.0, aniso:[1,1,1], Dmean:228, Dspread:55, Dgrad:30, gspread:0.75, mosaic:0.05, potch:0.22, stri:0.0,
+    milk:0.55, matrix:0, honey:0, clarity:0.3, gain:1.7, body:[0.30,0.30,0.29] },
+  { name:'boulder opal', where:'Winton, Queensland',
+    desc:'a seam of opal grown in the cracks of brown ironstone, polished through so both show',
+    dom:4.5, aniso:[1,1,0.6], Dmean:240, Dspread:45, Dgrad:30, gspread:0.40, mosaic:0.07, potch:0.06, stri:0.3,
+    milk:0.0, matrix:0.6, honey:0, clarity:0.4, gain:1.05, body:[0.005,0.004,0.006] },
+  { name:'honeycomb opal, digit pattern', where:'Wollo, Ethiopia',
+    desc:'columns of domains running down into a honey-coloured body, separated by fine walls',
+    dom:7.0, aniso:[1,1,0.14], Dmean:226, Dspread:60, Dgrad:40, gspread:0.55, mosaic:0.10, potch:0.10, stri:0.15,
+    milk:0.10, matrix:0, honey:1, clarity:0.85, gain:1.05, body:[0.075,0.050,0.022] },
+];
+let kindIx = 0, seed = [3, 5, 7];
+function newSeed(){ seed = [Math.floor(Math.random()*400)+1, Math.floor(Math.random()*400)+1, Math.floor(Math.random()*400)+1]; }
+
+// state
+let tiltX = 0, tiltY = 0, rock = true, rockT = 0, zoom = 1.0;
+let keyAz = -2.25, keyEl = 0.85;     // lamp: front-left, fairly high
+let showDiag = false, hideText = false;
+let mouse = { x: -1, y: -1, inside: false };
+let probeInfo = null;
+
+function setKind(i){
+  kindIx = (i + KINDS.length) % KINDS.length;
+  const k = KINDS[kindIx];
+  document.getElementById('kind').textContent = k.name + ' — ' + k.where;
+  document.getElementById('desc').textContent = k.desc;
+}
+setKind(0);
+
+let scale = Math.min(window.devicePixelRatio || 1, 1.5);
+function resize(){
+  canvas.width = Math.max(1, Math.round(innerWidth*scale));
+  canvas.height = Math.max(1, Math.round(innerHeight*scale));
+  sizeDiag();
+}
+window.addEventListener('resize', resize);
+
+function rotMat(ax, ay, az){
+  const cx=Math.cos(ax), sx=Math.sin(ax), cy=Math.cos(ay), sy=Math.sin(ay), cz=Math.cos(az), sz=Math.sin(az);
+  // R = Rx(ax) * Ry(ay) * Rz(az), row-major
+  const Rx=[1,0,0, 0,cx,-sx, 0,sx,cx], Ry=[cy,0,sy, 0,1,0, -sy,0,cy], Rz=[cz,-sz,0, sz,cz,0, 0,0,1];
+  const mul=(A,B)=>{ const C=new Array(9).fill(0); for(let i=0;i<3;i++)for(let j=0;j<3;j++)for(let k=0;k<3;k++)C[i*3+j]+=A[i*3+k]*B[k*3+j]; return C; };
+  const M = mul(mul(Rx,Ry),Rz);
+  return [M[0],M[3],M[6], M[1],M[4],M[7], M[2],M[5],M[8]];   // column-major for GL
+}
+function norm(v){ const l=Math.hypot(v[0],v[1],v[2]); return [v[0]/l,v[1]/l,v[2]/l]; }
+
+let lastProbe = 0;
+function setUniforms(){
+  const k = KINDS[kindIx];
+  const ax = tiltX + 0.16*Math.sin(rockT*0.41) + 0.06*Math.sin(rockT*1.13 + 1.0);
+  const ay = tiltY + 0.20*Math.sin(rockT*0.29 + 2.0) + 0.05*Math.sin(rockT*0.97);
+  gl.uniformMatrix3fv(U.uRot, false, new Float32Array(rotMat(ax, ay, 0.35)));
+  gl.uniform1f(U.uFov, 0.74/zoom);
+  const key = norm([Math.cos(keyAz)*Math.cos(keyEl), Math.sin(keyAz)*Math.cos(keyEl), Math.sin(keyEl)]);
+  gl.uniform3fv(U.uKey, key);
+  gl.uniform3fv(U.uFill, norm([0.75, 0.15, 0.62]));
+  gl.uniform1f(U.uDom, k.dom); gl.uniform3fv(U.uAniso, k.aniso);
+  gl.uniform1f(U.uDmean, k.Dmean); gl.uniform1f(U.uDspread, k.Dspread); gl.uniform1f(U.uDgrad, k.Dgrad);
+  gl.uniform1f(U.uGspread, k.gspread); gl.uniform1f(U.uMosaic, k.mosaic); gl.uniform1f(U.uPotch, k.potch);
+  gl.uniform1f(U.uStri, k.stri); gl.uniform1f(U.uMilk, k.milk); gl.uniform1f(U.uMatrix, k.matrix);
+  gl.uniform1f(U.uHoney, k.honey); gl.uniform1f(U.uClarity, k.clarity); gl.uniform1f(U.uGain, k.gain);
+  gl.uniform3fv(U.uBody, k.body); gl.uniform3fv(U.uSeed, seed);
+}
+
+const NAMES = [[380,'violet'],[450,'blue'],[485,'blue-green'],[500,'green'],[565,'yellow'],[590,'orange'],[625,'red'],[780,'']];
+function colourName(l){ let n='violet'; for (const [a,s] of NAMES) if (l >= a && s) n = s; return n; }
+
+function doProbe(){
+  if (!mouse.inside) { probeInfo = null; return; }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, pfb);
+  gl.viewport(0, 0, 1, 1);
+  gl.uniform3f(U.uProbe, mouse.x*scale, (innerHeight - mouse.y)*scale, 1);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const px = new Uint8Array(4);
+  gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  const kind = Math.round((px[3]/255 - 0.05)/0.2);
+  probeInfo = { kind, D: 100 + 300*px[0]/255, ang: 90*px[1]/255, lam: 300 + 600*px[2]/255 };
+}
+
+function probeText(){
+  const p = probeInfo;
+  if (!p || p.kind === 0) return '';
+  if (p.kind === 1) return 'under the cursor: ironstone, or the unpolished back — no spheres, no colour';
+  if (p.kind === 2) return 'under the cursor: potch — the spheres are jumbled, so nothing is reinforced';
+  const D = Math.round(p.D), a = Math.round(p.ang), l1 = Math.round(p.lam);
+  let s = 'under the cursor: spheres ' + D + ' nm, layers ' + Math.round(0.8165*D) + ' nm apart, light meets them at ' + a + '° — ';
+  if (l1 > 780){
+    const l2 = Math.round(l1/2);
+    s += 'first order ' + l1 + ' nm is infrared; you see the second, ' + l2 + ' nm' + (l2 >= 380 ? ' ' + colourName(l2) : '');
+  } else if (l1 < 380) s += 'first order ' + l1 + ' nm is ultraviolet, invisible';
+  else s += 'reflecting ' + l1 + ' nm, ' + colourName(l1);
+  s += p.kind === 4 ? '  — lit' : '  — its mirror points away from the lamp';
+  return s;
+}
+
+// Bragg diagram
+const dg = document.getElementById('dg');
+const dc = dg.getContext('2d');
+function sizeDiag(){ const r = dg.getBoundingClientRect(); const s = window.devicePixelRatio||1; dg.width = Math.max(1,r.width*s); dg.height = Math.max(1,r.height*s); }
+function wlRGB(l){
+  let r=0,g=0,b=0;
+  if (l<440){ r=-(l-440)/60; b=1; } else if (l<490){ g=(l-440)/50; b=1; } else if (l<510){ g=1; b=-(l-510)/20; }
+  else if (l<580){ r=(l-510)/70; g=1; } else if (l<645){ r=1; g=-(l-645)/65; } else r=1;
+  let f = l<420 ? 0.3+0.7*(l-380)/40 : l>700 ? 0.3+0.7*(780-l)/80 : 1;
+  return 'rgb(' + Math.round(255*r*f) + ',' + Math.round(255*g*f) + ',' + Math.round(255*b*f) + ')';
+}
+function drawDiag(){
+  if (!showDiag || hideText) { dg.style.display = 'none'; return; }
+  if (dg.style.display !== 'block'){ dg.style.display = 'block'; sizeDiag(); }
+  const W = dg.width, H = dg.height, s = window.devicePixelRatio||1;
+  dc.clearRect(0,0,W,H);
+  dc.fillStyle = 'rgba(8,7,9,0.78)'; dc.fillRect(0,0,W,H);
+  const L = 44*s, R = W - 10*s, T = 40*s, B = H - 26*s;
+  const lmin = 300, lmax = 900;
+  const yOf = l => B - (l - lmin)/(lmax - lmin)*(B - T);
+  const xOf = a => L + a/60*(R - L);
+  for (let l = 380; l < 780; l += 2){ dc.fillStyle = wlRGB(l); dc.globalAlpha = 0.22; dc.fillRect(L, yOf(l+2), R-L, yOf(l)-yOf(l+2)+0.5); }
+  dc.globalAlpha = 1;
+  dc.strokeStyle = 'rgba(240,235,228,0.5)'; dc.lineWidth = s;
+  dc.beginPath(); dc.moveTo(L,T); dc.lineTo(L,B); dc.lineTo(R,B); dc.stroke();
+  dc.fillStyle = 'rgba(240,235,228,0.8)'; dc.font = (10*s) + 'px Courier New';
+  dc.fillText('λ = 2 n d cosθ / m', L + 6*s, 14*s);
+  dc.fillText('angle inside the stone →', R - 165*s, H - 8*s);
+  for (const l of [400,500,600,700,800]){ dc.fillText(String(l), 4*s, yOf(l)+3*s); }
+  for (const a of [0,20,40,60]){ dc.fillText(a + '°', xOf(a)-6*s, B + 12*s); }
+  const D = probeInfo && probeInfo.kind >= 3 ? probeInfo.D : KINDS[kindIx].Dmean;
+  const d = 0.8165*D;
+  for (const m of [1,2]){
+    dc.beginPath();
+    for (let a = 0; a <= 60; a += 1){
+      const l = 2*1.45*d*Math.cos(a*Math.PI/180)/m;
+      const x = xOf(a), y = yOf(Math.max(lmin, Math.min(lmax, l)));
+      a === 0 ? dc.moveTo(x,y) : dc.lineTo(x,y);
+    }
+    dc.setLineDash(m === 2 ? [4*s,3*s] : []);
+    dc.strokeStyle = 'rgba(250,246,240,0.9)'; dc.lineWidth = 1.5*s; dc.stroke();
+  }
+  dc.setLineDash([]);
+  dc.fillText('D = ' + Math.round(D) + ' nm   (dashed: m = 2)', L + 6*s, 28*s);
+  if (probeInfo && probeInfo.kind >= 3){
+    const a = probeInfo.ang, l = probeInfo.lam;
+    const x = xOf(Math.min(a, 60));
+    for (const m of [1,2]){
+      const lm = l/m;
+      if (lm < lmin || lm > lmax) continue;
+      dc.beginPath(); dc.arc(x, yOf(lm), 4*s, 0, 7);
+      dc.fillStyle = lm >= 380 && lm <= 780 ? wlRGB(lm) : '#555'; dc.fill();
+      dc.strokeStyle = '#fff'; dc.lineWidth = s; dc.stroke();
+    }
+  }
+}
+
+// input
+let drag = null;
+canvas.addEventListener('contextmenu', e => e.preventDefault());
+canvas.addEventListener('pointerdown', e => {
+  drag = { x: e.clientX, y: e.clientY, lamp: e.shiftKey || e.button === 2 };
+  canvas.setPointerCapture(e.pointerId);
+});
+canvas.addEventListener('pointermove', e => {
+  mouse.x = e.clientX; mouse.y = e.clientY; mouse.inside = true;
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  drag.x = e.clientX; drag.y = e.clientY;
+  if (drag.lamp){
+    keyAz -= dx*0.006; keyEl = Math.max(0.15, Math.min(1.5, keyEl - dy*0.005));
+  } else {
+    tiltY = Math.max(-0.8, Math.min(0.8, tiltY + dx*0.004));
+    tiltX = Math.max(-0.8, Math.min(0.8, tiltX + dy*0.004));
+  }
+});
+canvas.addEventListener('pointerup', () => { drag = null; });
+canvas.addEventListener('pointerleave', () => { mouse.inside = false; });
+canvas.addEventListener('dblclick', () => { tiltX = 0; tiltY = 0; });
+canvas.addEventListener('wheel', e => { e.preventDefault(); zoom = Math.max(0.7, Math.min(4.0, zoom*Math.exp(-e.deltaY*0.0012))); }, { passive:false });
+window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '5') setKind(+k - 1);
+  else if (k === 'n') newSeed();
+  else if (k === 'd') showDiag = !showDiag;
+  else if (k === 'h') { hideText = !hideText; document.getElementById('hud').style.display = hideText ? 'none' : ''; document.getElementById('hint').style.display = hideText ? 'none' : ''; }
+  else if (k === ' ') { rock = !rock; e.preventDefault(); }
+  else return;
+});
+
+resize();
+let last = performance.now(), slow = 0, frame = 0;
+function loop(now){
+  const dt = Math.min(0.1, (now - last)/1000); last = now;
+  if (rock) rockT += dt;
+  setUniforms();
+  if (frame % 5 === 0) doProbe();
+  gl.uniform3f(U.uProbe, 0, 0, 0);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.uniform2f(U.uRes, canvas.width, canvas.height);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (frame % 5 === 0){ document.getElementById('probe').textContent = probeText(); drawDiag(); }
+  // keep it smooth on slow machines
+  if (frame > 20){
+    if (dt > 0.045) slow++; else slow = Math.max(0, slow - 1);
+    if (slow > 25 && scale > 0.5){ scale *= 0.82; slow = 0; resize(); }
+  }
+  frame++;
+  requestAnimationFrame(loop);
+}
+// probe needs uRes set before the first probe
+gl.uniform2f(U.uRes, canvas.width, canvas.height);
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
