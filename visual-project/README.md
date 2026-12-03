@@ -24,6 +24,40 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-03** — `2026-12-03-wide-open.html`: a
+  hundred-and-twentieth technique, and the archive's first bokeh and first
+  camera lens. Five nights of light bent by air, water and stone; tonight
+  it is bent by glass, on purpose and not quite well enough. Lights at
+  night are seen through a fast lens focused somewhere else, and nothing is
+  blurred: every light is a point in a 3-D scene, drawn each frame as its
+  own circle of confusion, c = A f / (s - f) |d - s| / d for a thin lens of
+  focal length f and aperture A focused at s. The light a point would have
+  put in one pixel is spread over the whole circle, so a defocused light is
+  not dimmer, only thinner. The circle takes the shape of the aperture
+  (round wide open, a polygon as the blades swing in), is cut into a cat's
+  eye toward the corners where the barrel hides part of the opening, and
+  carries a texture computed from spherical aberration: rays from pupil
+  radius rho land at rho + a (rho^3 - rho), the brightness is the Jacobian,
+  and the sign of a flips across the focus, so the same lens gives soft
+  circles on one side and ringed ones on the other. Longitudinal chromatic
+  aberration gives magenta rims in front of the focus and green ones behind.
+  Five places: fairy lights strung through a garden at dusk; a city across
+  a river with traffic on a bridge, a boat, and broken reflections; late
+  sun glittering on the sea, each glint a wave facet tipped just right for
+  a moment; snow falling under street lamps, flakes lit by forward
+  scattering; and a Christmas tree through a room, with candles and a
+  garland. Four lenses: a modern 85 mm f/1.4, a three-glass 100 mm whose
+  overcorrected aberration makes soap bubbles, a 105 mm with seven straight
+  blades (heptagons when stopped down), and an apodized 100 mm whose
+  circles fade to their rims. The focus wanders on its own between
+  distances in the scene. Click a light to focus on it, double-click to let
+  the focus wander again, wheel (or [ and ]) for the aperture, 1 to 5 for
+  another place, L for another lens, A for a 1.6x anamorphic front (oval
+  circles), C to turn the cat's eye off, up and down arrows for exposure,
+  H to hide the text, space to stop time. Hover to read a light's distance
+  and its circle of confusion on the sensor. Open the file directly in a
+  browser (it needs WebGL 2).
+
 - **2026-12-02** — `2026-12-02-sleeping-fire.html`: a
   hundred-and-nineteenth technique, and the archive's first precious opal
   and its first structural colour in a stone. Three nights of light bending

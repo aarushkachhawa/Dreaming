@@ -1,0 +1,709 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Wide Open</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#050506; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:none; }
+  #hud { position:fixed; top:14px; left:16px; color:#f2efe9; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.9), 0 0 2px rgba(0,0,0,0.8);
+    pointer-events:none; user-select:none; max-width:min(580px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #probe { opacity:.86; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#f2efe9; opacity:.66; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #nogl { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#ccd; font-family:'Courier New', monospace; }
+  @media (max-width:640px){ #hud{ font-size:11px; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Wide Open</b><br><span id="scene"></span><br><span id="lens"></span><br><span id="focus"></span><br><span id="probe"></span></div>
+<div id="hint">click a light &mdash; focus on it&nbsp;&nbsp;|&nbsp;&nbsp;double-click &mdash; let the focus wander&nbsp;&nbsp;|&nbsp;&nbsp;wheel &mdash; aperture&nbsp;&nbsp;|&nbsp;&nbsp;1&ndash;5 &mdash; another place&nbsp;&nbsp;|&nbsp;&nbsp;L &mdash; another lens&nbsp;&nbsp;|&nbsp;&nbsp;A &mdash; anamorphic&nbsp;&nbsp;|&nbsp;&nbsp;C &mdash; cat's eye&nbsp;&nbsp;|&nbsp;&nbsp;&uarr;&darr; &mdash; exposure&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; stop time</div>
+<div id="nogl">this piece needs WebGL 2</div>
+<script>
+(function(){
+"use strict";
+// Wide open. Lights at night, photographed through a fast lens with the focus somewhere else.
+//
+// A lens brings the light from one point back to one point only for things at the distance it is
+// focused on. Anything nearer or farther lands on the sensor as a patch: the cone of light from the
+// aperture, cut by the sensor before or after its tip. That patch is the circle of confusion. Its
+// diameter, for a thin lens of focal length f and aperture diameter A focused at s, from a light at
+// distance d, is
+//
+//     c = A * f / (s - f) * |d - s| / d
+//
+// and its shape is the shape of the aperture: round when the blades are open, a polygon when they are
+// stopped down, cut into a cat's eye toward the corners of the frame where the lens barrel hides part
+// of the opening. The light it carries is the light the point would have put in one pixel, spread
+// over the whole patch, so total light is conserved: a defocused light is not dimmer, only thinner.
+//
+// Nothing here is blurred. There is no image to blur: every light is a point in a 3-D scene, and each
+// frame every point is drawn as its own circle of confusion, computed from its distance, the focus and
+// the aperture. The texture inside the circle is computed too. Spherical aberration means the edge of
+// the lens focuses a little nearer or farther than its middle, so rays from the rim of the aperture
+// land at a slightly different radius than paraxial geometry says; writing the ray from pupil radius
+// rho as landing at y = rho + a (rho^3 - rho), the brightness at y is the Jacobian rho drho / (y dy).
+// The sign of a flips on either side of focus, which is why the same lens gives soft circles behind
+// the subject and ringed ones in front of it (or, for an overcorrected lens, soap bubbles behind).
+// Longitudinal chromatic aberration focuses green at a slightly different distance from red and blue,
+// so circles in front of focus wear magenta rims and those behind wear green ones.
+
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { antialias:false, preserveDrawingBuffer:false, alpha:false });
+if (!gl) { document.getElementById('nogl').style.display = 'flex'; return; }
+const hasFloat = !!gl.getExtension('EXT_color_buffer_float');
+
+function compile(type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function program(vs, fs){
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const U = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++){ const nm = gl.getActiveUniform(p, i).name; U[nm] = gl.getUniformLocation(p, nm); }
+  return { p, U };
+}
+
+const FULL_VS = `#version 300 es
+in vec2 aP; out vec2 vUv; void main(){ vUv = aP*0.5+0.5; gl_Position = vec4(aP, 0.0, 1.0); }`;
+
+// background: the faint, already-unsharp glow of sky, water and room
+const BG_FS = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 o;
+uniform vec2 uRes; uniform float uHor, uScale;
+uniform vec3 uTop, uMid, uBot, uLow;
+uniform vec3 uGlow; uniform vec3 uGlowCol;
+uniform vec3 uGlow2; uniform vec3 uGlow2Col;
+void main(){
+  vec2 px = vec2(vUv.x, 1.0 - vUv.y) * uRes;
+  float h = (px.y - uHor) / uRes.y;           // <0 above horizon
+  vec3 sky = mix(uMid, uTop, smoothstep(0.0, 0.55, -h));
+  vec3 gnd = mix(uBot, uLow, smoothstep(0.0, 0.5, h));
+  vec3 c = mix(sky, gnd, smoothstep(-0.035, 0.035, h));
+  float hz = exp(-abs(h)*26.0); c += uMid*0.35*hz;
+  float g = length(px - uGlow.xy) / max(uGlow.z, 1.0);   c += uGlowCol * exp(-g*g*1.6);
+  float g2 = length(px - uGlow2.xy) / max(uGlow2.z, 1.0); c += uGlow2Col * exp(-g2*g2*1.6);
+  o = vec4(c*uScale, 1.0);
+}`;
+
+// one instanced quad per light; the fragment shader is the circle of confusion
+const L_VS = `#version 300 es
+in vec2 aC;
+in vec4 iA;     // x px, y px (down), c signed diameter px, seed
+in vec4 iB;     // energy rgb, unused
+uniform vec2 uRes; uniform float uDelta, uSq;
+out vec2 vP; flat out vec4 vA; flat out vec3 vE;
+void main(){
+  float cm = 0.5*(abs(iA.z) + uDelta);
+  vec2 hs = vec2(cm + 2.0, cm*uSq + 2.0);
+  vP = aC * hs;
+  vA = iA; vE = iB.rgb;
+  vec2 p = iA.xy + vP;
+  gl_Position = vec4(p.x/uRes.x*2.0 - 1.0, 1.0 - p.y/uRes.y*2.0, 0.0, 1.0);
+}`;
+
+const L_FS = `#version 300 es
+precision highp float;
+in vec2 vP; flat in vec4 vA; flat in vec3 vE;
+uniform vec2 uRes;
+uniform float uBlades, uCurve, uRot, uSA, uApod, uApodN, uOnion, uVig, uArea, uSq, uDelta, uScale;
+out vec4 o;
+const float PI = 3.14159265;
+float shapeR(float th){
+  if (uBlades < 2.5) return 1.0;
+  float s = 6.2831853 / uBlades;
+  float a = mod(th - uRot, s) - 0.5*s;
+  return mix(cos(0.5*s) / cos(a), 1.0, uCurve);
+}
+float coc(float c, vec2 q, vec2 off){
+  float r = max(0.5*abs(c), 0.75);
+  float d = length(q);
+  float b = shapeR(atan(q.y, q.x));
+  float rb = r*b;
+  float m = clamp(rb - d + 0.5, 0.0, 1.0);
+  if (m <= 0.0) return 0.0;
+  // cat's eye: the far side of the beam is clipped by the barrel (a second circle, shifted in)
+  m *= clamp(r*1.04 - length(q - off*r) + 0.5, 0.0, 1.0);
+  float y = clamp(d / rb, 0.0, 1.0);
+  // spherical aberration: rays from pupil radius rho land at y = rho + a(rho^3 - rho)
+  float a = uSA * sign(c) * smoothstep(0.8, 4.0, r);
+  float rho = y;
+  for (int i = 0; i < 5; i++){
+    float f = rho + a*(rho*rho*rho - rho) - y;
+    float fp = 1.0 + a*(3.0*rho*rho - 1.0);
+    rho = clamp(rho - f/fp, 0.0, 1.0);
+  }
+  float jac = 1.0 + a*(3.0*rho*rho - 1.0);
+  float I = y > 1e-3 ? (rho / y) / max(jac, 0.06) : 1.0 / ((1.0 - a)*(1.0 - a));
+  I = min(I, 7.0);
+  if (uApod > 0.0) I *= exp(-uApod*y*y) / uApodN;
+  if (uOnion > 0.0) I *= 1.0 + uOnion*sin(y*y*48.0 + vA.w*6.283)*smoothstep(4.0, 20.0, r);
+  return m * I / (PI * r * r * uArea * uSq);
+}
+void main(){
+  vec2 q = vec2(vP.x, vP.y / uSq);
+  vec2 cen = 0.5*uRes;
+  vec2 off = -uVig * (vA.xy - cen) / length(cen);
+  float c = vA.z;
+  float g = coc(c + uDelta, q, off);
+  float rb = coc(c - uDelta, q, off);
+  vec3 col = vE * vec3(rb, g, rb) * uScale;
+  o = vec4(col, 1.0);
+}`;
+
+const T_FS = `#version 300 es
+precision highp float;
+in vec2 vUv; out vec4 o;
+uniform sampler2D uT; uniform float uExpo, uTime, uInv;
+float hash(vec2 p){ p = fract(p*vec2(443.897, 441.423)); p += dot(p, p.yx + 19.19); return fract((p.x + p.y)*p.x); }
+vec3 srgb(vec3 c){ return mix(c*12.92, 1.055*pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
+void main(){
+  vec3 c = texture(uT, vUv).rgb * uInv * uExpo;
+  float L = max(c.r, max(c.g, c.b));
+  vec3 t = 1.0 - exp(-c*1.3);
+  // clipped highlights go white, as they do on a sensor
+  t = mix(t, vec3(1.0 - exp(-L*1.3)), smoothstep(1.2, 9.0, L)*0.9);
+  vec3 s = srgb(clamp(t, 0.0, 1.0));
+  float n = hash(gl_FragCoord.xy + fract(uTime*7.13)*97.0) + hash(gl_FragCoord.yx*1.37 + fract(uTime*3.1)*51.0) - 1.0;
+  s += n * (1.6/255.0);
+  o = vec4(s, 1.0);
+}`;
+
+let BG, LP, TP;
+try { BG = program(FULL_VS, BG_FS); LP = program(L_VS, L_FS); TP = program(FULL_VS, T_FS); }
+catch (err) { document.getElementById('nogl').textContent = 'shader error: ' + err.message; document.getElementById('nogl').style.display = 'flex'; return; }
+
+// geometry
+const triBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, triBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+const fullVAO = gl.createVertexArray();
+gl.bindVertexArray(fullVAO);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+gl.bindAttribLocation(BG.p, 0, 'aP'); gl.bindAttribLocation(TP.p, 0, 'aP');
+gl.linkProgram(BG.p); gl.linkProgram(TP.p);
+for (const P of [BG, TP]){ const n = gl.getProgramParameter(P.p, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++){ const nm = gl.getActiveUniform(P.p, i).name; P.U[nm] = gl.getUniformLocation(P.p, nm); } }
+
+const MAXL = 9000;
+const inst = new Float32Array(MAXL*8);
+const quadBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, -1,1, 1,-1, 1,1]), gl.STATIC_DRAW);
+const instBuf = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+gl.bufferData(gl.ARRAY_BUFFER, inst.byteLength, gl.DYNAMIC_DRAW);
+const lightVAO = gl.createVertexArray();
+gl.bindVertexArray(lightVAO);
+const locC = gl.getAttribLocation(LP.p, 'aC'), locA = gl.getAttribLocation(LP.p, 'iA'), locB = gl.getAttribLocation(LP.p, 'iB');
+gl.bindBuffer(gl.ARRAY_BUFFER, quadBuf);
+gl.enableVertexAttribArray(locC); gl.vertexAttribPointer(locC, 2, gl.FLOAT, false, 0, 0);
+gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+gl.enableVertexAttribArray(locA); gl.vertexAttribPointer(locA, 4, gl.FLOAT, false, 32, 0); gl.vertexAttribDivisor(locA, 1);
+gl.enableVertexAttribArray(locB); gl.vertexAttribPointer(locB, 4, gl.FLOAT, false, 32, 16); gl.vertexAttribDivisor(locB, 1);
+gl.bindVertexArray(null);
+
+// accumulation target (linear light)
+let fbo = null, tex = null, fbW = 0, fbH = 0;
+const STORE = hasFloat ? 1.0 : 0.125;   // 8-bit fallback stores scaled-down light
+function makeTarget(w, h){
+  if (tex) gl.deleteTexture(tex); if (fbo) gl.deleteFramebuffer(fbo);
+  tex = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, tex);
+  if (hasFloat) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  fbo = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, tex, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  fbW = w; fbH = h;
+}
+
+// ---------------------------------------------------------------- the lenses
+const STOPS = [1.4,1.6,1.8,2,2.2,2.5,2.8,3.2,3.5,4,4.5,5,5.6,6.3,7.1,8,9,10,11,13,14,16];
+const LENSES = [
+  { name:'85 mm f/1.4, eleven rounded blades', f:85, nMin:1.4, n0:1.4, blades:11, curve:0.85, sa:0.24, ca:0.012, apod:0, onion:0.035, vig:0.55,
+    note:'a modern portrait lens, its spherical aberration slightly undercorrected: soft circles behind the focus, ringed ones in front' },
+  { name:'100 mm f/2.8 triplet, fourteen blades', f:100, nMin:2.8, n0:2.8, blades:14, curve:1.0, sa:-0.47, ca:0.018, apod:0, onion:0, vig:0.35,
+    note:'three glasses and strongly overcorrected: behind the focus every light becomes a soap bubble with a bright rim' },
+  { name:'105 mm f/2.5, seven straight blades', f:105, nMin:2.5, n0:4, blades:7, curve:0.0, sa:0.12, ca:0.014, apod:0, onion:0, vig:0.45,
+    note:'wide open the blades hide and the circles are round; stopped down, every circle is a heptagon' },
+  { name:'100 mm f/2.8 with an apodization filter', f:100, nMin:2.8, n0:2.8, blades:11, curve:0.9, sa:0.0, ca:0.012, apod:2.2, onion:0, vig:0.4,
+    note:'a graded grey filter darkens the edge of the aperture, so each circle fades out toward its rim' },
+];
+
+// ---------------------------------------------------------------- the places
+function rng(seed){ let a = seed >>> 0; return () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; }; }
+const K = {
+  warm:  [1.0, 0.62, 0.30], amber: [1.0, 0.48, 0.14], candle: [1.0, 0.45, 0.13], sodium: [1.0, 0.56, 0.14],
+  white: [1.0, 0.86, 0.70], cool:  [0.80, 0.88, 1.0], red: [1.0, 0.07, 0.04], green: [0.12, 1.0, 0.32],
+  blue:  [0.22, 0.42, 1.0], magenta: [1.0, 0.18, 0.62], gold: [1.0, 0.70, 0.25], tail: [1.0, 0.04, 0.03],
+};
+function mixc(a, b, t){ return [a[0]+(b[0]-a[0])*t, a[1]+(b[1]-a[1])*t, a[2]+(b[2]-a[2])*t]; }
+
+function catenary(L, name, p0, p1, sag, n, colourAt, e, opts){
+  for (let i = 0; i < n; i++){
+    const u = (i + 0.5) / n;
+    L.push({ name, x: p0[0] + (p1[0]-p0[0])*u, y: p0[1] + (p1[1]-p0[1])*u - sag*4*u*(1-u), z: p0[2] + (p1[2]-p0[2])*u,
+      col: colourAt(i, u), e, ph: Math.random()*6.283, ...(opts || {}) });
+  }
+}
+
+const SCENES = [
+  { title: 'Fairy lights in a garden, at dusk',
+    desc: 'six strings of bulbs between the trees, from a metre away to thirty',
+    camY: 0, pitch: 0.02, marks: [1.3, 3.6, 7.5, 14, 27], start: 1.3, expo: 1.0,
+    bg: { top:[0.006,0.012,0.032], mid:[0.020,0.024,0.046], bot:[0.004,0.005,0.007], low:[0.003,0.003,0.004], hor: 0.12 },
+    build(){
+      const L = [];
+      const W = () => K.warm, AM = (i) => i % 2 ? K.amber : K.warm;
+      const MC = (i) => [K.red, K.gold, K.green, K.blue, K.magenta][i % 5];
+      catenary(L, 'fairy light', [-0.42, 0.12, 1.2], [0.30, 0.15, 1.45], 0.07, 11, W, 0.8);
+      catenary(L, 'fairy light', [-1.5, 0.36, 3.0], [1.6, 0.30, 3.9], 0.26, 18, W, 0.8);
+      catenary(L, 'fairy light', [-3.2, 1.05, 6.4], [3.6, 0.95, 8.6], 0.5, 28, AM, 0.9);
+      catenary(L, 'coloured bulb', [-0.55, -0.12, 2.0], [-4.4, 1.1, 15], 0.45, 34, MC, 1.0, { chase: 1 });
+      catenary(L, 'fairy light', [0.7, -0.25, 4.5], [5.5, 1.7, 19], 0.6, 34, W, 0.9);
+      catenary(L, 'fairy light', [-7.5, 1.9, 26], [7.5, 1.6, 29], 0.9, 60, () => K.white, 0.7);
+      catenary(L, 'fairy light', [-1.6, 1.9, 11], [2.0, 2.0, 12.5], 0.35, 22, W, 0.8);
+      return L;
+    },
+    update(L, t){
+      for (const l of L){
+        if (l.chase) l.k = 0.25 + 0.75*Math.pow(0.5 + 0.5*Math.sin(t*1.3 - l.z*0.8 + l.ph*0.2), 2.0);
+        else l.k = 1.0 + 0.05*Math.sin(t*2.1 + l.ph*7.0);
+      }
+    } },
+
+  { title: 'A city across the river',
+    desc: 'windows, street lamps, a bridge with traffic and a boat, and their broken reflections',
+    camY: 0, pitch: 0.0, marks: [3.0, 12, 60, 230, 500], start: 3.0, expo: 1.0,
+    bg: { top:[0.012,0.012,0.022], mid:[0.085,0.050,0.030], bot:[0.022,0.016,0.014], low:[0.006,0.006,0.008], hor: 0.0 },
+    build(){
+      const L = [], r = rng(11), WATER = -2.5;
+      const addRefl = (l, k, copies) => { for (let j = 0; j < copies; j++) L.push({ ...l, name: 'reflection of a ' + l.name, refl: l, rk: k, rj: j, ph: r()*6.283 }); };
+      // buildings on the far bank
+      for (let x = -170; x < 170; ){
+        const w = 14 + r()*40, z = 420 + r()*260, hgt = 12 + Math.pow(r(), 1.7)*150;
+        const warm = r() < 0.75, dens = 0.18 + r()*0.3;
+        for (let cx = x + 2; cx < x + w - 1; cx += 3.2) for (let cy = 3; cy < hgt; cy += 3.4){
+          if (r() > dens) continue;
+          const c = warm ? mixc(K.warm, K.white, r()*0.6) : mixc(K.cool, K.white, r()*0.5);
+          const l = { name: 'window', x: cx, y: WATER + 2 + cy, z: z + r()*2, col: c, e: 0.16 + r()*0.12, ph: r()*6.283, win: 1, on: 1 };
+          L.push(l);
+          if (cy < 40 && r() < 0.5) addRefl(l, 0.22, 1);
+        }
+        x += w + 2 + r()*10;
+      }
+      // tall masts with red beacons
+      for (let i = 0; i < 4; i++){ const l = { name: 'aircraft beacon', x: -120 + r()*240, y: WATER + 150 + r()*60, z: 600 + r()*150, col: K.red, e: 0.9, ph: r()*6.283, beacon: 1 }; L.push(l); }
+      // street lamps on the far embankment
+      for (let x = -160; x < 160; x += 21){ const l = { name: 'street lamp', x, y: WATER + 4.5, z: 400, col: K.sodium, e: 0.9, ph: r()*6.283 }; L.push(l); addRefl(l, 0.35, 3); }
+      // bridge
+      for (let x = -170; x < 170; x += 17){ const l = { name: 'bridge lamp', x, y: WATER + 13, z: 230, col: K.white, e: 0.75, ph: r()*6.283 }; L.push(l); addRefl(l, 0.3, 3); }
+      for (let i = 0; i < 26; i++){
+        const dir = i % 2 ? 1 : -1;
+        const l = { name: dir > 0 ? 'car, heading away to the right' : 'car, coming from the right', x: -170 + r()*340, y: WATER + 9.2, z: dir > 0 ? 228 : 232,
+          col: dir > 0 ? K.tail : K.white, e: dir > 0 ? 0.55 : 0.8, ph: r()*6.283, car: dir*(11 + r()*5) };
+        L.push(l); addRefl(l, 0.25, 2);
+      }
+      // a boat in midstream
+      const boat = [[0, 6, K.white, 'masthead light'], [-3, 1.6, K.red, 'port light'], [3, 1.6, K.green, 'starboard light'],
+        [-1.5, 2.4, K.warm, 'cabin window'], [0, 2.4, K.warm, 'cabin window'], [1.5, 2.4, K.warm, 'cabin window']];
+      for (const [bx, by, c, nm] of boat){ const l = { name: nm, bx, x: bx, y: WATER + by, z: 120, col: c, e: 0.8, ph: r()*6.283, boat: 1 }; L.push(l); addRefl(l, 0.35, 3); }
+      // our own embankment: lamps on posts, receding on the left
+      for (let i = 0; i < 12; i++){ L.push({ name: 'lamp on our embankment', x: -3.6, y: 1.4, z: 3 + i*11, col: K.warm, e: 1.4, ph: r()*6.283 }); }
+      return L;
+    },
+    update(L, t, dt){
+      const WATER = -2.5;
+      for (const l of L){
+        if (l.car){ l.x += l.car*dt; if (l.x > 175) l.x -= 350; if (l.x < -175) l.x += 350; }
+        if (l.boat) l.x = l.bx - 40 + ((t*1.6) % 80 + 80) % 80;
+        if (l.win){ if (Math.random() < 0.00006) l.on = l.on > 0.5 ? 0 : 1; l.k = l.on; }
+        else if (l.beacon) l.k = Math.sin(t*2.4 + l.ph) > 0.6 ? 1 : 0.0;
+        else l.k = 1.0;
+        if (l.refl){
+          const s = l.refl;
+          l.x = s.x + 0.6*Math.sin(t*0.9 + l.ph);
+          const depth = s.y - WATER;
+          // the reflection of a point at height h above water sits at h below it, broken by ripples
+          l.y = WATER - depth - (0.6 + 0.04*depth)*(l.rj*1.4 + 0.6*Math.sin(t*1.7 + l.ph*3.0) + 0.4*Math.sin(t*2.9 + l.ph*5.0));
+          l.k = s.k * l.rk * (0.55 + 0.45*Math.sin(t*2.3 + l.ph*4.0));
+        }
+      }
+    } },
+
+  { title: 'Late sun on the sea',
+    desc: 'each glint is a wave facet tipped just right to send the sun into the lens; they live for a fraction of a second',
+    camY: 0, pitch: -0.05, marks: [2.5, 6, 20, 120], start: 3.0, expo: 1.0,
+    bg: { top:[0.30,0.19,0.11], mid:[0.20,0.13,0.10], bot:[0.030,0.034,0.045], low:[0.010,0.014,0.022], hor: 0.0 },
+    build(){
+      const L = [], r = rng(5);
+      for (let i = 0; i < 7000; i++){
+        const z = Math.exp(Math.log(2.0) + r()*(Math.log(500) - Math.log(2.0)));
+        const x = (r()*2 - 1) * z * (0.12 + 0.3*r()*r());
+        L.push({ name: 'glint of sun on a wave', x, y: -1.8, z, col: mixc(K.gold, K.white, r()*0.5), e: 2.2, ph: r()*6.283,
+          w1: 1.2 + r()*2.2, w2: 1.0 + r()*2.6, p1: r()*6.283, p2: r()*6.283, a1: 0.08 + r()*0.10, a2: 0.06 + r()*0.08, glint: 1 });
+      }
+      return L;
+    },
+    update(L, t){
+      const se = 0.13, sun = [0, Math.sin(se), Math.cos(se)];
+      for (const l of L){
+        const sx = l.a1*Math.sin(t*l.w1 + l.p1) + 0.5*l.a2*Math.sin(t*l.w2*1.7 + l.p2*2.0);
+        const sz = l.a2*Math.sin(t*l.w2 + l.p2) + 0.5*l.a1*Math.sin(t*l.w1*1.3 + l.p1*3.0);
+        const d = Math.hypot(l.x, l.y, l.z);
+        let hx = sun[0] - l.x/d, hy = sun[1] - l.y/d, hz = sun[2] - l.z/d;
+        const hl = Math.hypot(hx, hy, hz); hx /= hl; hy /= hl; hz /= hl;
+        const nl = Math.hypot(sx, 1, sz);
+        const cosA = (-sx*hx + hy - sz*hz) / nl;
+        l.k = Math.exp(-(1 - cosA) / 0.0006);
+      }
+    } },
+
+  { title: 'Snow under a street lamp',
+    desc: 'falling flakes lit by the lamps; the nearest are a hand’s width from the lens',
+    camY: 0, pitch: 0.06, marks: [0.9, 2.5, 10, 38], start: 10, expo: 1.0,
+    bg: { top:[0.006,0.009,0.020], mid:[0.016,0.020,0.034], bot:[0.012,0.013,0.018], low:[0.020,0.020,0.026], hor: 0.0 },
+    build(){
+      const L = [], r = rng(23);
+      const lamps = [];
+      for (let i = 0; i < 6; i++) lamps.push({ name: 'street lamp', x: 1.4, y: 2.0, z: 10 + i*28, col: i === 0 ? K.sodium : mixc(K.sodium, K.white, 0.3*(i % 2)), e: 3.0, ph: r()*6.283, lamp: 1 });
+      for (let i = 0; i < 5; i++) lamps.push({ name: 'street lamp', x: -7, y: 2.0, z: 24 + i*28, col: K.sodium, e: 3.0, ph: r()*6.283, lamp: 1 });
+      for (const l of lamps) L.push(l);
+      // a house with lit windows
+      for (let i = 0; i < 10; i++) L.push({ name: 'window', x: -10 - r()*5, y: -0.8 + r()*3.0, z: 19 + r()*4, col: K.warm, e: 0.35, ph: r()*6.283 });
+      // a car parked with its parking lights on
+      L.push({ name: 'parking light', x: 2.6, y: -1.0, z: 16, col: K.tail, e: 0.5, ph: 0 });
+      L.push({ name: 'parking light', x: 4.1, y: -1.0, z: 16, col: K.tail, e: 0.5, ph: 0 });
+      this.lamps = lamps;
+      for (let i = 0; i < 1700; i++){
+        const z = 0.3 + 30*Math.pow(r(), 1.25);
+        L.push({ name: 'snowflake', x: (r()*2 - 1)*z*0.5 + 0.6, y: (r()*2 - 1)*z*0.45, z, col: K.white, e: 0, ph: r()*6.283,
+          v: 0.55 + r()*0.55, sw: 0.1 + r()*0.25, flake: 1, size: 0.5 + r() });
+      }
+      return L;
+    },
+    update(L, t, dt){
+      const lamps = this.lamps;
+      for (const l of L){
+        if (!l.flake){ l.k = 1; continue; }
+        l.y -= l.v*dt; l.x += (0.25 + l.sw*Math.sin(t*0.9 + l.ph))*dt;
+        l.z += 0.05*Math.sin(t*0.5 + l.ph*2.0)*dt;
+        const hh = l.z*0.45 + 0.4;
+        if (l.y < -hh){ l.y = hh; l.x = (Math.random()*2 - 1)*l.z*0.5 + 0.4; }
+        if (l.x > l.z*0.55 + 1.5) l.x -= l.z*1.1 + 1.5;
+        let col0 = 0, col1 = 0, col2 = 0;
+        const dc = Math.hypot(l.x, l.y, l.z);
+        for (const m of lamps){
+          const dx = l.x - m.x, dy = l.y - m.y, dz = l.z - m.z;
+          const d2 = dx*dx + dy*dy + dz*dz;
+          if (d2 > 900) continue;
+          const d = Math.sqrt(d2);
+          // forward scattering (Henyey-Greenstein, g = 0.55): flakes between you and a lamp glow brightest
+          const cosT = -(dx*l.x + dy*l.y + dz*l.z) / (d*dc);
+          const g = 0.55, hg = (1 - g*g) / Math.pow(1 + g*g - 2*g*cosT, 1.5);
+          const I = m.e * hg / (d2 + 0.25);
+          col0 += I*m.col[0]; col1 += I*m.col[1]; col2 += I*m.col[2];
+        }
+        const s = 0.13*l.size;
+        l.col = [col0*s + 0.004, col1*s + 0.005, col2*s + 0.008]; l.e = 1; l.k = 1;
+      }
+    } },
+
+  { title: 'A Christmas tree, through the room',
+    desc: 'a spiral of bulbs on the tree, candles on the table, a garland overhead and the street beyond the window',
+    camY: 0, pitch: 0.0, marks: [1.5, 2.3, 8, 60], start: 8, expo: 1.0,
+    bg: { top:[0.016,0.011,0.009], mid:[0.030,0.020,0.014], bot:[0.018,0.011,0.007], low:[0.010,0.006,0.004], hor: 0.1 },
+    build(){
+      const L = [], r = rng(31);
+      const cols = [K.red, K.gold, K.green, K.blue, K.magenta, K.warm];
+      const N = 330;
+      for (let i = 0; i < N; i++){
+        const u = i / N;
+        L.push({ name: 'bulb on the tree', u, th0: u*11*6.2832, col: cols[i % cols.length], e: 0.55, ph: r()*6.283, tree: 1, x: 0, y: 0, z: 0 });
+      }
+      L.push({ name: 'star on the tree', x: 0.4, y: 0.8, z: 8.0, col: K.gold, e: 2.5, ph: 0 });
+      catenary(L, 'garland bulb', [-0.38, 0.20, 1.45], [0.40, 0.19, 1.6], 0.07, 12, () => K.warm, 0.8);
+      for (let i = 0; i < 5; i++) L.push({ name: 'candle', x: -0.36 + i*0.13 + r()*0.04, y: -0.27, z: 2.2 + r()*0.3, col: K.candle, e: 0.9, ph: r()*6.283, candle: 1 });
+      for (let i = 0; i < 40; i++){ const z = 35 + r()*60; L.push({ name: 'light in the street outside', x: -11 + r()*8, y: -1.5 + r()*4.5, z, col: r() < 0.5 ? K.sodium : K.cool, e: 0.45, ph: r()*6.283, street: 1 }); }
+      return L;
+    },
+    update(L, t){
+      const rot = t*0.12;
+      for (const l of L){
+        if (l.tree){
+          const u = l.u, rad = 0.72*(1 - u) + 0.04, th = l.th0 + rot;
+          l.x = 0.4 + rad*Math.sin(th); l.z = 8.0 - rad*Math.cos(th); l.y = -1.2 + 1.95*u;
+          const facing = Math.cos(th);   // 1 = toward the camera
+          l.k = (0.1 + 0.9*Math.min(1, Math.max(0, (facing + 0.25)/0.45))) * (0.75 + 0.25*Math.sin(t*1.1 + l.ph*5.0));
+        } else if (l.candle) l.k = 0.8 + 0.12*Math.sin(t*9.0 + l.ph) + 0.08*Math.sin(t*23.0 + l.ph*3.0);
+        else l.k = 1;
+      }
+    } },
+];
+
+// ---------------------------------------------------------------- state
+let sceneIx = 0, lights = [], lensIx = 0, stopIx = 0;
+let focus = 3, focusTarget = 3, autoFocus = true, nextRack = 4, markIx = 0;
+let anamorphic = false, catsEye = true, expoEV = 0, paused = false, hideText = false;
+let simT = 0;
+let mouse = { x: -1, y: -1, inside: false };
+let drawn = [];   // for the probe: [x, y, c, sq, index]
+
+function stopFor(n){ let i = 0; while (i < STOPS.length - 1 && STOPS[i] < n - 1e-6) i++; return i; }
+function setLens(i){
+  lensIx = (i + LENSES.length) % LENSES.length;
+  const L = LENSES[lensIx];
+  stopIx = stopFor(L.n0);
+  updateLensText();
+}
+function updateLensText(){
+  const L = LENSES[lensIx];
+  document.getElementById('lens').textContent = L.name + (anamorphic ? ', behind a 1.6× anamorphic front' : '') + ' — ' + L.note;
+}
+function setScene(i){
+  sceneIx = (i + SCENES.length) % SCENES.length;
+  const S = SCENES[sceneIx];
+  lights = S.build.call(S);
+  focus = focusTarget = S.start; markIx = Math.max(0, S.marks.indexOf(S.start)); nextRack = 5; autoFocus = true;
+  document.getElementById('scene').textContent = S.title + ' — ' + S.desc;
+  S.update.call(S, lights, simT, 0);
+}
+
+let scale = Math.min(window.devicePixelRatio || 1, 1.5);
+function resize(){
+  canvas.width = Math.max(1, Math.round(innerWidth*scale));
+  canvas.height = Math.max(1, Math.round(innerHeight*scale));
+  makeTarget(canvas.width, canvas.height);
+}
+window.addEventListener('resize', resize);
+
+// ---------------------------------------------------------------- per-frame optics
+function fmtD(d){ return !isFinite(d) ? 'infinity' : d < 10 ? d.toFixed(2) + ' m' : d < 100 ? d.toFixed(1) + ' m' : Math.round(d) + ' m'; }
+let frameInfo = null;
+function buildInstances(){
+  const S = SCENES[sceneIx], Ls = LENSES[lensIx];
+  const W = canvas.width, H = canvas.height;
+  const ppm = Math.hypot(W, H) / 43.27;            // pixels per mm: the frame diagonal is a full-frame sensor's
+  const f = Ls.f, N = Math.max(STOPS[stopIx], Ls.nMin);
+  const A = f / N;                                  // aperture diameter, mm
+  const s = focus*1000;
+  const Kc = A * f / (s - f);                       // c = Kc (d - s)/d, mm on the sensor
+  const fpx = f*ppm, cx = W/2, cy = H/2;
+  const sq = anamorphic ? 1.6 : 1.0;
+  const cp = Math.cos(S.pitch), sp = Math.sin(S.pitch);
+  const dX = 0.05*Math.sin(simT*0.13) + 0.02*Math.sin(simT*0.37 + 1.0);
+  const dY = 0.02*Math.sin(simT*0.19 + 2.0);
+  const eScale = ppm*ppm * 0.9 * STORE;
+  let n = 0; drawn = [];
+  for (let i = 0; i < lights.length && n < MAXL; i++){
+    const l = lights[i];
+    const k = (l.k === undefined ? 1 : l.k) * l.e;
+    if (k < 0.004) continue;
+    const wx = l.x - dX, wy = l.y - dY - S.camY, wz = l.z;
+    const zc = wz*cp + wy*sp, yc = wy*cp - wz*sp;
+    if (zc < 0.12) continue;
+    const px = cx + fpx*wx/zc, py = cy - fpx*yc/zc;
+    const d = zc*1000;
+    const c = Kc * (d - s) / d * ppm;               // signed diameter in px (positive: behind the focus)
+    const rr = 0.5*Math.abs(c) + 3;
+    if (px < -rr || px > W + rr || py < -rr*sq || py > H + rr*sq) continue;
+    const o = n*8;
+    inst[o] = px; inst[o+1] = py; inst[o+2] = c; inst[o+3] = (i*0.618034) % 1;
+    inst[o+4] = l.col[0]*k*eScale; inst[o+5] = l.col[1]*k*eScale; inst[o+6] = l.col[2]*k*eScale; inst[o+7] = 0;
+    drawn.push([px, py, c, sq, i, zc]);
+    n++;
+  }
+  const Hh = f*f/(N*0.03) + f;                      // hyperfocal distance, mm, with a 0.03 mm circle
+  const near = s*(Hh - f)/(Hh + s - 2*f), far = s < Hh ? s*(Hh - f)/(Hh - s) : Infinity;
+  frameInfo = { n, ppm, f, N, A, Kc, s, near: near/1000, far: far/1000, sq, cpx: Kc*ppm };
+  // horizon on screen
+  frameInfo.hor = cy - fpx*Math.tan(-S.pitch) - fpx*(-S.camY)/1e4;
+  return n;
+}
+
+function probe(){
+  if (!mouse.inside || !drawn.length) return '';
+  const mx = mouse.x*scale, my = mouse.y*scale;
+  let best = -1, bestR = 1e9;
+  for (let j = 0; j < drawn.length; j++){
+    const [x, y, c, sq] = drawn[j];
+    const r = Math.max(0.5*Math.abs(c), 6/scale);
+    const dx = mx - x, dy = (my - y)/sq;
+    if (dx*dx + dy*dy < r*r && r < bestR){ bestR = r; best = j; }
+  }
+  if (best < 0) return 'nothing under the cursor but dark';
+  const [, , c, , i, zc] = drawn[best];
+  const l = lights[i];
+  const cmm = Math.abs(c) / frameInfo.ppm;
+  const where = cmm < 0.03 ? 'inside the depth of field, as sharp as this sensor can show'
+    : (c > 0 ? 'behind the focus' : 'in front of the focus');
+  return l.name + ', ' + fmtD(zc) + ' away, ' + where + ': its circle of confusion is ' + cmm.toFixed(cmm < 1 ? 3 : 2) + ' mm on the sensor, ' + Math.round(Math.abs(c)) + ' px across';
+}
+function pickLight(){
+  const mx = mouse.x*scale, my = mouse.y*scale;
+  let best = -1, bestR = 1e9;
+  for (let j = 0; j < drawn.length; j++){
+    const [x, y, c, sq] = drawn[j];
+    const r = Math.max(0.5*Math.abs(c), 10*scale);
+    const dx = mx - x, dy = (my - y)/sq;
+    if (dx*dx + dy*dy < r*r && r < bestR){ bestR = r; best = j; }
+  }
+  return best < 0 ? null : drawn[best][5];
+}
+
+// ---------------------------------------------------------------- input
+canvas.addEventListener('pointermove', e => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.inside = true; });
+canvas.addEventListener('pointerleave', () => { mouse.inside = false; });
+canvas.addEventListener('pointerdown', e => {
+  mouse.x = e.clientX; mouse.y = e.clientY; mouse.inside = true;
+  const z = pickLight();
+  if (z){ focusTarget = Math.max(0.35, z); autoFocus = false; }
+});
+canvas.addEventListener('dblclick', () => { autoFocus = true; nextRack = 0.5; });
+canvas.addEventListener('wheel', e => {
+  e.preventDefault();
+  const Ls = LENSES[lensIx];
+  stopIx = Math.max(stopFor(Ls.nMin), Math.min(STOPS.length - 1, stopIx + (e.deltaY > 0 ? 1 : -1)));
+}, { passive:false });
+window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '5') setScene(+k - 1);
+  else if (k === 'l') setLens(lensIx + 1);
+  else if (k === 'a') { anamorphic = !anamorphic; updateLensText(); }
+  else if (k === 'c') catsEye = !catsEye;
+  else if (k === 'arrowup') { expoEV = Math.min(3, expoEV + 1/3); e.preventDefault(); }
+  else if (k === 'arrowdown') { expoEV = Math.max(-3, expoEV - 1/3); e.preventDefault(); }
+  else if (k === '[') { const Ls = LENSES[lensIx]; stopIx = Math.max(stopFor(Ls.nMin), stopIx - 1); }
+  else if (k === ']') { stopIx = Math.min(STOPS.length - 1, stopIx + 1); }
+  else if (k === 'h') { hideText = !hideText; document.getElementById('hud').style.display = hideText ? 'none' : ''; document.getElementById('hint').style.display = hideText ? 'none' : ''; }
+  else if (k === ' ') { paused = !paused; e.preventDefault(); }
+});
+
+// ---------------------------------------------------------------- frame
+function draw(){
+  const S = SCENES[sceneIx], Ls = LENSES[lensIx];
+  const n = buildInstances();
+  const W = canvas.width, H = canvas.height;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbo);
+  gl.viewport(0, 0, W, H);
+  gl.disable(gl.BLEND);
+  // background
+  gl.useProgram(BG.p); gl.bindVertexArray(fullVAO);
+  const b = S.bg, U = BG.U;
+  gl.uniform2f(U.uRes, W, H);
+  gl.uniform1f(U.uHor, frameInfo.hor + b.hor*H);
+  gl.uniform1f(U.uScale, STORE);
+  gl.uniform3fv(U.uTop, b.top); gl.uniform3fv(U.uMid, b.mid); gl.uniform3fv(U.uBot, b.bot); gl.uniform3fv(U.uLow, b.low);
+  const glow = sceneGlow(S, W, H);
+  gl.uniform3fv(U.uGlow, glow[0]); gl.uniform3fv(U.uGlowCol, glow[1]);
+  gl.uniform3fv(U.uGlow2, glow[2]); gl.uniform3fv(U.uGlow2Col, glow[3]);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  // lights
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.useProgram(LP.p); gl.bindVertexArray(lightVAO);
+  gl.bindBuffer(gl.ARRAY_BUFFER, instBuf);
+  gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst, 0, n*8);
+  const N = frameInfo.N;
+  const open = Math.min(1, Math.max(0, (N/Ls.nMin - 1.0) / 0.45));   // blades swing in as you stop down
+  const curve = 1 - open*(1 - Ls.curve);
+  const blades = Ls.blades, sN = 2*Math.PI/blades;
+  const polyArea = blades/(2*Math.PI) * Math.sin(sN);   // inscribed polygon, as a fraction of the circle
+  const area = curve + (1 - curve)*polyArea + curve*(1 - curve)*(1 - polyArea)*0.5;
+  const V = LP.U;
+  gl.uniform2f(V.uRes, W, H);
+  gl.uniform1f(V.uBlades, blades); gl.uniform1f(V.uCurve, curve); gl.uniform1f(V.uRot, 0.35);
+  gl.uniform1f(V.uSA, Ls.sa); gl.uniform1f(V.uApod, Ls.apod); gl.uniform1f(V.uApodN, Ls.apod > 0 ? (1 - Math.exp(-Ls.apod))/Ls.apod : 1);
+  gl.uniform1f(V.uOnion, Ls.onion); gl.uniform1f(V.uVig, catsEye ? Ls.vig : 0);
+  gl.uniform1f(V.uArea, area); gl.uniform1f(V.uSq, frameInfo.sq);
+  gl.uniform1f(V.uDelta, Ls.ca*frameInfo.cpx*Math.sign(frameInfo.cpx || 1) + 0.0);
+  gl.uniform1f(V.uScale, 1.0);
+  if (n > 0) gl.drawArraysInstanced(gl.TRIANGLES, 0, 6, n);
+  gl.disable(gl.BLEND);
+  // develop
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, W, H);
+  gl.useProgram(TP.p); gl.bindVertexArray(fullVAO);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.uniform1i(TP.U.uT, 0);
+  gl.uniform1f(TP.U.uExpo, S.expo*Math.pow(2, expoEV));
+  gl.uniform1f(TP.U.uInv, 1/STORE);
+  gl.uniform1f(TP.U.uTime, simT);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+function project(S, x, y, z){
+  const W = canvas.width, H = canvas.height, ppm = Math.hypot(W, H)/43.27, fpx = LENSES[lensIx].f*ppm;
+  const cp = Math.cos(S.pitch), sp = Math.sin(S.pitch), wy = y - S.camY;
+  const zc = z*cp + wy*sp, yc = wy*cp - z*sp;
+  return [W/2 + fpx*x/zc, H/2 - fpx*yc/zc];
+}
+function sceneGlow(S, W, H){
+  const zero = [0, 0, 0];
+  if (sceneIx === 0){ const p = project(S, 2, 6, 60); return [[p[0], p[1], H*0.9], [0.010, 0.010, 0.018], zero, zero]; }
+  if (sceneIx === 1){ const p = project(S, 0, 20, 500); const q = project(S, 0, -12, 500);
+    return [[p[0], p[1], H*0.7], [0.040, 0.022, 0.010], [q[0], q[1], H*0.5], [0.018, 0.010, 0.006]]; }
+  if (sceneIx === 2){ const p = project(S, 0, 60, 400); const q = project(S, 0, -1.8, 120);
+    return [[p[0], p[1], H*0.55], [0.55, 0.32, 0.14], [q[0], q[1], H*0.35], [0.10, 0.06, 0.025]]; }
+  if (sceneIx === 3){ const p = project(S, 1.4, 2.0, 10); const q = project(S, 1.4, 2.0, 38);
+    return [[p[0], p[1], H*0.35], [0.050, 0.030, 0.012], [q[0], q[1], H*0.18], [0.018, 0.012, 0.006]]; }
+  const p = project(S, 0.4, 0.0, 8.0);
+  return [[p[0], p[1], H*0.45], [0.030, 0.016, 0.007], zero, zero];
+}
+
+function updateFocus(dt){
+  const S = SCENES[sceneIx];
+  if (autoFocus){
+    nextRack -= dt;
+    if (nextRack <= 0){
+      let j = markIx; while (j === markIx) j = Math.floor(Math.random()*S.marks.length);
+      markIx = j; focusTarget = S.marks[j]; nextRack = 6 + Math.random()*4;
+    }
+  }
+  // rack in the log of distance, like turning a focus ring
+  const a = Math.log(focus), b = Math.log(focusTarget);
+  focus = Math.exp(a + (b - a)*(1 - Math.exp(-dt*1.8)));
+}
+
+function hudText(){
+  const fi = frameInfo;
+  return 'focused at ' + fmtD(focus) + ', f/' + fi.N + ' (aperture ' + fi.A.toFixed(1) + ' mm), sharp from ' + fmtD(fi.near) + ' to ' + fmtD(fi.far)
+    + '; a light at infinity spreads to ' + Math.abs(fi.Kc).toFixed(2) + ' mm' + (autoFocus ? '' : ' — focus held');
+}
+
+resize();
+setLens(0);
+setScene(0);
+let last = performance.now(), frame = 0, slow = 0;
+function loop(now){
+  const dt = Math.min(0.1, (now - last)/1000); last = now;
+  if (!paused){ simT += dt; const S = SCENES[sceneIx]; S.update.call(S, lights, simT, dt); }
+  updateFocus(dt);
+  draw();
+  if (frame % 6 === 0){ document.getElementById('focus').textContent = hudText(); document.getElementById('probe').textContent = probe(); }
+  if (frame > 30){
+    if (dt > 0.045) slow++; else slow = Math.max(0, slow - 1);
+    if (slow > 25 && scale > 0.5){ scale *= 0.82; slow = 0; resize(); }
+  }
+  frame++;
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+window.__wideOpen = { setScene: i => setScene(i), setLens: i => setLens(i), focusAt: d => { focus = focusTarget = d; autoFocus = false; }, stop: i => { stopIx = i; }, toggle: k => { if (k === 'a') { anamorphic = !anamorphic; updateLensText(); } } };
+})();
+</script>
+</body>
+</html>
