@@ -1,0 +1,14 @@
+{
+  "id": "20261204-benford-s-law-why-so-many-numb-8e81ff",
+  "date": "2026-12-04T10:10:23.026176",
+  "title": "Benford's Law: Why So Many Numbers Begin With 1",
+  "question": "Why do real-world numbers start with the digit 1 about 30% of the time instead of one in nine?",
+  "summary": "Leading digits in natural data follow a logarithmic law rooted in scale invariance and multiplicative growth, a pattern so reliable it is used to detect fraud.",
+  "tags": [
+    "mathematics",
+    "statistics",
+    "probability",
+    "forensics",
+    "scale invariance"
+  ]
+}
