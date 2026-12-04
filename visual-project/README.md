@@ -24,6 +24,34 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-04** — `2026-12-04-morning-thread.html`: a
+  hundred-and-twenty-first technique, and the archive's first dew on a
+  spider web. Six nights of light bent by air, water, stone and glass;
+  tonight by water strung on silk. An orb web (radii, frame, anchor lines
+  and a capture spiral laid from the outside in) hangs in a garden from
+  before dawn until the sun has dried it, as a mass-spring net of
+  pre-tensioned silk that sags under its water and jumps when a drop
+  falls. Nothing places a dewdrop: water condenses on every thread as an
+  even sleeve, and the sleeve breaks by the Plateau-Rayleigh instability
+  into beads spaced at the fastest-growing wavelength 2 pi sqrt(2) R, with
+  a satellite bead left in each neck. The breaks start at random and run
+  along the threads both ways, each bead gets exactly the water of the
+  sleeve it came from, every radius then grows by the same amount, beads
+  that touch merge into one drop of the summed volume, and heavy drops on
+  steep threads slide downhill and swallow the ones below. Each drop is
+  drawn as a ball lens: every pixel's ray is refracted through the sphere
+  (red, green and blue separately) and looked up in the garden behind,
+  which comes back small and upside down; a second path reflects once
+  inside, so with the sun behind you the drops about 42 degrees from the
+  shadow of your head carry the rainbow, red outside violet. The silk
+  glints only where a fibre can mirror the sun into the eye, t . (L + V) = 0,
+  which draws the coloured arcs that wheel across the web as the sun moves.
+  Move to move the sun, click to pluck the web and shake drops off, S to
+  put the sun behind you, right arrow for ten minutes on, N for another
+  web, H to hide the text, space to stop time. Hover a drop to read its
+  size and focal length. Open the file directly in a browser (it needs
+  WebGL 2).
+
 - **2026-12-03** — `2026-12-03-wide-open.html`: a
   hundred-and-twentieth technique, and the archive's first bokeh and first
   camera lens. Five nights of light bent by air, water and stone; tonight

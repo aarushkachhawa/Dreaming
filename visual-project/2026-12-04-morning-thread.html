@@ -1,0 +1,741 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Morning Thread</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#06070a; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:none; }
+  #hud { position:fixed; top:14px; left:16px; color:#f2efe9; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.9), 0 0 2px rgba(0,0,0,0.8);
+    pointer-events:none; user-select:none; max-width:min(600px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #probe { opacity:.86; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#f2efe9; opacity:.66; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #nogl { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#ccd; font-family:'Courier New', monospace; }
+  @media (max-width:640px){ #hud{ font-size:11px; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Morning Thread</b><br><span id="clock"></span><br><span id="stats"></span><br><span id="probe"></span></div>
+<div id="hint">move &mdash; the sun&nbsp;&nbsp;|&nbsp;&nbsp;click &mdash; pluck the web&nbsp;&nbsp;|&nbsp;&nbsp;S &mdash; sun behind you / behind the web&nbsp;&nbsp;|&nbsp;&nbsp;&rarr; &mdash; ten minutes on&nbsp;&nbsp;|&nbsp;&nbsp;N &mdash; another web&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; stop time</div>
+<div id="nogl">this piece needs WebGL 2</div>
+<script>
+(function(){
+"use strict";
+// Morning thread. An orb web in a garden, from before dawn until the sun has dried it.
+//
+// Nothing here places a dewdrop. Water condenses on the silk as a thin even sleeve, and a sleeve of
+// liquid around a fibre cannot stay even: surface tension makes a cylinder that is longer than its
+// circumference unstable (Plateau, Rayleigh). Ripples grow, the fastest at wavelength
+//
+//     lambda = 2 pi sqrt(2) R            (R = radius of fibre plus film)
+//
+// and the sleeve pinches into a row of beads at that spacing, with a tiny satellite bead left in each
+// neck. Here the break starts at random places along each thread and runs both ways, and each bead
+// gets exactly the water of the length of sleeve it came from. After that the beads only grow (dew
+// condenses on every surface at the same rate, so every radius grows by the same amount), and when two
+// grow until they touch they become one drop of the summed volume. Heavy drops on steep threads slide
+// downhill and swallow the ones below. The web is a mass-spring net of pre-tensioned silk (stiff radii
+// and frame, a stretchier capture spiral) and the water is its load: it sags as the dew comes, and
+// jumps when a drop falls.
+//
+// Each drop is drawn as what it is, a ball lens. For every pixel a ray from the eye is refracted into
+// the sphere, out the far side, and looked up in the garden behind, which comes back upside down and
+// shrunk (a water sphere focuses at 2r from its centre). Red, green and blue refract by slightly
+// different amounts. A second path reflects once inside the drop: with the sun behind you, that is
+// the rainbow, and drops about 42 degrees from the shadow of your head catch its colours. The silk
+// glints where a cylinder can mirror the sun into your eye: light reflects off a fibre into a cone
+// around it, so a thread with tangent t shines only where t . (L + V) = 0, which draws the bright arcs
+// that wheel across a web as the sun or the eye moves.
+
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { antialias:true, alpha:false, premultipliedAlpha:false });
+if (!gl) { document.getElementById('nogl').style.display = 'flex'; return; }
+
+function compile(type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function program(vs, fs){
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const U = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++){ const nm = gl.getActiveUniform(p, i).name; U[nm] = gl.getUniformLocation(p, nm); }
+  return { p, U };
+}
+
+// ---------------------------------------------------------------- shaders
+// Screen coordinates are CSS pixels, y down. The web lies in the plane z = 0, the eye at (W/2, H/2, Dz),
+// the garden on a plane uZb behind the web. uL points from the web toward the sun.
+const COMMON = `
+uniform vec2 uRes; uniform float uDpr; uniform vec3 uEye; uniform vec3 uL; uniform float uSunI;
+uniform vec3 uLight; uniform vec3 uFront; uniform float uZb; uniform sampler2D uBg;
+vec3 sunTerm(vec3 d){
+  float c = dot(d, uL);
+  float cc = max(c, 0.0);
+  float core = smoothstep(0.99950, 0.99988, c);
+  float glow = 0.6*pow(cc, 700.0) + 0.12*pow(cc, 70.0) + 0.035*pow(cc, 8.0);
+  return uSunI * vec3(1.0, 0.91, 0.76) * (core*28.0 + glow);
+}
+vec3 envBg(vec3 o, vec3 d){
+  if (d.z < -1e-4){
+    vec3 q = o + d*(uZb/(-d.z));
+    vec2 c = uRes*0.5; float D = uEye.z;
+    vec2 p = (q.xy - c)*(D/(D + uZb)) + c;
+    vec2 uv = clamp(p/uRes, 0.0, 1.0);
+    return texture(uBg, uv).rgb*uLight;
+  }
+  return uFront;
+}
+vec3 env(vec3 o, vec3 d){ return envBg(o, d) + sunTerm(d); }
+vec3 tone(vec3 c){ return 1.0 - exp(-c*1.2); }
+`;
+
+const BG_VS = `#version 300 es
+in vec2 aP; void main(){ gl_Position = vec4(aP, 0.0, 1.0); }`;
+const BG_FS = `#version 300 es
+precision highp float;
+${COMMON}
+out vec4 o;
+void main(){
+  vec2 P = vec2(gl_FragCoord.x, uRes.y*uDpr - gl_FragCoord.y)/uDpr;
+  vec3 d = normalize(vec3(P, 0.0) - uEye);
+  vec3 c = env(vec3(P, 0.0), d);
+  vec2 v = P/uRes - 0.5;
+  c *= 1.0 - 0.55*dot(v, v);
+  o = vec4(tone(c), 1.0);
+}`;
+
+const TH_VS = `#version 300 es
+in vec2 aP; in vec2 aT; in float aA; in float aF;
+uniform vec2 uRes;
+out vec2 vP; out vec2 vT; out float vA; out float vF;
+void main(){ vP = aP; vT = aT; vA = aA; vF = aF;
+  vec2 n = aP/uRes*2.0 - 1.0; gl_Position = vec4(n.x, -n.y, 0.0, 1.0); }`;
+const TH_FS = `#version 300 es
+precision highp float;
+${COMMON}
+uniform float uWebA; uniform float uBase;
+in vec2 vP; in vec2 vT; in float vA; in float vF;
+out vec4 o;
+void main(){
+  float hw = 0.42 + vF*0.55;
+  float cov = clamp(hw + 0.5 - abs(vA), 0.0, 1.0);
+  if (cov <= 0.0) discard;
+  vec3 V = normalize(uEye - vec3(vP, 0.0));
+  vec3 t = vec3(normalize(vT), 0.0);
+  float g = dot(t, uL + V);
+  float w = 0.03 + 0.03*vF;
+  // a little colour: the thin fibre and its glue split the glint very slightly by wavelength
+  vec3 gg = vec3(exp(-pow((g - 0.018)/w, 2.0)), exp(-pow(g/w, 2.0)), exp(-pow((g + 0.018)/w, 2.0)));
+  float fwd = 0.3 + 2.4*pow(max(-dot(uL, V), 0.0), 3.0);
+  vec3 col = uBase*vec3(0.82, 0.88, 1.0)*(1.0 + 2.0*vF) + gg*fwd*uSunI*(0.9 + 1.2*vF);
+  o = vec4(col*cov*uWebA, 0.0);
+}`;
+
+const DR_VS = `#version 300 es
+in vec2 aC; in float aR; in float aA;
+uniform vec2 uRes; uniform float uDpr;
+out vec2 vC; out float vR; out float vA; out float vS;
+void main(){ vC = aC; vR = aR; vA = aA; vS = 2.0*aR + 2.0;
+  gl_PointSize = vS*uDpr;
+  vec2 n = aC/uRes*2.0 - 1.0; gl_Position = vec4(n.x, -n.y, 0.0, 1.0); }`;
+const DR_FS = `#version 300 es
+precision highp float;
+${COMMON}
+uniform float uWebA;
+in vec2 vC; in float vR; in float vA; in float vS;
+out vec4 o;
+float spot(vec3 d, float sig){ float c = clamp(dot(d, uL), -1.0, 1.0); return exp(-(1.0 - c)/(sig*sig)); }
+float fres(float c){ c = clamp(c, 0.0, 1.0); return 0.02 + 0.98*pow(1.0 - c, 5.0); }
+void main(){
+  vec2 q = (gl_PointCoord*2.0 - 1.0)*(vS*0.5)/vR;
+  float rho = length(q);
+  float cov = clamp((1.0 - rho)*vR*uDpr + 0.5, 0.0, 1.0);
+  if (cov <= 0.0) discard;
+  if (rho > 0.995) q *= 0.995/rho;
+  vec3 N = vec3(q, sqrt(max(1.0 - dot(q, q), 0.0)));
+  vec3 C = vec3(vC, 0.0);
+  vec3 X = C + vR*N;
+  vec3 D = normalize(X - uEye);
+  float F1 = fres(-dot(D, N));
+  // The sun's image in a drop is far smaller than a pixel, so a pixel that gets near it is lit by a
+  // spot as wide as the slice of sky one pixel of this drop covers: how a camera blooms a sparkle.
+  float sig = max(0.03, 1.1/(vR*uDpr));
+  vec3 sunC = uSunI*vec3(1.0, 0.92, 0.78);
+  vec3 R1 = reflect(D, N);
+  vec3 col = envBg(X, R1)*F1 + sunC*F1*40.0*spot(R1, sig);
+  // the rainbow is decided by where the drop stands: about 42 degrees from the shadow of your head,
+  // red a little outside violet; the drop shows it at the pixel whose ray, reflected once inside,
+  // leaves toward the sun
+  float thd = degrees(acos(clamp(dot(normalize(C - uEye), -uL), -1.0, 1.0)));
+  vec3 bowA = vec3(42.3, 41.5, 40.6);
+  vec3 bow = exp(-pow((vec3(thd) - bowA)/0.9, vec3(2.0))) + 0.1*smoothstep(bowA + 0.4, bowA - 0.8, vec3(thd));
+  vec3 nn = vec3(1.3310, 1.3350, 1.3430);
+  for (int k = 0; k < 3; k++){
+    float n = nn[k];
+    vec3 d1 = refract(D, N, 1.0/n);
+    vec3 N2 = N - 2.0*dot(d1, N)*d1;          // far side of the sphere
+    float F2 = fres(dot(d1, N2));
+    vec3 d2 = refract(d1, -N2, n);
+    float tr = (1.0 - F1)*(1.0 - F2);
+    col[k] += (envBg(C + vR*N2, d2)[k] + sunTerm(d2)[k] + sunC[k]*5.0*spot(d2, sig))*tr;
+    vec3 d1r = reflect(d1, N2);                // one reflection inside: the rainbow path
+    vec3 N3 = N2 - 2.0*dot(d1r, N2)*d1r;
+    vec3 d3 = refract(d1r, -N3, n);
+    col[k] += sunC[k]*bow[k]*22.0*spot(d3, sig)*tr;
+  }
+  float a = cov*vA*uWebA;
+  o = vec4(tone(col)*a, a);
+}`;
+
+const bgP = program(BG_VS, BG_FS), thP = program(TH_VS, TH_FS), drP = program(DR_VS, DR_FS);
+
+const quad = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, quad);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW);
+const bgVao = gl.createVertexArray(); gl.bindVertexArray(bgVao);
+gl.enableVertexAttribArray(gl.getAttribLocation(bgP.p, 'aP'));
+gl.vertexAttribPointer(gl.getAttribLocation(bgP.p, 'aP'), 2, gl.FLOAT, false, 0, 0);
+
+const thBuf = gl.createBuffer(), thVao = gl.createVertexArray();
+gl.bindVertexArray(thVao); gl.bindBuffer(gl.ARRAY_BUFFER, thBuf);
+[['aP',2,0],['aT',2,2],['aA',1,4],['aF',1,5]].forEach(([nm, sz, off]) => {
+  const l = gl.getAttribLocation(thP.p, nm); gl.enableVertexAttribArray(l);
+  gl.vertexAttribPointer(l, sz, gl.FLOAT, false, 24, off*4);
+});
+const drBuf = gl.createBuffer(), drVao = gl.createVertexArray();
+gl.bindVertexArray(drVao); gl.bindBuffer(gl.ARRAY_BUFFER, drBuf);
+[['aC',2,0],['aR',1,2],['aA',1,3]].forEach(([nm, sz, off]) => {
+  const l = gl.getAttribLocation(drP.p, nm); gl.enableVertexAttribArray(l);
+  gl.vertexAttribPointer(l, sz, gl.FLOAT, false, 16, off*4);
+});
+gl.bindVertexArray(null);
+
+const bgTex = gl.createTexture();
+
+// ---------------------------------------------------------------- randomness
+let seed = (Date.now() ^ 0x5bd1e995) >>> 0;
+function rnd(){ seed = (seed + 0x6D2B79F5) >>> 0; let t = seed;
+  t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+  return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const rr = (a, b) => a + (b - a)*rnd();
+
+// ---------------------------------------------------------------- the garden behind
+function paintGarden(W, H){
+  const s = 6, bw = Math.max(32, Math.ceil(W/s)), bh = Math.max(32, Math.ceil(H/s));
+  const cv = document.createElement('canvas'); cv.width = bw; cv.height = bh;
+  const c = cv.getContext('2d');
+  const g = c.createLinearGradient(0, 0, 0, bh);
+  const hz = rr(0.5, 0.62);
+  g.addColorStop(0, '#34405e'); g.addColorStop(hz*0.6, '#7f7f9c'); g.addColorStop(hz*0.92, '#e0b48e');
+  g.addColorStop(hz, '#f0c896'); g.addColorStop(hz + 0.06, '#8b8f62'); g.addColorStop(1, '#25331f');
+  c.fillStyle = g; c.fillRect(0, 0, bw, bh);
+  // distant trees and hedges, far out of focus
+  for (let i = 0; i < 26; i++){
+    const x = rr(-0.1, 1.1)*bw, y = (hz + rr(-0.12, 0.05))*bh, r = rr(0.05, 0.16)*bw;
+    const side = Math.abs(x/bw - 0.5)*2;
+    if (rnd() > 0.35 + 0.6*side) continue;
+    const gr = c.createRadialGradient(x, y, 0, x, y, r);
+    const col = rnd() < 0.5 ? '40,56,44' : '58,70,50';
+    gr.addColorStop(0, `rgba(${col},0.85)`); gr.addColorStop(1, `rgba(${col},0)`);
+    c.fillStyle = gr; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+  }
+  // the near garden: leaves and grass
+  for (let i = 0; i < 160; i++){
+    const y = (hz + 0.04 + rr(0, 1 - hz)) * bh, x = rnd()*bw, r = rr(0.02, 0.09)*bw;
+    const k = (y/bh - hz)/(1 - hz);
+    const pal = [[46,74,40],[72,98,48],[98,120,60],[34,52,32],[120,128,70]][Math.floor(rnd()*5)];
+    const gr = c.createRadialGradient(x, y, 0, x, y, r);
+    const a = 0.25 + 0.4*k;
+    gr.addColorStop(0, `rgba(${pal[0]},${pal[1]},${pal[2]},${a})`); gr.addColorStop(1, `rgba(${pal[0]},${pal[1]},${pal[2]},0)`);
+    c.fillStyle = gr; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+  }
+  c.lineCap = 'round';
+  for (let i = 0; i < 40; i++){
+    const x = rnd()*bw, h = rr(0.15, 0.45)*bh;
+    c.strokeStyle = `rgba(${rnd()<0.5?'30,44,26':'60,80,40'},${rr(0.25,0.55)})`; c.lineWidth = rr(1, 3.5);
+    c.beginPath(); c.moveTo(x, bh + 2); c.quadraticCurveTo(x + rr(-6, 6), bh - h*0.6, x + rr(-14, 14), bh - h); c.stroke();
+  }
+  // a few bright leaves catching the low light
+  for (let i = 0; i < 18; i++){
+    const x = rnd()*bw, y = (hz + rr(0.02, 0.3))*bh, r = rr(0.008, 0.02)*bw;
+    const gr = c.createRadialGradient(x, y, 0, x, y, r);
+    gr.addColorStop(0, 'rgba(255,226,160,0.55)'); gr.addColorStop(1, 'rgba(255,226,160,0)');
+    c.fillStyle = gr; c.beginPath(); c.arc(x, y, r, 0, 7); c.fill();
+  }
+  const out = document.createElement('canvas'); out.width = bw; out.height = bh;
+  const o = out.getContext('2d');
+  o.filter = 'blur(2px)'; o.drawImage(cv, 0, 0); o.filter = 'none';
+  gl.bindTexture(gl.TEXTURE_2D, bgTex);
+  gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, out);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+}
+
+// ---------------------------------------------------------------- the web
+const MM = 0.25;               // millimetres per CSS pixel
+const RF = 0.12;               // bare fibre radius, px
+const G = 9;                   // gravity on the web, px/s^2 (scaled to the stiffness of the net)
+const MASS_PER_VOL = 0.005;     // node mass added per px^3 of water
+let W = 0, H = 0, dpr = 1, Dz = 800;
+let nN = 0, X, Y, VX, VY, FX, FY, LOAD, FIXED, X0, Y0;
+let nS = 0, SA, SB, SL0, SK;
+let threads = [], fronts = [], falling = [];
+let hubIndex = 0, R = 300;
+
+function makeWeb(){
+  const px = [], py = [], fixed = [];
+  const node = (x, y, f) => { px.push(x); py.push(y); fixed.push(f ? 1 : 0); return px.length - 1; };
+  const sa = [], sb = [], sk = [], sp = [];
+  const tlist = [];
+  const addThread = (ids, kind, k, pre, film) => {
+    for (let i = 0; i + 1 < ids.length; i++){ sa.push(ids[i]); sb.push(ids[i+1]); sk.push(k); sp.push(pre); }
+    tlist.push({ ids, kind, film });
+  };
+  const m = Math.min(W, H);
+  R = m*rr(0.42, 0.48);
+  const hx = W*0.5 + rr(-0.06, 0.06)*W, hy = H*rr(0.4, 0.47);
+  hubIndex = node(hx, hy, false);
+  // frame polygon around the hub
+  const K = 5 + Math.floor(rnd()*3), frame = [];
+  const a0 = rnd()*Math.PI*2;
+  for (let i = 0; i < K; i++){
+    const a = a0 + (i + rr(-0.25, 0.25))*Math.PI*2/K;
+    let r = R*rr(1.02, 1.28)*(Math.sin(a) > 0 ? 1.1 : 1.0);
+    let x = hx + Math.cos(a)*r, y = hy + Math.sin(a)*r;
+    x = Math.min(W - 18, Math.max(18, x)); y = Math.min(H - 18, Math.max(18, y));
+    frame.push({ x, y, a: Math.atan2(y - hy, x - hx) });
+  }
+  frame.sort((p, q) => p.a - q.a);
+  // radii, each meeting the frame
+  const NR = 28 + Math.floor(rnd()*9), radii = [];
+  const b0 = rnd()*Math.PI*2;
+  for (let i = 0; i < NR; i++){
+    const a = b0 + (i + rr(-0.28, 0.28))*Math.PI*2/NR;
+    const dx = Math.cos(a), dy = Math.sin(a);
+    let best = 1e9;
+    for (let j = 0; j < K; j++){
+      const p = frame[j], q = frame[(j+1)%K];
+      const ex = q.x - p.x, ey = q.y - p.y;
+      const den = dx*ey - dy*ex; if (Math.abs(den) < 1e-9) continue;
+      const t = ((p.x - hx)*ey - (p.y - hy)*ex)/den, u = ((p.x - hx)*dy - (p.y - hy)*dx)/den;
+      if (t > 0 && u >= 0 && u <= 1 && t < best) best = t;
+    }
+    radii.push({ a: Math.atan2(dy, dx), dx, dy, len: best, ids: [hubIndex] });
+  }
+  radii.sort((p, q) => p.a - q.a);
+  const sc = R/400;
+  // hub rings
+  const ringR = [14*sc, 24*sc, 34*sc], rings = [];
+  for (const rh of ringR){
+    const ids = [];
+    for (const rd of radii){ const id = node(hx + rd.dx*rh, hy + rd.dy*rh, false); rd.ids.push(id); ids.push(id); }
+    ids.push(ids[0]); rings.push(ids);
+  }
+  // capture spiral, laid from the outside in
+  const rFree = 0.2*R, turns = Math.round(26*rr(0.9, 1.12)), total = turns*NR;
+  const spiral = [], perRadius = radii.map(() => []);
+  for (let j = 0; j < total; j++){
+    const i = j % NR, rd = radii[i], s = j/total;
+    const rOut = rd.len*0.93;
+    const r = rFree + (rOut - rFree)*Math.pow(1 - s, 0.92) + rr(-0.5, 0.5);
+    const id = node(hx + rd.dx*r, hy + rd.dy*r, false);
+    spiral.push(id); perRadius[i].push({ r, id });
+  }
+  radii.forEach((rd, i) => {
+    perRadius[i].sort((p, q) => p.r - q.r).forEach(e => rd.ids.push(e.id));
+    rd.fid = node(hx + rd.dx*rd.len, hy + rd.dy*rd.len, false); rd.ids.push(rd.fid);
+  });
+  // frame thread: corners and radius ends in order of angle
+  const fItems = frame.map(p => ({ a: p.a, id: node(p.x, p.y, false), corner: p }));
+  radii.forEach(rd => fItems.push({ a: rd.a, id: rd.fid }));
+  fItems.sort((p, q) => p.a - q.a);
+  const fids = fItems.map(e => e.id); fids.push(fids[0]);
+  // anchor lines: from each corner out past the edge of the picture
+  const anchors = [];
+  for (const it of fItems){
+    if (!it.corner) continue;
+    const p = it.corner; let dx = p.x - hx, dy = p.y - hy; const l = Math.hypot(dx, dy); dx /= l; dy /= l;
+    const da = rr(-0.3, 0.3), cx = Math.cos(da), sx = Math.sin(da);
+    const ux = dx*cx - dy*sx, uy = dx*sx + dy*cx;
+    let t = 1e9;
+    if (ux > 1e-6) t = Math.min(t, (W + 30 - p.x)/ux); if (ux < -1e-6) t = Math.min(t, (-30 - p.x)/ux);
+    if (uy > 1e-6) t = Math.min(t, (H + 30 - p.y)/uy); if (uy < -1e-6) t = Math.min(t, (-30 - p.y)/uy);
+    const far = node(p.x + ux*t, p.y + uy*t, true);
+    // put a few nodes along the anchor so it can sag and carry drops
+    const ids = [it.id], nseg = Math.max(2, Math.round(t/40));
+    for (let k = 1; k < nseg; k++) ids.push(node(p.x + ux*t*k/nseg, p.y + uy*t*k/nseg, false));
+    ids.push(far); anchors.push(ids);
+  }
+  radii.forEach(rd => addThread(rd.ids, 'radius', 42000, 0.035, 0.55));
+  addThread(spiral, 'spiral', 9000, 0.02, 1.0);
+  rings.forEach(ids => addThread(ids, 'hub', 30000, 0.03, 0.4));
+  addThread(fids, 'frame', 60000, 0.035, 0.85);
+  anchors.forEach(ids => addThread(ids, 'anchor', 60000, 0.035, 0.85));
+
+  nN = px.length;
+  X = Float64Array.from(px); Y = Float64Array.from(py); X0 = Float64Array.from(px); Y0 = Float64Array.from(py);
+  VX = new Float64Array(nN); VY = new Float64Array(nN); FX = new Float64Array(nN); FY = new Float64Array(nN);
+  LOAD = new Float64Array(nN); FIXED = Uint8Array.from(fixed);
+  nS = sa.length; SA = Int32Array.from(sa); SB = Int32Array.from(sb); SK = Float64Array.from(sk);
+  SL0 = new Float64Array(nS);
+  for (let i = 0; i < nS; i++) SL0[i] = Math.hypot(X[SB[i]] - X[SA[i]], Y[SB[i]] - Y[SA[i]])*(1 - sp[i]);
+  // threads: rest arc length along each, a 1-px map of where the sleeve has broken, and their drops
+  threads = tlist.map(t => {
+    const cum = new Float64Array(t.ids.length);
+    for (let i = 1; i < t.ids.length; i++) cum[i] = cum[i-1] + Math.hypot(X[t.ids[i]] - X[t.ids[i-1]], Y[t.ids[i]] - Y[t.ids[i-1]]);
+    const len = cum[cum.length - 1];
+    return { ids: t.ids, kind: t.kind, film: t.film, cum, len, n: Math.max(1, Math.ceil(len)),
+      broken: new Uint8Array(Math.max(1, Math.ceil(len))), drops: [] };
+  });
+  fronts = []; falling = [];
+  for (let k = 0; k < 900; k++) physics(1/600, 0);  // let the net find its shape before we look
+  for (let i = 0; i < nN; i++){ X0[i] = X[i]; Y0[i] = Y[i]; VX[i] = 0; VY[i] = 0; }
+  thVerts = new Float32Array(nS*6*6);
+}
+
+let wind = 0;
+function physics(h, t){
+  FX.fill(0); FY.fill(0);
+  for (let s = 0; s < nS; s++){
+    const a = SA[s], b = SB[s];
+    const dx = X[b] - X[a], dy = Y[b] - Y[a];
+    const L = Math.sqrt(dx*dx + dy*dy) + 1e-9, L0 = SL0[s];
+    if (L <= L0) continue;              // silk goes slack, it does not push
+    const rv = ((VX[b] - VX[a])*dx + (VY[b] - VY[a])*dy)/L;
+    const Le = L0 > 4 ? L0 : 4;          // very short links are made softer, so the net stays stable
+    const f = (SK[s]*(L - L0)/Le + 0.004*SK[s]*rv*4/Le)/L;
+    FX[a] += f*dx; FY[a] += f*dy; FX[b] -= f*dx; FY[b] -= f*dy;
+  }
+  const damp = Math.exp(-1.6*h);
+  for (let i = 0; i < nN; i++){
+    if (FIXED[i]) continue;
+    const m = 1 + LOAD[i]*MASS_PER_VOL;
+    const wx = wind*(1 + 0.4*Math.sin(Y[i]*0.01 + t*1.3));
+    VX[i] = (VX[i] + (FX[i]/m + wx)*h)*damp;
+    VY[i] = (VY[i] + (FY[i]/m + G)*h)*damp;
+    X[i] += VX[i]*h; Y[i] += VY[i]*h;
+  }
+}
+
+// position on a thread at rest-arc s: segment index, fraction, world point and tangent
+const tmp = { j: 0, u: 0, x: 0, y: 0, tx: 1, ty: 0 };
+function locate(th, s, j0){
+  const cum = th.cum, ids = th.ids;
+  let j = j0 || 0;
+  if (j > cum.length - 2) j = cum.length - 2;
+  while (j > 0 && cum[j] > s) j--;
+  while (j < cum.length - 2 && cum[j+1] < s) j++;
+  const seg = cum[j+1] - cum[j];
+  const u = seg > 0 ? Math.min(1, Math.max(0, (s - cum[j])/seg)) : 0;
+  const a = ids[j], b = ids[j+1];
+  const dx = X[b] - X[a], dy = Y[b] - Y[a], l = Math.hypot(dx, dy) + 1e-9;
+  tmp.j = j; tmp.u = u; tmp.x = X[a] + dx*u; tmp.y = Y[a] + dy*u; tmp.tx = dx/l; tmp.ty = dy/l;
+  return tmp;
+}
+
+// ---------------------------------------------------------------- the morning
+const T_CYCLE = 150;
+let time = 0, paused = false, sunBehindYou = false, fade = 0, webA = 0, ending = false;
+let maxR = 0, nDrops = 0, sagMM = 0;
+
+function filmNow(t){ return 0.55*Math.min(1, Math.max(0, (t - 6)/34)); }   // px of water on the sleeve
+function humid(t){ return t < 6 ? 0 : t < 92 ? 1 : Math.max(0, 1 - (t - 92)/10); }
+function evaporation(t){ return t < 98 ? 0 : 0.26*Math.min(1, (t - 98)/24); }  // px/s off every radius
+function vol(r){ return 4.18879*r*r*r; }
+function rad(v){ return Math.cbrt(v/4.18879); }
+
+function bead(th, s, h){
+  const Rt = RF + h*th.film, lam = 2*Math.PI*Math.SQRT2*Rt;
+  return { lam, r: rad(Math.PI*(Rt*Rt - RF*RF)*lam) };
+}
+function seedBreak(th, c, h){
+  if (th.broken[c]) return;
+  th.broken[c] = 1;
+  const b = bead(th, c, h);
+  th.drops.push({ s: c + 0.5, r: b.r, rmax: rr(5.2, 7.2) });
+  fronts.push({ th, cell: c, dir: 1, dist: 0, sat: false }, { th, cell: c, dir: -1, dist: 0, sat: false });
+  th.dirty = true;
+}
+
+function update(dt){
+  time += dt;
+  const h = filmNow(time), hum = humid(time), ev = evaporation(time);
+  wind = 6*Math.sin(time*0.37) + 4*Math.sin(time*1.13 + 1.7) + 2.5*Math.sin(time*2.9);
+  // 1. the sleeve breaks: new breaks start at random, fronts run along the threads
+  if (h > 0.1 && time < 92){
+    const rate = 5e-4*(h/0.55);
+    for (const th of threads){
+      let k = th.len*th.film*rate*dt;
+      while (k > 0){ if (rnd() < k) seedBreak(th, Math.floor(rnd()*th.n), h); k -= 1; }
+    }
+  }
+  const vf = 30 + 30*(h/0.55);
+  for (const f of fronts){
+    const th = f.th; let steps = vf*dt + (f.frac || 0); const n = Math.floor(steps); f.frac = steps - n;
+    for (let k = 0; k < n; k++){
+      const c = f.cell + f.dir;
+      if (c < 0 || c >= th.n || th.broken[c]){ f.dead = true; break; }
+      th.broken[c] = 1; f.cell = c; f.dist += 1;
+      const b = bead(th, c, h);
+      if (!f.sat && f.dist >= b.lam*0.5){ th.drops.push({ s: c + 0.5, r: b.r*0.32, rmax: 99, sat: true }); f.sat = true; }
+      if (f.dist >= b.lam){ th.drops.push({ s: c + 0.5, r: b.r, rmax: rr(5.2, 7.2) }); f.dist -= b.lam; f.sat = false; th.dirty = true; }
+    }
+  }
+  if (fronts.length) fronts = fronts.filter(f => !f.dead);
+  // 2. condensation and evaporation, sliding, coalescence, loads
+  LOAD.fill(0);
+  const grow = (0.034*hum - ev)*dt;
+  maxR = 0; nDrops = 0;
+  for (const th of threads){
+    const D = th.drops; if (!D.length) continue;
+    let j = 0;
+    for (let i = 0; i < D.length; i++){
+      const d = D[i];
+      d.r += grow; if (d.r < 0.12){ d.dead = true; continue; }
+      if (d.r > 1.6){
+        const p = locate(th, d.s, j); j = p.j;
+        const down = p.ty;               // + means downhill is the direction of increasing s
+        if (Math.abs(down) > 0.25){ d.s += 9*(d.r - 1.6)*down*dt; }
+        if (d.s < 0.5) d.s = 0.5; if (d.s > th.len - 0.5) d.s = th.len - 0.5;
+      }
+    }
+    for (let i = 1; i < D.length; i++){   // keep them in order (almost sorted already)
+      const d = D[i]; let k = i - 1;
+      while (k >= 0 && D[k].s > d.s){ D[k+1] = D[k]; k--; }
+      D[k+1] = d;
+    }
+    const out = []; let prev = null;
+    for (const d of D){
+      if (d.dead) continue;
+      if (prev && d.s - prev.s < (d.r + prev.r)*0.92){
+        const v1 = vol(prev.r), v2 = vol(d.r);
+        prev.s = (prev.s*v1 + d.s*v2)/(v1 + v2); prev.r = rad(v1 + v2);
+        prev.sat = false; prev.rmax = Math.max(prev.rmax === 99 ? 0 : prev.rmax, d.rmax === 99 ? rr(5.2, 7.2) : d.rmax);
+        continue;
+      }
+      out.push(d); prev = d;
+    }
+    th.drops = out;
+    j = 0;
+    for (const d of out){
+      const p = locate(th, d.s, j); j = p.j;
+      if (d.r > d.rmax){ detach(th, d); continue; }
+      const v = vol(d.r);
+      LOAD[th.ids[p.j]] += v*(1 - p.u); LOAD[th.ids[p.j+1]] += v*p.u;
+      if (d.r > maxR) maxR = d.r; nDrops++;
+    }
+    if (out.some(d => d.gone)) th.drops = out.filter(d => !d.gone);
+  }
+  // 3. the net
+  const sub = Math.min(40, Math.ceil(dt/0.0011));
+  for (let k = 0; k < sub; k++) physics(dt/sub, time);
+  sagMM = (Y[hubIndex] - Y0[hubIndex])*MM;
+  // 4. drops in the air
+  for (const f of falling){ f.vy += 1400*dt; f.x += f.vx*dt; f.y += f.vy*dt; f.r += grow; }
+  falling = falling.filter(f => f.y < H + 20 && f.r > 0.1);
+}
+function detach(th, d){
+  const p = locate(th, d.s, 0);
+  const a = th.ids[p.j], b = th.ids[p.j+1];
+  falling.push({ x: p.x, y: p.y + d.r*0.5, vx: (VX[a] + VX[b])*0.5, vy: (VY[a] + VY[b])*0.5, r: d.r });
+  d.gone = true;
+}
+function pluck(mx, my){
+  for (let i = 0; i < nN; i++){
+    if (FIXED[i]) continue;
+    const d = Math.hypot(X[i] - mx, Y[i] - my), f = Math.exp(-d*d/(2*70*70));
+    VY[i] += 260*f; VX[i] += 90*f*(rnd() - 0.5);
+  }
+  for (const th of threads){
+    let j = 0;
+    for (const d of th.drops){
+      const p = locate(th, d.s, j); j = p.j;
+      if (d.r > 1.8 && Math.hypot(p.x - mx, p.y - my) < 90 && rnd() < 0.55) detach(th, d);
+    }
+    th.drops = th.drops.filter(d => !d.gone);
+  }
+}
+
+// ---------------------------------------------------------------- the sun
+let mouse = { x: -1, y: -1, last: -1e9 }, sun = { x: 0, y: 0, init: false };
+function sunTarget(){
+  const s = Math.min(1, time/T_CYCLE);
+  let ax, ay;
+  if (!sunBehindYou){ ax = W*(0.3 + 0.32*s); ay = H*(1.0 - 0.8*Math.pow(s, 0.8)); }
+  else { ax = W*(0.6 - 0.2*s); ay = H*(0.05 + 0.5*s); }   // the shadow of your head sinks as the sun climbs
+  const idle = (performance.now() - mouse.last)/1000;
+  const k = Math.max(0, Math.min(1, (idle - 6)/3));
+  return mouse.x < 0 ? { x: ax, y: ay } : { x: mouse.x + (ax - mouse.x)*k, y: mouse.y + (ay - mouse.y)*k };
+}
+function sunDir(){
+  const v = [sun.x - W/2, sun.y - H/2, -Dz], l = Math.hypot(v[0], v[1], v[2]);
+  const s = sunBehindYou ? -1 : 1;
+  return [s*v[0]/l, s*v[1]/l, s*v[2]/l];
+}
+
+// ---------------------------------------------------------------- drawing
+let thVerts = new Float32Array(0), drVerts = new Float32Array(4*40000);
+function smooth(a, b, x){ const t = Math.max(0, Math.min(1, (x - a)/(b - a))); return t*t*(3 - 2*t); }
+function draw(){
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  const tgt = sunTarget();
+  if (!sun.init){ sun.x = tgt.x; sun.y = tgt.y; sun.init = true; }
+  sun.x += (tgt.x - sun.x)*0.08; sun.y += (tgt.y - sun.y)*0.08;
+  const L = sunDir();
+  const day = smooth(0, 95, time);
+  const lightK = 0.3 + 0.75*day;
+  const lc = [0.55 + 0.5*day, 0.6 + 0.38*day, 0.85 + 0.03*day].map(v => v*lightK*(sunBehindYou ? 1.25 : 1));
+  const sunI = smooth(4, 55, time)*(sunBehindYou ? 1.1 : 1.0);
+  const front = sunBehindYou ? [0.45*lightK, 0.52*lightK, 0.66*lightK] : [0.16*lightK, 0.18*lightK, 0.23*lightK];
+  const common = (P) => {
+    gl.useProgram(P.p);
+    gl.uniform2f(P.U.uRes, W, H); gl.uniform1f(P.U.uDpr, dpr);
+    gl.uniform3f(P.U.uEye, W/2, H/2, Dz); gl.uniform3f(P.U.uL, L[0], L[1], L[2]);
+    gl.uniform1f(P.U.uSunI, sunI); gl.uniform3f(P.U.uLight, lc[0], lc[1], lc[2]);
+    gl.uniform3f(P.U.uFront, front[0], front[1], front[2]); gl.uniform1f(P.U.uZb, Dz*3.0);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, bgTex); gl.uniform1i(P.U.uBg, 0);
+    if (P.U.uWebA) gl.uniform1f(P.U.uWebA, webA);
+  };
+  gl.disable(gl.BLEND);
+  common(bgP); gl.bindVertexArray(bgVao); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+
+  // threads
+  const h = filmNow(time);
+  let o = 0;
+  for (const th of threads){
+    const ids = th.ids, cum = th.cum;
+    for (let j = 0; j + 1 < ids.length; j++){
+      const a = ids[j], b = ids[j+1];
+      const mid = Math.min(th.n - 1, Math.floor((cum[j] + cum[j+1])*0.5));
+      const film = th.broken[mid] ? 0.08 : h*th.film/0.55;
+      const dx = X[b] - X[a], dy = Y[b] - Y[a], l = Math.hypot(dx, dy) + 1e-9;
+      const tx = dx/l, ty = dy/l, hw = 1.0 + film*0.6, nx = -ty*hw, ny = tx*hw;
+      const P = [[X[a] + nx, Y[a] + ny, hw], [X[a] - nx, Y[a] - ny, -hw], [X[b] + nx, Y[b] + ny, hw],
+                 [X[b] + nx, Y[b] + ny, hw], [X[a] - nx, Y[a] - ny, -hw], [X[b] - nx, Y[b] - ny, -hw]];
+      for (const p of P){ thVerts[o++] = p[0]; thVerts[o++] = p[1]; thVerts[o++] = tx; thVerts[o++] = ty; thVerts[o++] = p[2]; thVerts[o++] = film; }
+    }
+  }
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  common(thP); gl.uniform1f(thP.U.uBase, 0.05 + 0.06*lightK);
+  gl.bindVertexArray(thVao); gl.bindBuffer(gl.ARRAY_BUFFER, thBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, thVerts.subarray(0, o), gl.DYNAMIC_DRAW);
+  gl.drawArrays(gl.TRIANGLES, 0, o/6);
+
+  // drops
+  let n = 0;
+  const need = (nDrops + falling.length + 64)*4;
+  if (drVerts.length < need) drVerts = new Float32Array(need*2);
+  for (const th of threads){
+    let j = 0;
+    for (const d of th.drops){
+      const p = locate(th, d.s, j); j = p.j;
+      // a bead hangs a little under a level thread
+      let nx = -p.ty, ny = p.tx; if (ny < 0){ nx = -nx; ny = -ny; }
+      const hang = d.r*0.42*Math.abs(p.tx);
+      drVerts[n++] = p.x + nx*hang; drVerts[n++] = p.y + ny*hang; drVerts[n++] = Math.max(0.35, d.r); drVerts[n++] = Math.min(1, d.r/0.35);
+    }
+  }
+  for (const f of falling){ drVerts[n++] = f.x; drVerts[n++] = f.y; drVerts[n++] = f.r; drVerts[n++] = 1; }
+  gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA);
+  common(drP);
+  gl.bindVertexArray(drVao); gl.bindBuffer(gl.ARRAY_BUFFER, drBuf);
+  gl.bufferData(gl.ARRAY_BUFFER, drVerts.subarray(0, n), gl.DYNAMIC_DRAW);
+  gl.drawArrays(gl.POINTS, 0, n/4);
+  gl.bindVertexArray(null);
+}
+
+// ---------------------------------------------------------------- words
+function clockText(){
+  const m = 5*60 + 12 + Math.floor(time/T_CYCLE*150);
+  const hh = Math.floor(m/60), mm = m % 60;
+  let what;
+  if (time < 6) what = 'before dawn, the silk is dry';
+  else if (time < 14 && filmNow(time) < 0.12) what = 'dew is condensing into a sleeve on every thread';
+  else if (fronts.length > 0) what = 'the sleeve is breaking into beads at 2π√2 R';
+  else if (time < 92) what = 'the beads swell, touch and merge';
+  else if (nDrops > 0) what = 'the sun is drying the web';
+  else what = 'dry again';
+  return `${String(hh).padStart(2,'0')}:${String(mm).padStart(2,'0')}  ${what}`;
+}
+function statsText(){
+  return `${nDrops} drops on the web, largest ${(2*maxR*MM).toFixed(1)} mm across, hub sagged ${Math.max(0, sagMM).toFixed(1)} mm`
+    + (sunBehindYou ? '  (sun behind you)' : '  (sun behind the web)');
+}
+function probeText(){
+  if (mouse.x < 0) return '';
+  let best = null, bd = 14;
+  for (const th of threads){
+    let j = 0;
+    for (const d of th.drops){
+      if (d.r < 0.6) continue;
+      const p = locate(th, d.s, j); j = p.j;
+      const dd = Math.hypot(p.x - mouse.x, p.y - mouse.y);
+      if (dd < bd){ bd = dd; best = d; }
+    }
+  }
+  if (!best) return '';
+  const D = 2*best.r*MM, f = 1.335*best.r*MM/(2*0.335);
+  return `drop under the cursor: ${D.toFixed(2)} mm, a ball lens with focal length ${f.toFixed(2)} mm; the garden in it is upside down`;
+}
+
+// ---------------------------------------------------------------- life
+function resize(){
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.floor(innerWidth*dpr); canvas.height = Math.floor(innerHeight*dpr);
+  W = canvas.width/dpr; H = canvas.height/dpr; Dz = 0.48*Math.max(W, H);
+  paintGarden(W, H); makeWeb(); time = 0; webA = 0; ending = false;
+}
+let resizeT = 0;
+addEventListener('resize', () => { clearTimeout(resizeT); resizeT = setTimeout(resize, 200); });
+canvas.addEventListener('pointermove', e => { mouse.x = e.clientX; mouse.y = e.clientY; mouse.last = performance.now(); });
+canvas.addEventListener('pointerleave', () => { mouse.last = performance.now() - 6000; });
+canvas.addEventListener('pointerdown', e => { mouse.x = e.clientX; mouse.y = e.clientY; pluck(e.clientX, e.clientY); });
+let hideText = false;
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === ' ') { paused = !paused; e.preventDefault(); }
+  else if (k === 's') sunBehindYou = !sunBehindYou;
+  else if (k === 'n') ending = true;
+  else if (k === 'arrowright') { for (let i = 0; i < 300; i++) update(1/30); }
+  else if (k === 'h') { hideText = !hideText; document.getElementById('hud').style.display = hideText ? 'none' : ''; document.getElementById('hint').style.display = hideText ? 'none' : ''; }
+});
+
+resize();
+const q = new URLSearchParams(location.search);
+if (q.has('t')) { const T = +q.get('t'); while (time < T) update(1/30); }
+if (q.has('sun')) sunBehindYou = q.get('sun') === 'you';
+if (q.has('mx')) { mouse.x = +q.get('mx')*W; mouse.y = +q.get('my')*H; mouse.last = 1e12; }
+let last = performance.now(), frame = 0;
+function loop(now){
+  const dt = Math.min(1/30, (now - last)/1000); last = now;
+  if (!paused){
+    update(dt);
+    if (time > T_CYCLE && !ending) ending = true;
+  }
+  if (ending){ webA -= dt/2.5; if (webA <= 0){ seed = (seed*2654435761 + 1) >>> 0; paintGarden(W, H); makeWeb(); time = 0; ending = false; webA = 0; } }
+  else webA = Math.min(1, webA + dt/2.0);
+  draw();
+  if (frame++ % 6 === 0){
+    document.getElementById('clock').textContent = clockText();
+    document.getElementById('stats').textContent = statsText();
+    document.getElementById('probe').textContent = probeText();
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
