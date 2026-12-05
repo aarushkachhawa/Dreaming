@@ -24,6 +24,39 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-05** — `2026-12-05-long-fetch.html`: a
+  hundred-and-twenty-second technique, and the archive's first open ocean
+  and first wave spectrum. Seven nights of light bent by air, water, stone,
+  glass and dew; tonight the water is the whole world, and the light on it
+  is the sky's. Nothing draws a wave: the sea is tens of thousands of sine
+  waves on three nested grids (523 m, 57.7 m and 8.3 m patches), each with
+  a random phase and an amplitude from the JONSWAP spectrum of a wind U
+  blowing over a fetch F, wp = 22 (g^2 / U F)^(1/3), so short fetch makes
+  short steep seas and long fetch lets them grow until the
+  Pierson-Moskowitz limit, when the sea is fully developed and the peak
+  enhancement fades away. Direction spreads around the wind as cos^2s,
+  narrow at the peak and wide in the small waves (Hasselmann), and a swell
+  from a far storm runs across it from another direction. Every wave moves
+  at its own deep-water speed, w^2 = g k, so groups form and pass through
+  the crests at half their speed. Inverse FFTs give height, slope and
+  Tessendorf's horizontal displacement every frame; where the displacement
+  squeezes the surface toward folding, the Jacobian falls and the wave
+  breaks, and the breaking threshold tunes itself until the whitecap area
+  matches Monahan's measured coverage, W = 3.84e-6 U^3.41. The sky is single
+  Rayleigh, Mie and ozone scattering for the sun's height, with a cloud
+  deck lit by the sun as seen from 1800 m; the water reflects it by Fresnel,
+  shows a deep blue-green body, glows green through thin crests against a
+  low sun, and carries the sun's glitter path through a microfacet
+  distribution whose roughness is the slope variance of the waves too small
+  to see at that distance (Cox and Munk set the total), so the path widens
+  with the wind and the far sea turns to sheen. The eye rides a small boat
+  that rises with the long waves. Drag to look around, wheel or +/- for the
+  wind (the sea builds and lies down), F for the fetch, G for the swell,
+  [ and ] to move the sun, 1 to 5 for the time of day, C for clouds, up and
+  down arrows for eye height, H to hide the text, space to stop time. Hover
+  the water to read its height there. Open the file directly in a browser
+  (it needs WebGL 2).
+
 - **2026-12-04** — `2026-12-04-morning-thread.html`: a
   hundred-and-twenty-first technique, and the archive's first dew on a
   spider web. Six nights of light bent by air, water, stone and glass;
