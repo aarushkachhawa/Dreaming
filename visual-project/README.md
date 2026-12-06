@@ -24,6 +24,36 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-06** — `2026-12-06-far-side.html`: a
+  hundred-and-twenty-third technique, and the archive's first black hole.
+  Eight nights of light bent by air, water, stone, glass, dew and wind on
+  the sea; tonight by gravity alone. A non-rotating black hole with a thin
+  disk of hot gas, and every pixel is a ray followed backward from the eye
+  through Schwarzschild space: in its own plane a light ray obeys
+  u'' + u = (3/2) rs u^2 (u = 1/r), integrated as the equivalent flat
+  force law x'' = -(3/2) rs h^2 x / r^5. A ray ends at the horizon (the
+  shadow), escapes to the stars (pulled into arcs and an Einstein ring), or
+  crosses the disk, possibly several times, so the back of the disk is
+  lifted over the top of the shadow and folded under it, and rays that skim
+  the photon sphere at 1.5 rs draw the thin photon ring. Light passing
+  closer than 3 sqrt(3)/2 rs falls in, so the shadow is about 2.6 times the
+  horizon. The disk runs from the last stable orbit at 3 rs outward; each
+  ring of gas turns at the Kepler rate, so its turbulence shears into
+  trailing streaks, and its temperature follows the Shakura-Sunyaev /
+  Novikov-Thorne profile, hottest at 4.1 rs. Gas shines as a black body,
+  and the light's energy shift g = 1 / (u^t (1 - Omega L_z)) (time
+  dilation, gravitational redshift and Doppler together, with L_z the
+  photon's conserved angular momentum) turns it into a black body at g T,
+  so the approaching side is bluer and many times brighter and the
+  receding side dim and red. (A real disk is millions of kelvin; the peak
+  here is kept low so the colours land in visible light.) Drag to move
+  around the hole, wheel or +/- to go nearer or farther, 1 to 4 for views,
+  D to turn the Doppler shift and redshift off, L to draw light straight
+  as if mass did not bend it, T for the disk temperature, R for its size,
+  H to hide the text, space to stop time. Hover to read where a pixel's
+  light came from, how fast that gas is moving and how far its colour was
+  shifted. Open the file directly in a browser (it needs WebGL 2).
+
 - **2026-12-05** — `2026-12-05-long-fetch.html`: a
   hundred-and-twenty-second technique, and the archive's first open ocean
   and first wave spectrum. Seven nights of light bent by air, water, stone,
