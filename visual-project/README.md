@@ -24,6 +24,48 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-07** — `2026-12-07-ring-season.html`: a
+  hundred-and-twenty-fourth technique, and the archive's first planet with
+  rings. Last night light was bent by gravity; tonight it is only blocked
+  and scattered, by a hundred thousand kilometres of ice. Saturn is an
+  oblate spheroid (polar radius 0.902 of the equatorial) and the rings are
+  not a picture but a slab whose optical depth tau(r) is laid out, 9 km to
+  a texel, from the measured structure: the faint D ring, the dark C ring
+  with its plateaus, the Colombo and Maxwell gaps with the Titan and Maxwell
+  ringlets inside them, the dense B ring, the Cassini Division with the
+  Huygens gap, the A ring with density-wave trains launched at moon
+  resonances and the Encke and Keeler gaps, the clumpy F ring. Light in the
+  slab is classical single scattering: the lit face shines (wP/4) mu0 /
+  (mu + mu0) (1 - exp(-tau (1/mu + 1/mu0))), the unlit face (wP/4) mu0 /
+  (mu - mu0) (exp(-tau/mu) - exp(-tau/mu0)), so the thick B ring is the
+  brightest thing from the sunlit side and nearly black from the other,
+  while the thin C ring and Cassini Division do the opposite. Each ring is
+  a mix of metre-sized ice that throws light back toward the Sun
+  (Henyey-Greenstein g = -0.38 with an opposition surge) and micron dust
+  that throws it forward (g = 0.75), so seen against the Sun the rings turn
+  into a different, glowing set. Shadows are traced both ways: from every
+  ring point toward the Sun through the planet (the planet's shadow across
+  the rings, its penumbra reddened by the atmosphere) and from every cloud
+  top toward the Sun through the slab, dimmed by exp(-tau / mu0), so the
+  ring shadow on the planet is striped like the rings. The night side is
+  lit only by ringshine, the rings' own light summed over the ring plane,
+  and the rings by Saturnshine. The clouds are zonal bands sheared by a
+  400 m/s equatorial jet, with the north polar hexagon turning with the
+  interior; the winter hemisphere goes blue. Six moons orbit at their real
+  distances and periods and fall dark when they pass into the shadow. The
+  season is the Sun's height above the ring plane, from +26.7 to -26.7
+  degrees over a 29.5-year year: at equinox the rings go dark and their
+  shadow narrows to a line on the equator, and spokes appear on the B ring.
+  (The G and E rings are drawn about thirty times thicker than they are, so
+  they can be seen.) Drag to move around Saturn, wheel or +/- to go nearer
+  or farther, 1 to 4 for views (as from Earth, above the evening side, in
+  Saturn's shadow with the Sun behind it, low over the rings), S for the
+  season, E for exposure, T for the speed of time, H to hide the text,
+  space to stop time. Hover to read which ring a point is in, its optical
+  depth, how much shows through, and how fast its particles go round, or
+  where on the planet you are pointing and what light reaches it. Open the
+  file directly in a browser (it needs WebGL 2).
+
 - **2026-12-06** — `2026-12-06-far-side.html`: a
   hundred-and-twenty-third technique, and the archive's first black hole.
   Eight nights of light bent by air, water, stone, glass, dew and wind on

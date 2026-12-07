@@ -1,0 +1,868 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ring Season</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
+  canvas#c.drag { cursor:grabbing; }
+  #hud { position:fixed; top:14px; left:16px; color:#f2efe9; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.9), 0 0 2px rgba(0,0,0,0.8);
+    pointer-events:none; user-select:none; max-width:min(660px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #probe { opacity:.86; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#f2efe9; opacity:.62; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #nogl { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#ccd; font-family:'Courier New', monospace; }
+  @media (max-width:640px){ #hud{ font-size:11px; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Ring Season</b><br><span id="l1"></span><br><span id="l2"></span><br><span id="l3"></span><br><span id="probe"></span></div>
+<div id="hint">drag &mdash; move around Saturn&nbsp;&nbsp;|&nbsp;&nbsp;wheel or +/&minus; &mdash; nearer, farther&nbsp;&nbsp;|&nbsp;&nbsp;1&ndash;4 &mdash; views&nbsp;&nbsp;|&nbsp;&nbsp;S &mdash; season&nbsp;&nbsp;|&nbsp;&nbsp;E &mdash; exposure&nbsp;&nbsp;|&nbsp;&nbsp;T &mdash; speed of time&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; stop time</div>
+<div id="nogl">this piece needs WebGL 2</div>
+<script>
+(function(){
+"use strict";
+// Ring season. Saturn, its rings, six of its moons and the Sun, at 9.5 AU.
+//
+// Every pixel is a ray from the eye. It can meet the planet (an oblate spheroid, polar radius 0.902
+// of the equatorial), a moon, or the ring plane, and the ring plane is not a picture: it is a slab of
+// ice particles whose normal optical depth tau(r) is laid out from the measured radial structure,
+// kilometre by kilometre (one texel is 9 km) - the D ring, the C ring with its plateaus, the Colombo
+// and Maxwell gaps and the ringlets inside them, the dense B ring, the Cassini Division with the
+// Huygens gap, the A ring with its density waves and the Encke and Keeler gaps, the narrow F ring.
+//
+// Light in the slab is single scattering (Chandrasekhar's classical layer). With mu0 and mu the
+// cosines of the Sun and the eye from the ring normal, the lit face shines
+//
+//     I/F = (w P / 4) mu0 / (mu + mu0) (1 - exp(-tau (1/mu + 1/mu0)))
+//
+// and the unlit face, where the light has come through the ring,
+//
+//     I/F = (w P / 4) mu0 / (mu - mu0) (exp(-tau/mu) - exp(-tau/mu0)),
+//
+// so a thick ring is bright from the sunlit side and dark from the other, and a thin ring is the
+// opposite. Two kinds of particle share each ring: metre-sized ice that scatters light back toward
+// the Sun (Henyey-Greenstein g = -0.38, with the opposition surge), and micron dust that throws it
+// forward (g = 0.75), so a ring looked at against the Sun is a different ring.
+//
+// Shadows are traced, not drawn: from every ring point toward the Sun through the planet (the
+// planet's shadow on the rings, with a reddened penumbra where the light grazes the atmosphere), and
+// from every point on the planet toward the Sun through the ring slab, which dims the light by
+// exp(-tau / mu0): the ring shadow on the clouds, banded like the rings that cast it. The night side
+// is lit by ringshine, the rings' own light integrated over the ring plane. The season is the Sun's
+// height above the ring plane, which swings between +26.7 and -26.7 degrees over Saturn's 29.5-year
+// year; at equinox the rings go dark and their shadow is a line on the equator.
+
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { antialias:false, alpha:false });
+if (!gl) { document.getElementById('nogl').style.display = 'flex'; return; }
+const floatFB = !!gl.getExtension('EXT_color_buffer_float');
+
+function compile(type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+function program(vs, fs){
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, vs)); gl.attachShader(p, compile(gl.FRAGMENT_SHADER, fs));
+  gl.bindAttribLocation(p, 0, 'aP');
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const U = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++){ const nm = gl.getActiveUniform(p, i).name; U[nm.replace(/\[0\]$/, '')] = gl.getUniformLocation(p, nm); }
+  return { p, U };
+}
+
+// ---------------------------------------------------------------- the rings, radially
+const RK = 60268;                 // Saturn's equatorial radius, km: the unit of length
+const GM = 3.7931e7;              // km^3 / s^2
+const RMIN = 1.10, RMAX = 2.36, NR = 8192;
+const TEXEL = (RMAX - RMIN)/NR;
+function h1(i, s){ const x = Math.sin(i*127.1 + s*311.7)*43758.5453; return x - Math.floor(x); }
+function vn(x, s){ const i = Math.floor(x), f = x - i, u = f*f*(3 - 2*f); return h1(i, s)*(1 - u) + h1(i + 1, s)*u; }
+function ss(a, b, x){ const t = Math.min(1, Math.max(0, (x - a)/(b - a))); return t*t*(3 - 2*t); }
+function inside(x, a, b){ return x >= a && x <= b; }
+// density waves in the A ring: wave trains launched at resonances with moons, wavelength shrinking outward
+const WAVES = [123570, 124650, 125340, 126480, 127620, 128930, 129800, 130710, 131330, 131890, 132300, 132710, 134270, 134600, 135230, 135650, 136110];
+const PLATEAUS = [[79220, 79265], [84750, 85120], [85480, 85670], [86400, 86590], [88050, 88690], [89190, 89790], [90170, 90200], [90615, 91040]];
+// [tau, dust fraction, single-scattering albedo, redness]
+function profile(x){
+  const fb = 0.45*vn(x/35, 11) + 0.3*vn(x/120, 12) + 0.25*vn(x/600, 13);
+  if (x < 66900) return [0, 1, 0.3, 0.2];
+  if (x < 74490) return [0.0025*(0.4 + vn(x/500, 4)) + 0.004*Math.exp(-Math.pow((x - 71600)/120, 2)), 0.95, 0.3, 0.2];   // D ring
+  if (x < 74658) return [0, 1, 0.3, 0.2];
+  if (x < 92000){                                                                     // C ring
+    let t = 0.055 + 0.05*fb + 0.06*ss(88000, 92000, x) + 0.03*Math.max(0, Math.sin(x/37))*ss(76000, 80000, x);
+    for (const [a, b] of PLATEAUS) if (inside(x, a - 20, b + 20)) t = 0.32 + 0.12*vn(x/40, 21);
+    if (inside(x, 77750, 77950)) t = Math.abs(x - 77870) < 12 ? 0.6 : 0.0;           // Colombo gap, Titan ringlet
+    if (inside(x, 87340, 87610)) t = Math.abs(x - 87480) < 32 ? 1.1 : 0.0;           // Maxwell gap, Maxwell ringlet
+    if (inside(x, 88700, 88720) || inside(x, 90198, 90220)) t = 0;                     // Bond and Dawes gaps
+    return [t*ss(74658, 74900, x), 0.12, 0.22 + 0.05*fb, 0.15 + 0.1*ss(86000, 92000, x)];
+  }
+  if (x < 117580){                                                                    // B ring
+    const s = ss(0.3, 0.7, vn(x/60, 14));
+    let base;
+    if (x < 99000) base = 0.9 + 0.9*ss(92000, 99000, x);
+    else if (x < 104500) base = 2.0 + 0.8*fb;
+    else if (x < 110000) base = 4.6 + 1.5*fb;
+    else base = 2.2 + 2.6*fb;
+    const t = base*(0.55 + 0.9*s)*(0.5 + 0.5*ss(91990, 92300, x));
+    return [t, 0.03, 0.56 + 0.1*fb, 0.75 + 0.25*ss(95000, 106000, x) - 0.15*ss(112000, 117580, x)];
+  }
+  if (x < 122170){                                                                    // Cassini Division
+    let t = 0.08 + 0.06*fb + 0.42*ss(120400, 122170, x);
+    if (inside(x, 117680, 118185)) t = Math.abs(x - 117830) < 15 ? 1.3 : 0.0;        // Huygens gap and ringlet
+    for (const g of [118630, 118960, 119400, 120240, 120310]) if (Math.abs(x - g) < 14) t = 0;
+    if (inside(x, 119845, 120085)) t = 0.0;                                           // Laplace gap
+    return [t, 0.14, 0.3, 0.35];
+  }
+  if (x < 136775){                                                                    // A ring
+    let t = 0.52 + 0.4*Math.exp(-(x - 122170)/2600) - 0.08*ss(133700, 136700, x) + 0.06*(fb - 0.5);
+    for (const w of WAVES){
+      const d = x - w;
+      if (d > 0 && d < 700) t *= 1 + 0.55*Math.exp(-d/260)*Math.sin(d*d/2600 + w);
+    }
+    if (inside(x, 133423, 133745)) t = Math.abs(x - 133590) < 20 ? 0.012 : 0;         // Encke gap and its dusty ringlet
+    if (inside(x, 136485, 136530)) t = 0;                                             // Keeler gap
+    const dust = inside(x, 133423, 133745) ? 0.9 : 0.05;
+    return [t*ss(122160, 122260, x), dust, 0.5 + 0.06*fb, 0.62 - 0.12*ss(130000, 136700, x)];
+  }
+  // Roche Division, F ring core and envelope
+  const dF = x - 140220;
+  const t = 0.0008 + 0.5*Math.exp(-Math.pow(dF/16, 2)) + 0.025*Math.exp(-Math.pow(dF/260, 2));
+  return [t, dF*dF < 900 ? 0.6 : 0.97, 0.4, 0.35];
+}
+function ringName(x){
+  if (x < 66900) return null;
+  if (x < 74490) return 'the D ring, faint dust';
+  if (x < 74658) return 'the gap between the D and C rings';
+  if (x < 92000){
+    if (inside(x, 77750, 77950)) return Math.abs(x - 77870) < 12 ? 'the Titan ringlet, in the Colombo gap' : 'the Colombo gap';
+    if (inside(x, 87340, 87610)) return Math.abs(x - 87480) < 32 ? 'the Maxwell ringlet, in the Maxwell gap' : 'the Maxwell gap';
+    for (const [a, b] of PLATEAUS) if (inside(x, a - 20, b + 20)) return 'a plateau in the C ring';
+    return 'the C ring, dark and thin';
+  }
+  if (x < 117580) return 'the B ring, the densest';
+  if (x < 122170){
+    if (inside(x, 117680, 118185)) return Math.abs(x - 117830) < 15 ? 'the Huygens ringlet' : 'the Huygens gap, cleared by Mimas';
+    return 'the Cassini Division';
+  }
+  if (x < 136775){
+    if (inside(x, 133423, 133745)) return 'the Encke gap, kept open by Pan';
+    if (inside(x, 136485, 136530)) return 'the Keeler gap, kept open by Daphnis';
+    return 'the A ring';
+  }
+  if (Math.abs(x - 140220) < 600) return 'the F ring, herded by Prometheus and Pandora';
+  if (x < 141000) return 'the Roche Division';
+  return null;
+}
+function ringData(){
+  const levels = [];
+  let n = NR, a = new Float32Array(NR*4);
+  for (let i = 0; i < NR; i++){
+    const r = RMIN + (i + 0.5)*TEXEL;
+    // average a few points inside each texel so narrow features keep their share of the light
+    let acc = [0, 0, 0, 0];
+    for (let k = 0; k < 4; k++){
+      const p = profile((r + (k - 1.5)/4*TEXEL)*RK);
+      for (let c = 0; c < 4; c++) acc[c] += p[c]/4;
+    }
+    for (let c = 0; c < 4; c++) a[i*4 + c] = acc[c];
+  }
+  for (let c = 0; c < 4; c++){ a[c] = c === 0 ? 0 : a[4 + c]; a[(NR - 1)*4 + c] = c === 0 ? 0 : a[(NR - 2)*4 + c]; }
+  levels.push(a);
+  while (n > 1){
+    const m = n >> 1, b = new Float32Array(m*4);
+    for (let i = 0; i < m; i++) for (let c = 0; c < 4; c++) b[i*4 + c] = 0.5*(a[i*8 + c] + a[i*8 + 4 + c]);
+    levels.push(b); a = b; n = m;
+  }
+  return levels;
+}
+const ringTex = gl.createTexture();
+gl.bindTexture(gl.TEXTURE_2D, ringTex);
+ringData().forEach((lv, i) => gl.texImage2D(gl.TEXTURE_2D, i, gl.RGBA16F, lv.length/4, 1, 0, gl.RGBA, gl.FLOAT, lv));
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+
+// ---------------------------------------------------------------- moons
+// name, orbit radius (Saturn radii), period (s), radius (Saturn radii), albedo, colour, starting angle
+const MOONS = [
+  ['Mimas', 185539/RK, 81389, 198/RK, 0.6, [1.0, 0.97, 0.94], 0.6],
+  ['Enceladus', 237948/RK, 118387, 252/RK, 1.0, [0.96, 0.98, 1.0], 2.2],
+  ['Tethys', 294619/RK, 163106, 531/RK, 0.8, [1.0, 0.98, 0.95], 4.0],
+  ['Dione', 377396/RK, 236469, 561/RK, 0.6, [0.98, 0.96, 0.95], 5.3],
+  ['Rhea', 527108/RK, 390373, 764/RK, 0.6, [0.98, 0.95, 0.92], 1.3],
+  ['Titan', 1221870/RK, 1377648, 2575/RK, 0.22, [1.0, 0.68, 0.36], 2.75],
+];
+function moonPos(m, t){ const a = m[6] - 2*Math.PI*t/m[2]; return [m[1]*Math.cos(a), 0, m[1]*Math.sin(a)]; }
+
+// ---------------------------------------------------------------- shaders
+const VS = `#version 300 es
+layout(location=0) in vec2 aP;
+out vec2 vUV;
+void main(){ vUV = aP*0.5 + 0.5; gl_Position = vec4(aP, 0.0, 1.0); }`;
+
+const TRACE_FS = `#version 300 es
+precision highp float;
+in vec2 vUV;
+out vec4 o;
+uniform vec3 uCam, uF, uR, uU, uL;
+uniform vec2 uTan;
+uniform float uPix, uTime, uRot, uSpoke, uExpo, uDirect, uBflow, uWinter;
+uniform sampler2D uRing;
+uniform vec4 uMoon[6];
+uniform vec4 uMoonC[6];
+
+const float PI = 3.14159265;
+const float FL = 0.902;
+const vec3 SC = vec3(1.0, 1.0/FL, 1.0);
+const float RMIN = ${RMIN.toFixed(4)}, RMAX = ${RMAX.toFixed(4)}, TEXEL = ${TEXEL.toExponential(6)};
+const float SUNR = 4.9e-4;   // the Sun's angular radius seen from Saturn
+
+float hash13(vec3 p){ p = fract(p*0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y)*p.z); }
+float vnoise(vec3 p){
+  vec3 i = floor(p), f = fract(p); f = f*f*(3.0 - 2.0*f);
+  float a = hash13(i), b = hash13(i + vec3(1,0,0)), c = hash13(i + vec3(0,1,0)), d = hash13(i + vec3(1,1,0));
+  float e = hash13(i + vec3(0,0,1)), g = hash13(i + vec3(1,0,1)), h = hash13(i + vec3(0,1,1)), k = hash13(i + vec3(1,1,1));
+  return mix(mix(mix(a, b, f.x), mix(c, d, f.x), f.y), mix(mix(e, g, f.x), mix(h, k, f.x), f.y), f.z);
+}
+float fbm(vec3 q){ float n = 0.0, a = 0.5; for (int i = 0; i < 4; i++){ n += a*vnoise(q); q = q*2.03 + vec3(1.7, 9.2, 4.4); a *= 0.5; } return n/0.9375; }
+float HG(float c, float g){ float d = 1.0 + g*g - 2.0*g*c; return (1.0 - g*g)/(d*sqrt(d)); }
+
+vec4 ringTexAt(float r, float lod){ return textureLod(uRing, vec2((r - RMIN)/(RMAX - RMIN), 0.5), lod); }
+
+// faint dust rings outside the main system (the G ring and the E ring that Enceladus feeds),
+// drawn about thirty times thicker than they are so they can be seen at all
+float outerDust(float r){
+  float g = 6e-4*exp(-pow((r - 2.79)/0.06, 2.0));
+  float e = 4e-4*smoothstep(3.0, 3.9, r)*exp(-pow(max(0.0, r - 3.95)/1.6, 2.0));
+  return g + e;
+}
+
+vec3 particleColour(float alb, float red){ return mix(vec3(0.70, 0.74, 0.80), vec3(1.0, 0.79, 0.58), red)*alb; }
+
+// I/F of the ring slab seen along rd (the direction light travels from the ring to... reversed: the ray from the eye)
+vec3 ringIF(float tau, float f, float alb, float red, vec3 rd){
+  float mu0 = max(abs(uL.y), 2e-3), mu = max(abs(rd.y), 2e-3);
+  float cs = dot(rd, uL);                        // cosine of the scattering angle: 1 is straight on
+  float alpha = acos(clamp(-cs, -1.0, 1.0));     // phase angle, Sun - ring - eye
+  float Pb = 1.5*HG(cs, -0.38)*(1.0 + 0.8*exp(-alpha/0.03));
+  float Pd = HG(cs, 0.75);
+  vec3 wP = particleColour(alb, red)*Pb*(1.0 - f) + vec3(0.82, 0.88, 1.0)*0.6*Pd*f;
+  float geo;
+  if ((uL.y > 0.0) == (rd.y < 0.0)) geo = mu0/(mu + mu0)*(1.0 - exp(-tau*(1.0/mu + 1.0/mu0)));
+  else {
+    float dm = mu - mu0;
+    geo = abs(dm) < 1e-3 ? tau/mu*exp(-tau/mu) : mu0/dm*(exp(-tau/mu) - exp(-tau/mu0));
+  }
+  return wP*max(geo, 0.0)*0.25;
+}
+
+// how much sunlight reaches p past the planet (per colour: the penumbra reddens through the atmosphere)
+vec3 sunPastPlanet(vec3 p){
+  vec3 o = p*SC, d = uL*SC;
+  float a = dot(d, d), tca = -dot(o, d)/a;
+  if (tca <= 0.0) return vec3(1.0);
+  float dist = length(o + d*tca);
+  float pen = 0.006 + SUNR*tca*sqrt(a);
+  return vec3(smoothstep(1.0 - 1.2*pen, 1.0 + 0.9*pen, dist), smoothstep(1.0 - pen, 1.0 + 1.3*pen, dist), smoothstep(1.0 - 0.8*pen, 1.0 + 1.8*pen, dist));
+}
+
+struct Slab { float tau; float f; float alb; float red; };
+Slab ringAt(vec3 p, float lod){
+  float r = length(p.xz);
+  Slab s;
+  if (r > RMIN && r < RMAX){
+    vec4 tx = ringTexAt(r, lod);
+    s.tau = tx.r; s.f = tx.g; s.alb = tx.b; s.red = tx.a;
+    float ang = atan(p.z, p.x);
+    // the F ring is clumpy and kinked, and its clumps move at the local Kepler rate
+    if (r > 2.30 && r < 2.35){
+      float a = ang + uTime*2.0*PI/53640.0;
+      s.tau *= 0.35 + 1.3*vnoise(vec3(a*24.0, r*300.0, 0.0))*vnoise(vec3(a*70.0, 3.0, r*90.0));
+    }
+    // spokes: dust lifted off the B ring, turning with the planet's magnetic field, seen near equinox
+    float spoke = uSpoke*smoothstep(1.70, 1.76, r)*(1.0 - smoothstep(1.90, 1.95, r));
+    if (spoke > 0.001){
+      float a = ang + uRot;
+      float m = smoothstep(0.6, 0.85, vnoise(vec3(a*9.0, r*5.0, uTime*2e-5)));
+      float extra = spoke*m*0.09;
+      s.f = (s.tau*s.f + extra)/max(1e-5, s.tau + extra);
+      s.tau += extra;
+    }
+  } else {
+    s.tau = outerDust(r); s.f = 1.0; s.alb = 0.4; s.red = 0.2;
+  }
+  return s;
+}
+
+vec3 cloudColour(float lat, float lon, out float hex){
+  float ld = degrees(lat);
+  // zonal winds relative to the planet's interior: the equatorial jet runs ahead at ~400 m/s
+  float u = 420.0*exp(-pow(ld/23.0, 2.0)) + 90.0*cos(radians(ld)*9.0)*smoothstep(28.0, 40.0, abs(ld))*(1.0 - smoothstep(72.0, 82.0, abs(ld)));
+  float om = u/(60268e3*max(cos(lat), 0.08));
+  const float P = 200000.0;
+  float t0 = mod(uBflow, P), t1 = mod(uBflow + 0.5*P, P);
+  float w0 = sin(PI*t0/P); w0 *= w0;
+  float k0 = floor(uBflow/P), k1 = floor((uBflow + 0.5*P)/P) + 0.5;
+  float l0 = lon - om*t0, l1 = lon - om*t1;
+  float n = w0*fbm(vec3(cos(l0)*3.0, sin(l0)*3.0, ld*0.55) + k0*vec3(5.1, 2.7, 9.3))
+          + (1.0 - w0)*fbm(vec3(cos(l1)*3.0, sin(l1)*3.0, ld*0.55) + k1*vec3(5.1, 2.7, 9.3));
+  float fine = w0*vnoise(vec3(cos(l0)*14.0, sin(l0)*14.0, ld*3.0)) + (1.0 - w0)*vnoise(vec3(cos(l1)*14.0, sin(l1)*14.0, ld*3.0));
+  float y = ld + (n - 0.5)*2.6;
+  float a = abs(y);
+  vec3 cream = vec3(0.93, 0.83, 0.60), tanc = vec3(0.76, 0.57, 0.35), brown = vec3(0.60, 0.43, 0.27), grey = vec3(0.72, 0.69, 0.60);
+  vec3 c = cream;
+  c = mix(c, tanc, smoothstep(10.0, 12.5, a)*(1.0 - smoothstep(20.0, 23.0, a)));
+  c = mix(c, brown, 0.55*exp(-pow((a - 14.0)/1.2, 2.0)) + 0.35*exp(-pow((a - 19.0)/0.8, 2.0)));
+  c = mix(c, vec3(0.98, 0.9, 0.72), 0.5*exp(-pow(y/4.0, 2.0)));
+  float wv = 0.5 + 0.5*sin(a*0.7 + 1.3);
+  c = mix(c, tanc, 0.5*wv*smoothstep(30.0, 34.0, a)*(1.0 - smoothstep(58.0, 64.0, a)));
+  c = mix(c, brown, 0.3*exp(-pow((a - 41.0)/0.9, 2.0)) + 0.25*exp(-pow((a - 50.0)/0.7, 2.0)));
+  c = mix(c, grey, smoothstep(58.0, 70.0, a));
+  // the winter hemisphere, out of the sun's haze-making light, goes blue
+  float wint = uWinter*(y > 0.0 ? 1.0 : -1.0);
+  c = mix(c, vec3(0.58, 0.70, 0.88), clamp(wint, 0.0, 1.0)*0.65*smoothstep(25.0, 48.0, a));
+  c *= 0.9 + 0.17*n + 0.08*(fine - 0.5);
+  // the north polar hexagon: a six-sided jet stream locked to the interior's rotation
+  hex = 0.0;
+  if (ld > 60.0){
+    float colat = 90.0 - ld;
+    float a60 = mod(lon + 0.3, PI/3.0) - PI/6.0;
+    float rh = 12.6*cos(PI/6.0)/cos(a60);
+    float ins = 1.0 - smoothstep(rh - 0.5, rh + 0.5, colat);
+    hex = ins;
+    c = mix(c, vec3(0.66, 0.68, 0.64)*(0.93 + 0.12*n), ins*0.55);
+    c *= 1.0 - 0.18*exp(-pow((colat - rh)/0.55, 2.0));
+    c = mix(c, vec3(0.42, 0.40, 0.38), 0.7*(1.0 - smoothstep(1.0, 2.6, colat)));
+    c *= 1.0 + 0.08*exp(-pow((colat - 3.4)/0.8, 2.0));
+  }
+  if (ld < -84.0) c = mix(c, vec3(0.5, 0.44, 0.38), smoothstep(-84.0, -88.0, ld));
+  return c*0.92;
+}
+
+const float RS_R[4] = float[4](1.40, 1.66, 1.86, 2.14);
+const float RS_W[4] = float[4](0.28, 0.20, 0.20, 0.24);
+vec3 ringshine(vec3 p, vec3 n){
+  vec3 acc = vec3(0.0);
+  float th = atan(p.z, p.x);
+  for (int i = 0; i < 4; i++){
+    float rr = RS_R[i];
+    vec4 tx = ringTexAt(rr, 9.0);
+    for (int j = 0; j < 5; j++){
+      float a = th + (float(j) - 2.0)*0.62;
+      vec3 q = vec3(rr*cos(a), 0.0, rr*sin(a));
+      vec3 dv = q - p; float d = length(dv); vec3 dir = dv/d;
+      float cs = dot(n, dir);
+      if (cs <= 0.0) continue;
+      vec3 I = ringIF(tx.r, tx.g, tx.b, tx.a, dir)*sunPastPlanet(q);
+      acc += I*cs*abs(dir.y)*(RS_W[i]*rr*0.62)/(PI*d*d);
+    }
+  }
+  return acc;
+}
+
+vec3 shadePlanet(vec3 p, vec3 rd, float t){
+  vec3 n = normalize(vec3(p.x, p.y/(FL*FL), p.z));
+  float lat = asin(clamp(n.y, -1.0, 1.0));
+  float lon = atan(p.z, p.x) + uRot;
+  float hex;
+  vec3 alb = cloudColour(lat, lon, hex);
+  float mu0 = dot(n, uL), mu = max(dot(n, -rd), 0.04);
+  // the rings between this cloud top and the Sun
+  vec3 sunT = vec3(1.0);
+  if (p.y*uL.y < 0.0 && abs(uL.y) > 1e-4){
+    vec3 q = p + uL*(-p.y/uL.y);
+    float lod = log2(max(1.0, uPix*t/TEXEL*0.7));
+    Slab s = ringAt(q, lod);
+    sunT = vec3(exp(-s.tau/abs(uL.y)));
+  }
+  float m0 = max(mu0 + 0.015, 0.0)/1.015;
+  vec3 k = vec3(0.86, 0.9, 0.95);
+  vec3 direct = alb*pow(vec3(m0), k)*pow(vec3(mu), k - 1.0)*sunT;
+  // high haze brightens and blues the limb a little
+  direct += vec3(0.20, 0.24, 0.32)*m0*pow(1.0 - mu, 4.0)*0.35*sunT;
+  vec3 shine = alb*ringshine(p, n)*0.6;
+  return direct + shine;
+}
+
+vec3 stars(vec3 d){
+  vec3 col = vec3(0.0);
+  vec3 a = abs(d); vec2 uv; float face;
+  if (a.x >= a.y && a.x >= a.z){ uv = d.yz/a.x; face = d.x > 0.0 ? 0.0 : 1.0; }
+  else if (a.y >= a.z){ uv = d.xz/a.y; face = d.y > 0.0 ? 2.0 : 3.0; }
+  else { uv = d.xy/a.z; face = d.z > 0.0 ? 4.0 : 5.0; }
+  for (int L = 0; L < 3; L++){
+    float sc = L == 0 ? 34.0 : (L == 1 ? 90.0 : 210.0);
+    vec2 gg = uv*sc; vec2 cell = floor(gg); vec2 f = fract(gg);
+    float h = hash13(vec3(cell, face*17.0 + float(L)*131.0));
+    float keep = L == 0 ? 0.05 : (L == 1 ? 0.1 : 0.16);
+    if (h > keep) continue;
+    vec2 c = 0.2 + 0.6*vec2(hash13(vec3(cell, face + 3.1 + float(L))), hash13(vec3(cell, face + 7.7 + float(L))));
+    float sig = max(uPix*sc*0.75, 0.025);
+    vec2 dd = (f - c)/sig;
+    float m = pow(h/keep, 4.0);
+    float br = (L == 0 ? 1.4 : (L == 1 ? 0.35 : 0.12))*(0.1 + m*m*2.0);
+    float tint = hash13(vec3(cell, face + 19.3));
+    col += mix(vec3(1.0, 0.8, 0.62), vec3(0.75, 0.85, 1.0), tint)*br*exp(-0.5*dot(dd, dd))*(0.025/sig)*(0.025/sig);
+  }
+  return col*0.012;
+}
+
+vec3 aces(vec3 x){ return clamp((x*(2.51*x + 0.03))/(x*(2.43*x + 0.59) + 0.14), 0.0, 1.0); }
+
+void main(){
+  vec2 sc = vUV*2.0 - 1.0;
+  vec3 rd = normalize(uF + sc.x*uTan.x*uR + sc.y*uTan.y*uU);
+  vec3 ro = uCam;
+  // solid things first: the planet and the moons
+  float tS = 1e9; int kind = 0; int mi = 0;
+  vec3 os = ro*SC, d = rd*SC;
+  float pa = dot(d, d), pb = dot(os, d), pc = dot(os, os) - 1.0;
+  float ph = pb*pb - pa*pc;
+  if (ph > 0.0){ float t = (-pb - sqrt(ph))/pa; if (t > 0.0){ tS = t; kind = 1; } }
+  for (int i = 0; i < 6; i++){
+    vec3 oc = ro - uMoon[i].xyz;
+    float b = dot(oc, rd), c = dot(oc, oc) - uMoon[i].w*uMoon[i].w, h = b*b - c;
+    if (h > 0.0){ float t = -b - sqrt(h); if (t > 0.0 && t < tS){ tS = t; kind = 2; mi = i; } }
+  }
+  vec3 behind = vec3(0.0);
+  if (kind == 1) behind = shadePlanet(ro + rd*tS, rd, tS);
+  else if (kind == 2){
+    vec3 p = ro + rd*tS, c = uMoon[mi].xyz;
+    vec3 n = normalize(p - c);
+    behind = uMoonC[mi].rgb*max(dot(n, uL), 0.0)*sunPastPlanet(p);
+  } else {
+    behind = stars(rd);
+    float ca = dot(rd, uL), ang = acos(clamp(ca, -1.0, 1.0));
+    float rpx = max(SUNR, uPix*0.6);
+    behind += vec3(1.0, 0.97, 0.92)*(30000.0*smoothstep(rpx*1.3, rpx*0.7, ang)*min(1.0, SUNR*SUNR/(rpx*rpx))*60.0
+             + 25.0*exp(-ang/0.003));
+  }
+  // the atmosphere at the limb, bright when the Sun is behind it
+  if (pb < 0.0){
+    float tca = -pb/pa;
+    vec3 cp = os + d*tca;
+    float hgt = max(length(cp) - 1.0, 0.0);
+    // rays that hit the cloud tops only pass through haze where they meet them at a graze
+    vec3 hp = ro + rd*min(tS, tca);
+    vec3 nh = normalize(vec3(hp.x, hp.y/(FL*FL), hp.z));
+    float w = kind == 1 ? exp(-max(dot(nh, -rd), 0.0)/0.04) : 1.0;
+    float lit = smoothstep(-0.14, 0.06, dot(nh, uL));
+    float cs = dot(rd, uL);
+    behind += (vec3(1.0, 0.70, 0.42)*exp(-hgt/0.005)*HG(cs, 0.82) + vec3(0.40, 0.60, 1.0)*0.4*exp(-hgt/0.014)*HG(cs, 0.35))*lit*w*0.03;
+  }
+  vec3 col = behind;
+  float tR = 1e9;
+  if (abs(rd.y) > 1e-7){
+    float t = -ro.y/rd.y;
+    if (t > 0.0 && t < tS){
+      vec3 p = ro + rd*t;
+      float r = length(p.xz);
+      if (r > RMIN && r < 9.0){
+        tR = t;
+        vec3 er = vec3(p.x, 0.0, p.z)/r;
+        float sproj = length(er - rd*dot(er, rd));
+        float lod = log2(max(1.0, uPix*t/max(sproj, 0.02)/TEXEL));
+        Slab s = ringAt(p, lod);
+        float mu = max(abs(rd.y), 2e-3);
+        vec3 I = ringIF(s.tau, s.f, s.alb, s.red, rd)*sunPastPlanet(p);
+        // Saturnshine: the planet's day side lights both faces of the ring
+        float litf = 0.5 + 0.5*dot(normalize(p), uL);
+        I += particleColour(s.alb, s.red)*(1.0 - s.f)*0.35*litf/(r*r)*(1.0 - exp(-2.0*s.tau))*0.08;
+        col = I + exp(-s.tau/mu)*col;
+      }
+    }
+  }
+  // moons too small to resolve still send their light: a point of the right brightness
+  for (int i = 0; i < 6; i++){
+    vec3 oc = uMoon[i].xyz - ro;
+    float tc = dot(oc, rd);
+    if (tc <= 0.0 || tc > tS) continue;
+    float ar = uMoon[i].w/tc;
+    if (ar > uPix*1.2) continue;
+    float dang = length(oc - rd*tc)/tc;
+    float sig = uPix*0.75;
+    vec3 v = normalize(-oc);
+    float al = acos(clamp(dot(v, uL), -1.0, 1.0));
+    float phase = (sin(al) + (PI - al)*cos(al))/PI;
+    vec3 I = uMoonC[i].rgb*0.67*phase*sunPastPlanet(uMoon[i].xyz)*(ar*ar)/(2.0*sig*sig)*exp(-0.5*dang*dang/(sig*sig));
+    col += I*(tc < tR ? 1.0 : 0.6);
+  }
+  col *= uExpo;
+  if (uDirect > 0.5){
+    float l = dot(col, vec3(0.2126, 0.7152, 0.0722));
+    col = aces(max(vec3(0.0), l + (col - l)*1.3));
+    col = pow(col, vec3(1.0/2.2));
+  }
+  o = vec4(min(col, vec3(60000.0)), 1.0);
+}`;
+
+const DOWN_FS = `#version 300 es
+precision highp float;
+in vec2 vUV; out vec4 o;
+uniform sampler2D uSrc; uniform vec2 uTexel;
+void main(){
+  vec2 t = uTexel;
+  vec3 c = texture(uSrc, vUV).rgb*0.5;
+  c += texture(uSrc, vUV + vec2(-t.x, -t.y)).rgb*0.125;
+  c += texture(uSrc, vUV + vec2( t.x, -t.y)).rgb*0.125;
+  c += texture(uSrc, vUV + vec2(-t.x,  t.y)).rgb*0.125;
+  c += texture(uSrc, vUV + vec2( t.x,  t.y)).rgb*0.125;
+  o = vec4(min(c, vec3(3000.0)), 1.0);
+}`;
+const UP_FS = `#version 300 es
+precision highp float;
+in vec2 vUV; out vec4 o;
+uniform sampler2D uSrc; uniform vec2 uTexel; uniform float uW;
+void main(){
+  vec2 t = uTexel;
+  vec3 c = texture(uSrc, vUV).rgb*4.0;
+  c += (texture(uSrc, vUV + vec2(t.x, 0)).rgb + texture(uSrc, vUV - vec2(t.x, 0)).rgb + texture(uSrc, vUV + vec2(0, t.y)).rgb + texture(uSrc, vUV - vec2(0, t.y)).rgb)*2.0;
+  c += texture(uSrc, vUV + t).rgb + texture(uSrc, vUV - t).rgb + texture(uSrc, vUV + vec2(t.x, -t.y)).rgb + texture(uSrc, vUV + vec2(-t.x, t.y)).rgb;
+  o = vec4(c/16.0*uW, 1.0);
+}`;
+const COMP_FS = `#version 300 es
+precision highp float;
+in vec2 vUV; out vec4 o;
+uniform sampler2D uHDR, uBloom; uniform float uBloomK, uSeed;
+vec3 aces(vec3 x){ return clamp((x*(2.51*x + 0.03))/(x*(2.43*x + 0.59) + 0.14), 0.0, 1.0); }
+float h12(vec2 p){ vec3 q = fract(vec3(p.xyx)*0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y)*q.z); }
+void main(){
+  vec3 c = texture(uHDR, vUV).rgb + texture(uBloom, vUV).rgb*uBloomK;
+  float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  c = max(vec3(0.0), l + (c - l)*1.3);
+  c = aces(c);
+  c = pow(c, vec3(1.0/2.2));
+  c += (h12(gl_FragCoord.xy + uSeed) - 0.5)/255.0;
+  o = vec4(c, 1.0);
+}`;
+
+const traceP = program(VS, TRACE_FS);
+const downP = floatFB ? program(VS, DOWN_FS) : null;
+const upP = floatFB ? program(VS, UP_FS) : null;
+const compP = floatFB ? program(VS, COMP_FS) : null;
+
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+const qb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, qb);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 3,-1, -1,3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+// ---------------------------------------------------------------- render targets
+let targets = null;
+function makeTarget(w, h){
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  return { t, fb, w, h };
+}
+function freeTargets(){
+  if (!targets) return;
+  for (const T of [targets.hdr, ...targets.mips]){ gl.deleteTexture(T.t); gl.deleteFramebuffer(T.fb); }
+  targets = null;
+}
+function buildTargets(w, h){
+  freeTargets();
+  const hdr = makeTarget(w, h);
+  const mips = [];
+  let mw = w, mh = h;
+  for (let i = 0; i < 6; i++){ mw = Math.max(1, mw >> 1); mh = Math.max(1, mh >> 1); mips.push(makeTarget(mw, mh)); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  targets = { hdr, mips, w, h };
+}
+
+// ---------------------------------------------------------------- the scene
+const SEASONS = [
+  [26.7, 'northern summer solstice (as in 2017): the rings open as wide as they go'],
+  [16, 'northern spring, the rings opening'],
+  [6, 'six years from equinox'],
+  [0.5, 'equinox (as in 2009 and 2025): sunlight skims the ring plane and the rings go dark'],
+  [-6, 'just past equinox, the sun now under the rings'],
+  [-16, 'southern spring, lighting the rings from below'],
+  [-26.7, 'southern summer solstice (as in 2002)'],
+];
+const sim = { season: 1, Bdeg: 16, BT: 16, time: 0, speeds: [60, 600, 6000], speedI: 1, expo: 0 };
+const cam = { az: 2.35, el: 34, dist: 8.2, azT: 2.35, elT: 34, distT: 8.2, fov: 36 };
+function sunDir(){ const b = sim.Bdeg*Math.PI/180; return [Math.cos(b), Math.sin(b), 0]; }
+function viewFor(k){
+  const B = SEASONS[sim.season][0];
+  if (k === 0) return { az: 0.09, el: B + 1.2, dist: 8.5, name: 'from nearly the Sun\'s direction, as Earth sees it' };
+  if (k === 1) return { az: 2.35, el: 34, dist: 8.2, name: 'above the evening side' };
+  if (k === 2) return { az: Math.PI, el: -B + 2.4, dist: 17, name: 'in Saturn\'s shadow, the Sun behind it' };
+  return { az: -0.75, el: (B >= 0 ? 1 : -1)*5, dist: 4.4, name: 'low over the rings' };
+}
+let W = 1, H = 1, dpr = 1, renderScale = 0.7;
+function camBasis(){
+  const e = cam.el*Math.PI/180, a = cam.az;
+  const pos = [cam.dist*Math.cos(e)*Math.cos(a), cam.dist*Math.sin(e), cam.dist*Math.cos(e)*Math.sin(a)];
+  const f = pos.map(c => -c/cam.dist);
+  let r = [f[1]*0 - f[2]*1, f[2]*0 - f[0]*0, f[0]*1 - f[1]*0];
+  const rl = Math.hypot(...r); r = r.map(c => c/rl);
+  const u = [r[1]*f[2] - r[2]*f[1], r[2]*f[0] - r[0]*f[2], r[0]*f[1] - r[1]*f[0]];
+  return { pos, f, r, u };
+}
+
+// ---------------------------------------------------------------- the same geometry on the CPU, for the text
+const FL = 0.902;
+const dot3 = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2];
+function sunPastPlanetCPU(p, L){
+  const o = [p[0], p[1]/FL, p[2]], d = [L[0], L[1]/FL, L[2]];
+  const a = dot3(d, d), tca = -dot3(o, d)/a;
+  if (tca <= 0) return 1;
+  const c = [o[0] + d[0]*tca, o[1] + d[1]*tca, o[2] + d[2]*tca];
+  return ss(0.994, 1.006, Math.hypot(...c));
+}
+function probe(nx, ny){
+  const B = camBasis(), aspect = W/H, tanY = Math.tan(cam.fov*Math.PI/360);
+  let rd = [0,1,2].map(k => B.f[k] + nx*tanY*aspect*B.r[k] + ny*tanY*B.u[k]);
+  const l = Math.hypot(...rd); rd = rd.map(c => c/l);
+  const ro = B.pos, L = sunDir();
+  let tS = 1e9, kind = null, mi = -1;
+  const o = [ro[0], ro[1]/FL, ro[2]], d = [rd[0], rd[1]/FL, rd[2]];
+  const pa = dot3(d, d), pb = dot3(o, d), pc = dot3(o, o) - 1, ph = pb*pb - pa*pc;
+  if (ph > 0){ const t = (-pb - Math.sqrt(ph))/pa; if (t > 0){ tS = t; kind = 'planet'; } }
+  MOONS.forEach((m, i) => {
+    const c = moonPos(m, sim.time), oc = [ro[0] - c[0], ro[1] - c[1], ro[2] - c[2]];
+    const b = dot3(oc, rd), h = b*b - (dot3(oc, oc) - m[3]*m[3]);
+    const tc = -b, dang = Math.sqrt(Math.max(0, dot3(oc, oc) - b*b))/Math.max(tc, 1e-6);
+    if (tc > 0 && tc < tS && (h > 0 || dang < 0.012)){ tS = tc; kind = 'moon'; mi = i; }
+  });
+  let ring = null;
+  if (Math.abs(rd[1]) > 1e-7){
+    const t = -ro[1]/rd[1];
+    if (t > 0 && t < tS){
+      const p = [ro[0] + rd[0]*t, 0, ro[2] + rd[2]*t];
+      const r = Math.hypot(p[0], p[2]);
+      const nm = ringName(r*RK);
+      if (nm) ring = { r, p, nm, prof: profile(r*RK) };
+    }
+  }
+  if (ring){
+    const km = ring.r*RK, tau = ring.prof[0];
+    const sameSide = (L[1] > 0) === (rd[1] < 0);
+    const per = 2*Math.PI*Math.sqrt(km*km*km/GM)/3600, v = Math.sqrt(GM/km);
+    const shade = sunPastPlanetCPU(ring.p, L) < 0.5 ? ', in the planet\'s shadow' : '';
+    const through = Math.exp(-tau/Math.max(1e-3, Math.abs(rd[1])));
+    return `there: ${ring.nm}, ${Math.round(km).toLocaleString('en-US')} km from the centre; optical depth ${tau < 0.01 ? tau.toFixed(4) : tau.toFixed(2)}, ` +
+      `${through > 0.995 ? 'all' : (through < 0.001 ? 'none' : (through*100).toFixed(through < 0.1 ? 1 : 0) + '%')} of what lies behind shows through; ` +
+      `the ${sameSide ? 'sunlit' : 'unlit'} face${shade}; particles go round in ${per.toFixed(1)} h at ${v.toFixed(1)} km/s`;
+  }
+  if (kind === 'moon'){
+    const m = MOONS[mi];
+    return `there: ${m[0]}, ${Math.round(m[3]*RK).toLocaleString('en-US')} km in radius, ${Math.round(m[1]*RK).toLocaleString('en-US')} km out, once round in ${(m[2]/86400).toFixed(2)} days`;
+  }
+  if (kind === 'planet'){
+    const p = [ro[0] + rd[0]*tS, ro[1] + rd[1]*tS, ro[2] + rd[2]*tS];
+    const n = [p[0], p[1]/(FL*FL), p[2]], nl = Math.hypot(...n);
+    const lat = Math.asin(n[1]/nl)*180/Math.PI;
+    const mu0 = dot3(n, L)/nl;
+    const a = Math.abs(lat);
+    const zone = a < 10 ? 'the equatorial zone, where the wind runs 400 m/s ahead of the planet' : a < 23 ? 'the equatorial belt' :
+      (lat > 77 ? 'inside the hexagon, a six-sided jet stream around the north pole' : (a > 60 ? 'the polar region' : 'the mid-latitude bands'));
+    let light;
+    if (mu0 < -0.01) light = 'night, lit only by the rings';
+    else {
+      let tr = 1;
+      if (p[1]*L[1] < 0 && Math.abs(L[1]) > 1e-4){
+        const s = -p[1]/L[1], q = [p[0] + L[0]*s, 0, p[2] + L[2]*s], rq = Math.hypot(q[0], q[2]);
+        if (rq > RMIN && rq < RMAX) tr = Math.exp(-profile(rq*RK)[0]/Math.abs(L[1]));
+        if (tr < 0.98) light = `in the rings' shadow, under ${ringName(rq*RK) || 'the rings'}: ${tr < 0.001 ? 'no' : (tr*100).toFixed(tr < 0.1 ? 1 : 0) + '% of the'} sunlight gets through`;
+      }
+      if (!light) light = `day, the Sun ${(Math.asin(Math.min(1, mu0))*180/Math.PI).toFixed(0)} deg up`;
+    }
+    return `there: cloud tops at ${lat >= 0 ? lat.toFixed(0) + ' N' : (-lat).toFixed(0) + ' S'}, ${zone}; ${light}`;
+  }
+  return '';
+}
+
+// ---------------------------------------------------------------- text
+function camSunVis(){ return sunPastPlanetCPU(camBasis().pos, sunDir()); }
+function line1(){
+  const B = camBasis(), L = sunDir();
+  const ph = Math.acos(-dot3(B.f, L))*180/Math.PI;
+  const el = cam.el;
+  return `${Math.round(cam.dist*RK).toLocaleString('en-US')} km from Saturn's centre, ${Math.abs(el) < 0.5 ? 'in' : (Math.abs(el).toFixed(0) + ' deg ' + (el > 0 ? 'north of' : 'south of'))} the ring plane; ` +
+    `Sun - Saturn - you ${ph.toFixed(0)} deg` + (camSunVis() < 0.5 ? '; you are in Saturn\'s shadow' : '');
+}
+function line2(){
+  const B = SEASONS[sim.season];
+  return `season: the Sun ${Math.abs(B[0]).toFixed(1)} deg ${B[0] >= 0 ? 'above' : 'below'} the rings, ${B[1]}`;
+}
+function line3(){
+  const sp = sim.speeds[sim.speedI];
+  const rot = 38018/sp;
+  return `time x${sp}: Saturn turns once in ${rot >= 60 ? (rot/60).toFixed(1) + ' min' : rot.toFixed(0) + ' s'} ` +
+    `(its day is 10 h 34 min); exposure ${sim.expo >= 0 ? '+' : ''}${sim.expo} stops${camSunVis() < 0.5 ? ' (and raised for the dark)' : ''}`;
+}
+const mouse = { x: -1, y: -1, on: false };
+
+// ---------------------------------------------------------------- life
+let paused = false, hideText = false, drift = true;
+function resize(){
+  dpr = Math.min(2, window.devicePixelRatio || 1);
+  canvas.width = Math.floor(innerWidth*dpr); canvas.height = Math.floor(innerHeight*dpr);
+  W = innerWidth; H = innerHeight;
+  cam.fov = W/H < 1 ? 60 : 36;
+  targets = null;
+}
+addEventListener('resize', resize);
+let drag = null;
+canvas.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, az: cam.az, el: cam.el }; drift = false; canvas.classList.add('drag'); canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', e => {
+  mouse.x = e.clientX; mouse.y = e.clientY; mouse.on = true;
+  if (drag){
+    const k = 0.22*(800/Math.max(400, H));
+    cam.azT = cam.az = drag.az + (e.clientX - drag.x)*k*Math.PI/180;
+    cam.elT = cam.el = Math.max(-88, Math.min(88, drag.el + (e.clientY - drag.y)*k));
+  }
+});
+canvas.addEventListener('pointerup', () => { drag = null; canvas.classList.remove('drag'); });
+canvas.addEventListener('pointerleave', () => { mouse.on = false; });
+canvas.addEventListener('wheel', e => { e.preventDefault(); cam.distT = Math.max(2.4, Math.min(70, cam.distT*Math.exp(e.deltaY*0.0012))); }, { passive: false });
+function goView(k){ const v = viewFor(k); cam.azT = v.az; cam.elT = v.el; cam.distT = v.dist; drift = true; }
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === ' '){ paused = !paused; e.preventDefault(); }
+  else if (k === '+' || k === '=') cam.distT = Math.max(2.4, cam.distT/1.15);
+  else if (k === '-' || k === '_') cam.distT = Math.min(70, cam.distT*1.15);
+  else if (k === 's'){ sim.season = (sim.season + 1) % SEASONS.length; sim.BT = SEASONS[sim.season][0]; }
+  else if (k === 'e'){ sim.expo = sim.expo >= 2 ? -1 : sim.expo + 1; }
+  else if (k === 't'){ sim.speedI = (sim.speedI + 1) % sim.speeds.length; }
+  else if (k >= '1' && k <= '4') goView(+k - 1);
+  else if (k === 'h'){ hideText = !hideText; document.getElementById('hud').style.display = hideText ? 'none' : ''; document.getElementById('hint').style.display = hideText ? 'none' : ''; }
+});
+
+resize();
+const q = new URLSearchParams(location.search);
+if (q.has('season')){ sim.season = +q.get('season'); sim.Bdeg = sim.BT = SEASONS[sim.season][0]; }
+if (q.has('view')){ const v = viewFor(+q.get('view') - 1); cam.az = cam.azT = v.az; cam.el = cam.elT = v.el; cam.dist = cam.distT = v.dist; }
+if (q.has('az')) cam.az = cam.azT = +q.get('az');
+if (q.has('el')) cam.el = cam.elT = +q.get('el');
+if (q.has('dist')) cam.dist = cam.distT = +q.get('dist');
+if (q.has('t')) sim.time = +q.get('t');
+if (q.has('expo')) sim.expo = +q.get('expo');
+if (q.has('scale')) renderScale = +q.get('scale');
+const fixedScale = q.has('scale');
+if (q.has('still')) { paused = true; drift = false; }
+if (q.has('px')){ mouse.x = +q.get('px')*innerWidth; mouse.y = +q.get('py')*innerHeight; mouse.on = true; }
+
+let last = performance.now(), frame = 0, perfAcc = 0, perfN = 0, perfT = 0, autoExpo = 1;
+function loop(now){
+  const raw = (now - last)/1000; last = now;
+  const dt = Math.min(1/15, raw);
+  if (!fixedScale && frame > 10){
+    perfAcc += raw; perfN++; perfT += raw;
+    if (perfT > 1.2){
+      const avg = perfAcc/perfN;
+      if (avg > 0.028 && renderScale > 0.3){ renderScale = Math.max(0.3, renderScale*0.85); targets = null; }
+      else if (avg < 0.0175 && renderScale < 1){ renderScale = Math.min(1, renderScale*1.1); targets = null; }
+      perfAcc = 0; perfN = 0; perfT = 0;
+    }
+  }
+  if (!paused){
+    sim.time += dt*sim.speeds[sim.speedI];
+    if (drift && !drag) cam.azT += dt*0.006;
+  }
+  sim.Bdeg += (sim.BT - sim.Bdeg)*Math.min(1, dt*1.6);
+  cam.dist += (cam.distT - cam.dist)*Math.min(1, dt*2.2);
+  if (!drag){
+    let da = cam.azT - cam.az; da = Math.atan2(Math.sin(da), Math.cos(da));
+    cam.az += da*Math.min(1, dt*2.2);
+    cam.el += (cam.elT - cam.el)*Math.min(1, dt*2.2);
+  }
+  // in the shadow everything left is faint light scattered forward: open the eye
+  const target = 1 + 9*(1 - camSunVis());
+  autoExpo += (target - autoExpo)*Math.min(1, dt*1.5);
+  draw();
+  if (frame++ % 6 === 0){
+    document.getElementById('l1').textContent = line1();
+    document.getElementById('l2').textContent = line2();
+    document.getElementById('l3').textContent = line3();
+    document.getElementById('probe').textContent = mouse.on ? probe(mouse.x/W*2 - 1, 1 - mouse.y/H*2) : '';
+  }
+  requestAnimationFrame(loop);
+}
+
+let frameSeed = 0;
+function draw(){
+  const B = camBasis(), aspect = W/H, tanY = Math.tan(cam.fov*Math.PI/360);
+  const rw = Math.max(16, Math.round(canvas.width*renderScale)), rh = Math.max(16, Math.round(canvas.height*renderScale));
+  if (floatFB && (!targets || targets.w !== rw || targets.h !== rh)) buildTargets(rw, rh);
+  const U = traceP.U, L = sunDir();
+  gl.useProgram(traceP.p);
+  gl.uniform3fv(U.uCam, B.pos); gl.uniform3fv(U.uF, B.f); gl.uniform3fv(U.uR, B.r); gl.uniform3fv(U.uU, B.u);
+  gl.uniform3fv(U.uL, L);
+  gl.uniform2f(U.uTan, tanY*aspect, tanY);
+  gl.uniform1f(U.uPix, 2*tanY/(floatFB ? rh : canvas.height));
+  gl.uniform1f(U.uTime, sim.time % 1e7);
+  gl.uniform1f(U.uRot, (2*Math.PI*sim.time/38018) % (2*Math.PI));
+  gl.uniform1f(U.uBflow, sim.time % 4e6);
+  gl.uniform1f(U.uSpoke, Math.exp(-Math.pow(sim.Bdeg/9, 2)));
+  gl.uniform1f(U.uWinter, -sim.Bdeg/26.7);
+  gl.uniform1f(U.uExpo, 0.82*Math.pow(2, sim.expo)*autoExpo);
+  const mp = [], mc = [];
+  for (const m of MOONS){ mp.push(...moonPos(m, sim.time), m[3]); mc.push(...m[5].map(c => c*m[4]), 0); }
+  gl.uniform4fv(U.uMoon, mp); gl.uniform4fv(U.uMoonC, mc);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, ringTex); gl.uniform1i(U.uRing, 2);
+  gl.bindVertexArray(vao);
+  if (!floatFB){
+    gl.uniform1f(U.uDirect, 1);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+    gl.viewport(0, 0, canvas.width, canvas.height);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    return;
+  }
+  gl.uniform1f(U.uDirect, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, targets.hdr.fb);
+  gl.viewport(0, 0, rw, rh);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.useProgram(downP.p);
+  let src = targets.hdr;
+  for (const m of targets.mips){
+    gl.bindFramebuffer(gl.FRAMEBUFFER, m.fb); gl.viewport(0, 0, m.w, m.h);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, src.t);
+    gl.uniform1i(downP.U.uSrc, 0); gl.uniform2f(downP.U.uTexel, 1/src.w, 1/src.h);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    src = m;
+  }
+  gl.useProgram(upP.p);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  for (let i = targets.mips.length - 1; i > 0; i--){
+    const from = targets.mips[i], to = targets.mips[i - 1];
+    gl.bindFramebuffer(gl.FRAMEBUFFER, to.fb); gl.viewport(0, 0, to.w, to.h);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, from.t);
+    gl.uniform1i(upP.U.uSrc, 0); gl.uniform2f(upP.U.uTexel, 1/from.w, 1/from.h); gl.uniform1f(upP.U.uW, 0.9);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  gl.disable(gl.BLEND);
+  gl.useProgram(compP.p);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, targets.hdr.t);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, targets.mips[0].t);
+  gl.uniform1i(compP.U.uHDR, 0); gl.uniform1i(compP.U.uBloom, 1);
+  gl.uniform1f(compP.U.uBloomK, 0.03);
+  gl.uniform1f(compP.U.uSeed, (frameSeed++ % 64)*17.0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
