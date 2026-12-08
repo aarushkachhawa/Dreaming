@@ -1,0 +1,646 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Still Air</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:none; }
+  #hud { position:fixed; top:14px; left:16px; color:#efeae2; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.9), 0 0 2px rgba(0,0,0,0.8);
+    pointer-events:none; user-select:none; max-width:min(660px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #probe { opacity:.86; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#efeae2; opacity:.6; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #nogl { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#ccd; font-family:'Courier New', monospace; text-align:center; padding:20px; }
+  @media (max-width:640px){ #hud{ font-size:11px; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Still Air</b><br><span id="l1"></span><br><span id="l2"></span><br><span id="l3"></span><br><span id="probe"></span></div>
+<div id="hint">drag &mdash; move a hand through the air&nbsp;&nbsp;|&nbsp;&nbsp;click &mdash; breathe out&nbsp;&nbsp;|&nbsp;&nbsp;1&ndash;4 &mdash; light&nbsp;&nbsp;|&nbsp;&nbsp;D &mdash; draught from the door&nbsp;&nbsp;|&nbsp;&nbsp;N &mdash; one stick or three&nbsp;&nbsp;|&nbsp;&nbsp;R &mdash; light a new stick&nbsp;&nbsp;|&nbsp;&nbsp;E &mdash; exposure&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; hold</div>
+<div id="nogl">this piece needs WebGL 2 with floating-point render targets</div>
+<script>
+(function(){
+"use strict";
+// Still air. A stick of incense in a dark room, one shaft of light from a window.
+//
+// The air is a real fluid. Velocity is solved on a grid (Stam's stable fluids; the smoke it carries
+// is moved with MacCormack advection so that thin things stay thin): advect, add forces, then project onto the divergence-free
+// fields with a pressure solve, every frame. The only engine is heat. The ember warms the air at the
+// tip and warm air is lighter (the Boussinesq approximation: buoyancy g dT / T added to the vertical
+// velocity, the temperature carried along with the flow and slowly given back to the room). Near the
+// tip the rising column is thin and slow and the flow is laminar: one smooth thread. As it climbs it
+// accelerates, the shear across its edges grows, and the faint stirring of a room that is never quite
+// still is amplified (Kelvin-Helmholtz and the varicose and sinuous modes of a buoyant jet) until the
+// thread buckles, rolls up into vortices and breaks into the turbulent, folding curtain above it.
+//
+// The smoke is a passive scalar carried by that flow on a grid three times finer, together with its
+// age. Fresh incense smoke is made of particles far smaller than the wavelength of light, which
+// scatter as Rayleigh: strength going as 1/lambda^4, phase (1 + cos^2 theta), blue against the dark.
+// As the particles coagulate and gather water they grow past the wavelength and the scattering turns
+// grey and forward-peaked (Mie, here a Henyey-Greenstein lobe). Where the smoke is thick the blue
+// saturates first, 1 - exp(-tau(lambda)), so dense smoke goes white even when it is young, and the
+// light that crosses it to reach the far side of the plume is reddened and dimmed: the plume shadows
+// itself along the beam.
+
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { antialias:false, alpha:false, preserveDrawingBuffer:false });
+if (!gl || !gl.getExtension('EXT_color_buffer_float')) { document.getElementById('nogl').style.display = 'flex'; return; }
+gl.getExtension('OES_texture_float_linear');
+
+function compile(type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s) + '\n' + src.split('\n').slice(0, 6).join('\n'));
+  return s;
+}
+const VS = `#version 300 es
+layout(location=0) in vec2 aP; out vec2 vUv;
+void main(){ vUv = aP*0.5 + 0.5; gl_Position = vec4(aP, 0.0, 1.0); }`;
+function program(fs){
+  const p = gl.createProgram();
+  gl.attachShader(p, compile(gl.VERTEX_SHADER, VS));
+  gl.attachShader(p, compile(gl.FRAGMENT_SHADER, '#version 300 es\nprecision highp float; precision highp sampler2D;\nin vec2 vUv; out vec4 o;\n' + fs));
+  gl.bindAttribLocation(p, 0, 'aP');
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const U = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++){ const nm = gl.getActiveUniform(p, i).name; U[nm.replace(/\[0\]$/, '')] = gl.getUniformLocation(p, nm); }
+  return { p, U };
+}
+
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+const vbo = gl.createBuffer();
+gl.bindBuffer(gl.ARRAY_BUFFER, vbo);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+// ---------------------------------------------------------------- shaders
+const NOISE = `
+float h21(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x*p.y); }
+float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0 - 2.0*f);
+  return mix(mix(h21(i), h21(i + vec2(1,0)), u.x), mix(h21(i + vec2(0,1)), h21(i + vec2(1,1)), u.x), u.y); }
+float vnoise3(vec3 p){ float z = floor(p.z), f = fract(p.z); f = f*f*(3.0 - 2.0*f);
+  return mix(vnoise(p.xy + z*vec2(17.1, 31.7)), vnoise(p.xy + (z + 1.0)*vec2(17.1, 31.7)), f); }
+`;
+
+// semi-Lagrangian step: where did the fluid at this texel come from?
+const advectP = program(`
+uniform sampler2D uVel, uSrc; uniform vec2 uSimTexel; uniform float uDt;
+void main(){
+  vec2 v = texture(uVel, vUv).xy;
+  o = texture(uSrc, vUv - uDt*v*uSimTexel);
+}`);
+// MacCormack correction: run the step backwards, measure the error, take half of it back out, and clamp
+// to the values the forward step interpolated between so no new extremes are invented.
+const macP = program(`
+uniform sampler2D uVel, uSrc, uHat; uniform vec2 uSimTexel, uSrcSize; uniform float uDt; uniform vec4 uDecay;
+void main(){
+  vec2 v = texture(uVel, vUv).xy;
+  vec4 hat = texture(uHat, vUv);
+  vec4 back = texture(uHat, vUv + uDt*v*uSimTexel);
+  vec4 phi = hat + 0.5*(texture(uSrc, vUv) - back);
+  vec2 p = (vUv - uDt*v*uSimTexel)*uSrcSize - 0.5;
+  ivec2 i = ivec2(floor(p)), mx = ivec2(uSrcSize) - 1;
+  vec4 a = texelFetch(uSrc, clamp(i, ivec2(0), mx), 0);
+  vec4 b = texelFetch(uSrc, clamp(i + ivec2(1,0), ivec2(0), mx), 0);
+  vec4 c = texelFetch(uSrc, clamp(i + ivec2(0,1), ivec2(0), mx), 0);
+  vec4 d = texelFetch(uSrc, clamp(i + ivec2(1,1), ivec2(0), mx), 0);
+  phi = clamp(phi, min(min(a, b), min(c, d)), max(max(a, b), max(c, d)));
+  o = phi*uDecay;
+}`);
+const curlP = program(`
+uniform sampler2D uVel; uniform vec2 uT;
+void main(){
+  float L = texture(uVel, vUv - vec2(uT.x, 0)).y, R = texture(uVel, vUv + vec2(uT.x, 0)).y;
+  float B = texture(uVel, vUv - vec2(0, uT.y)).x, T = texture(uVel, vUv + vec2(0, uT.y)).x;
+  o = vec4(0.5*((R - L) - (T - B)), 0, 0, 1);
+}`);
+// forces on the air: buoyancy of the warm column, vorticity confinement (returning a little of the
+// spin the grid smears away), the room's own faint stirring, a draught, a hand, a breath; and heat in
+const forceP = program(NOISE + `
+uniform sampler2D uVel, uCurl; uniform vec2 uT, uAspect; uniform float uDt, uTime, uBuoy, uConf, uCool, uDraught, uStir;
+uniform vec4 uTip[3]; uniform int uNTip;
+uniform vec4 uHand; uniform vec4 uPuff;
+void main(){
+  vec4 V = texture(uVel, vUv);
+  vec2 v = V.xy; float temp = V.z;
+  float L = abs(texture(uCurl, vUv - vec2(uT.x, 0)).x), R = abs(texture(uCurl, vUv + vec2(uT.x, 0)).x);
+  float B = abs(texture(uCurl, vUv - vec2(0, uT.y)).x), T = abs(texture(uCurl, vUv + vec2(0, uT.y)).x);
+  float w = texture(uCurl, vUv).x;
+  vec2 g = 0.5*vec2(T - B, R - L); g /= length(g) + 1e-4;
+  v += uDt*uConf*w*g*vec2(1, -1);
+  v.y += uDt*uBuoy*temp;
+  // the room is never still: slow large eddies from the walls and the warm body watching
+  vec2 P = vUv*uAspect;
+  float e = 0.004;
+  vec3 q = vec3(P*3.1, uTime*0.11);
+  float n0 = vnoise3(q), nx = vnoise3(q + vec3(e*3.1, 0, 0)), ny = vnoise3(q + vec3(0, e*3.1, 0));
+  vec2 stir = vec2(ny - n0, -(nx - n0))/(e*3.1);
+  vec3 q2 = vec3(P*9.0 + 3.0, uTime*0.37);
+  float m0 = vnoise3(q2), mx = vnoise3(q2 + vec3(e*9.0, 0, 0)), my = vnoise3(q2 + vec3(0, e*9.0, 0));
+  stir += 0.35*vec2(my - m0, -(mx - m0))/(e*9.0);
+  v += uDt*uStir*stir;
+  // and what moves in it slowly gives its motion back to the room (the walls, the far air)
+  v *= exp(-uDt*0.25);
+  // a draught from a door to the left, strongest low down, gusting
+  float gust = 0.6 + 0.4*sin(uTime*0.23) + 0.3*sin(uTime*0.71 + 1.3);
+  float prof = exp(-pow((vUv.y - 0.25)/0.32, 2.0));
+  v.x += uDt*uDraught*gust*prof*(1.0 + 0.6*(vnoise3(vec3(P*2.0, uTime*0.3)) - 0.5)) * 1.4;
+  // a hand moving through the air drags it along
+  if (uHand.w > 0.0){
+    vec2 d = (vUv - uHand.xy)*uAspect;
+    float k = exp(-dot(d, d)/0.0022);
+    v += k*uHand.zw*min(1.0, uDt*14.0);
+  }
+  // a breath: a soft jet from the cursor, toward the smoke
+  if (uPuff.w > 0.0){
+    vec2 d = (vUv - uPuff.xy)*uAspect;
+    float k = exp(-dot(d, d)/0.004);
+    vec2 dir = uPuff.z > 0.0 ? vec2(1, 0.25) : vec2(-1, 0.25);
+    v += uDt*k*uPuff.w*normalize(dir)*260.0;
+  }
+  // the embers: heat, and a little lift at the tip itself
+  for (int i = 0; i < 3; i++){
+    if (i >= uNTip) break;
+    vec4 tp = uTip[i];
+    vec2 d = (vUv - tp.xy)/uT;
+    float k = exp(-dot(d, d)/(2.0*1.1*1.1));
+    temp += uDt*tp.z*k*9.0;
+    v.y += uDt*tp.z*k*40.0;
+  }
+  temp *= exp(-uDt*uCool);
+  // walls: the floor and the sides are solid
+  if (vUv.x < uT.x || vUv.x > 1.0 - uT.x) v.x = 0.0;
+  if (vUv.y < uT.y) v.y = 0.0;
+  o = vec4(v, temp, 1);
+}`);
+const divP = program(`
+uniform sampler2D uVel; uniform vec2 uT;
+void main(){
+  vec2 C = texture(uVel, vUv).xy;
+  float L = texture(uVel, vUv - vec2(uT.x, 0)).x, R = texture(uVel, vUv + vec2(uT.x, 0)).x;
+  float B = texture(uVel, vUv - vec2(0, uT.y)).y, T = texture(uVel, vUv + vec2(0, uT.y)).y;
+  if (vUv.x - uT.x < 0.0) L = -C.x;
+  if (vUv.x + uT.x > 1.0) R = -C.x;
+  if (vUv.y - uT.y < 0.0) B = -C.y;
+  o = vec4(0.5*(R - L + T - B), 0, 0, 1);
+}`);
+const scaleP = program(`
+uniform sampler2D uSrc; uniform float uK;
+void main(){ o = texture(uSrc, vUv)*uK; }`);
+// Jacobi relaxation; the top is open to the rest of the room (pressure zero), the walls are not
+const presP = program(`
+uniform sampler2D uP, uDiv; uniform vec2 uT;
+void main(){
+  float L = texture(uP, vUv - vec2(uT.x, 0)).x, R = texture(uP, vUv + vec2(uT.x, 0)).x;
+  float B = texture(uP, vUv - vec2(0, uT.y)).x, T = texture(uP, vUv + vec2(0, uT.y)).x;
+  if (vUv.y + uT.y > 1.0) T = 0.0;
+  o = vec4(0.25*(L + R + B + T - texture(uDiv, vUv).x), 0, 0, 1);
+}`);
+const gradP = program(`
+uniform sampler2D uP, uVel; uniform vec2 uT;
+void main(){
+  float L = texture(uP, vUv - vec2(uT.x, 0)).x, R = texture(uP, vUv + vec2(uT.x, 0)).x;
+  float B = texture(uP, vUv - vec2(0, uT.y)).x, T = texture(uP, vUv + vec2(0, uT.y)).x;
+  if (vUv.y + uT.y > 1.0) T = 0.0;
+  vec4 V = texture(uVel, vUv);
+  V.xy -= 0.5*vec2(R - L, T - B);
+  if (vUv.x < uT.x || vUv.x > 1.0 - uT.x) V.x = 0.0;
+  if (vUv.y < uT.y) V.y = 0.0;
+  o = V;
+}`);
+// smoke: .x is how much smoke, .y how much of it is still made of fresh, small particles; the small ones
+// coagulate into large ones at a steady rate, so .y decays while .x does not
+const smokeP = program(`
+uniform sampler2D uDye; uniform vec2 uSimT; uniform float uDt, uFade, uAgeT;
+uniform vec4 uTip[3]; uniform int uNTip;
+void main(){
+  vec4 D = texture(uDye, vUv);
+  for (int i = 0; i < 3; i++){
+    if (i >= uNTip) break;
+    vec4 tp = uTip[i];
+    vec2 d = (vUv - tp.xy)/uSimT;
+    float k = exp(-dot(d, d)/(2.0*0.75*0.75));
+    D.x += uDt*tp.w*k*5.0;
+    D.y += uDt*tp.w*k*5.0;
+  }
+  D.y *= exp(-uDt/uAgeT);
+  D.y = min(D.y, D.x);
+  D.xy *= exp(-uDt*uFade);
+  // smoke that reaches the ceiling spreads and thins into the room's haze
+  D.xy *= mix(1.0, exp(-uDt*0.9), smoothstep(0.9, 1.0, vUv.y));
+  o = vec4(D.xy, 0, 1);
+}`);
+
+// the picture
+const renderP = program(NOISE + `
+uniform sampler2D uDye; uniform vec2 uAspect, uRes; uniform float uTime, uExpo, uSeed;
+uniform vec2 uBeamDir, uBeamP; uniform float uBeamW, uBeamI, uCosTh, uAmb;
+uniform vec4 uTip[3]; uniform int uNTip; uniform vec4 uStick[3]; uniform float uGlow[3];
+const vec3 LAM = vec3(610.0, 550.0, 465.0);
+float hg(float c, float g){ float g2 = g*g; return (1.0 - g2)/(12.566*pow(1.0 + g2 - 2.0*g*c, 1.5)); }
+float beamMask(vec2 P){
+  vec2 n = vec2(-uBeamDir.y, uBeamDir.x);
+  float s = abs(dot(P - uBeamP, n));
+  float along = dot(P - uBeamP, uBeamDir);
+  // the window frame cuts the shaft into panes; the edges are soft because the sky is not a point
+  float soft = 0.012 + 0.03*max(0.0, along + 0.6);
+  float m = 1.0 - smoothstep(uBeamW - soft, uBeamW + soft, s);
+  float bar = smoothstep(0.004, 0.012 + 0.012*max(0.0, along + 0.6), abs(dot(P - uBeamP, n) - 0.02));
+  float bar2 = smoothstep(0.003, 0.01 + 0.01*max(0.0, along + 0.6), abs(along - 0.06 + 0.015*sin(0.0)));
+  return m*mix(1.0, bar*0.85 + 0.15, 0.55)*mix(1.0, bar2*0.85 + 0.15, 0.25);
+}
+float segD(vec2 p, vec2 a, vec2 b, out float h){
+  vec2 pa = p - a, ba = b - a; h = clamp(dot(pa, ba)/dot(ba, ba), 0.0, 1.0); return length(pa - ba*h);
+}
+void main(){
+  vec2 P = vUv*uAspect;
+  float px = uAspect.y/uRes.y;
+  vec4 D = texture(uDye, vUv);
+  float dens = max(D.x, 0.0);
+  // the room: a dark wall, a little warmer near the floor where the window light lands
+  vec3 col = vec3(0.0035, 0.0038, 0.0048)*(0.7 + 0.5*vUv.y);
+  float floorL = smoothstep(0.08, 0.0, vUv.y);
+  col += vec3(0.03, 0.022, 0.015)*floorL*uBeamI;
+  // the shaft of light and what is in it
+  float bm = beamMask(P)*uBeamI;
+  // light reaching this point has crossed the smoke between here and the window
+  vec3 tauL = vec3(0);
+  for (int k = 1; k <= 14; k++){
+    vec2 q = P - uBeamDir*float(k)*0.018;
+    float dd = texture(uDye, q/uAspect).x;
+    tauL += dd;
+  }
+  vec3 sigR = pow(550.0/LAM, vec3(4.0)), sigM = vec3(1.0, 1.0, 1.02);
+  float fr = clamp(D.y, 0.0, dens), old = dens - fr;
+  vec3 trans = exp(-tauL*0.018*7.0*mix(sigM, sigR, 0.5));
+  // the slice: how much light the smoke here takes out of the beam and sends toward the eye. Each kind
+  // of particle scatters with its own colour and its own phase; where the slice is thick the light it
+  // takes out saturates, blue first
+  float c = uCosTh;
+  float pR = 0.75*(1.0 + c*c)/(4.0*3.14159);
+  float pM = 0.8*hg(c, 0.62) + 0.2*hg(c, -0.2);
+  vec3 tR = 0.7*fr*sigR, tM = 0.7*old*sigM;
+  vec3 tau = tR + tM;
+  vec3 scat = 1.0 - exp(-tau);
+  vec3 phs = (tR*pR + tM*pM)/max(tau, vec3(1e-4));
+  vec3 sun = vec3(1.0, 0.93, 0.82);
+  vec3 smoke = sun*bm*trans*scat*phs*40.0;
+  // the dust in the shaft, and the motes that catch it
+  vec3 air = sun*bm*trans*(0.0035*mix(hg(c, 0.5), 0.08, 0.3)*14.0);
+  col *= exp(-tau*0.7);
+  col += air;
+  vec2 g = P*vec2(34.0, 34.0) + vec2(0.0, uTime*0.05);
+  vec2 cell = floor(g);
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++){
+    vec2 cc = cell + vec2(i, j);
+    float hh = h21(cc);
+    if (hh > 0.22) continue;
+    vec2 mp = cc + vec2(h21(cc + 7.1), h21(cc + 3.3)) + 0.35*vec2(sin(uTime*0.13 + hh*40.0), cos(uTime*0.11 + hh*23.0));
+    float dd = length(g - mp)/34.0;
+    float tw = 0.5 + 0.5*sin(uTime*(0.4 + hh*1.6) + hh*60.0);
+    float r = px*(0.9 + 1.4*h21(cc + 1.7));
+    col += sun*bm*trans.x*exp(-dd*dd/(r*r))*(0.18 + 0.5*tw*tw)*mix(hg(c, 0.7), 0.1, 0.2)*1.3;
+  }
+  // the room's own faint light (and the ember's, which is close)
+  vec3 amb = vec3(0.30, 0.34, 0.42)*uAmb;
+  for (int i = 0; i < 3; i++){
+    if (i >= uNTip) break;
+    vec2 d = (P - uTip[i].xy*uAspect);
+    float r2 = dot(d, d);
+    amb += vec3(1.0, 0.38, 0.10)*uGlow[i]*0.0016/(r2 + 0.0009);
+  }
+  smoke += amb*scat*1.2;
+  col += smoke;
+  // the sticks: a thin rod, the ember near its top, ash above it, a brass dish below
+  for (int i = 0; i < 3; i++){
+    if (uStick[i].w <= 0.0) continue;
+    vec2 a = uStick[i].xy*uAspect, b = uStick[i].zw*uAspect;
+    float h; float sd = segD(P, a, b, h);
+    float rr = 0.0022*(1.0 - 0.15*h);
+    float body = 1.0 - smoothstep(rr - px, rr + px, sd);
+    if (body > 0.0){
+      vec3 sc = vec3(0.045, 0.022, 0.015);
+      float lit = beamMask(P)*uBeamI;
+      sc += vec3(0.30, 0.18, 0.12)*lit*0.25;
+      float tipH = 1.0 - h;              // 0 at the burning end
+      vec2 dT = P - b;
+      float emb = exp(-pow(length(dT)/0.0045, 2.0));
+      sc = mix(sc, vec3(0.45, 0.44, 0.42)*(0.12 + 0.6*lit), smoothstep(0.003, 0.0, length(dT) - 0.002)*0.7);
+      sc += vec3(1.0, 0.32, 0.06)*uGlow[i]*emb*2.4;
+      sc += vec3(0.35, 0.09, 0.02)*uGlow[i]*exp(-tipH*90.0);
+      col = mix(col, sc, body);
+    }
+    // the bamboo core below the incense
+    float hb; float sb = segD(P, a - vec2(0.0, 0.05), a, hb);
+    float bb = 1.0 - smoothstep(0.0012 - px, 0.0012 + px, sb);
+    col = mix(col, vec3(0.06, 0.04, 0.025) + 0.08*beamMask(P)*uBeamI, bb);
+    // ember glow in the air around the tip
+    vec2 dT = P - b;
+    col += vec3(1.0, 0.35, 0.08)*uGlow[i]*0.00006/(dot(dT, dT) + 0.00012);
+  }
+  // the holder: a low dish on the floor
+  float dish = 0.0;
+  {
+    float base = 0.012;
+    float x0 = uStick[0].x*uAspect.x;
+    for (int i = 0; i < 3; i++){
+      if (uStick[i].w <= 0.0) continue;
+      float x = uStick[i].x*uAspect.x;
+      vec2 q = P - vec2(x, base);
+      float e = length(q/vec2(0.03, 0.012)) - 1.0;
+      dish = max(dish, 1.0 - smoothstep(-0.02, 0.06, e));
+    }
+    vec3 brass = vec3(0.07, 0.05, 0.025) + vec3(0.5, 0.36, 0.17)*beamMask(P)*uBeamI*0.25;
+    col = mix(col, brass*(0.7 + 0.6*smoothstep(0.0, 0.024, P.y)), dish*step(P.y, 0.026));
+  }
+  // exposure, tone, the grain of a long exposure
+  col *= uExpo;
+  col = col/(1.0 + col*0.85);
+  col = pow(col, vec3(1.0/2.2));
+  float vig = 1.0 - 0.35*pow(length((vUv - 0.5)*vec2(1.0, 0.85)), 2.0);
+  col *= vig;
+  col += (h21(gl_FragCoord.xy + uSeed) - 0.5)*0.012;
+  o = vec4(col, 1);
+}`);
+
+// ---------------------------------------------------------------- targets
+function tex(w, h, ifmt, fmt, type, filter){
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, fmt, type, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filter);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const fb = gl.createFramebuffer();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  return { t, fb, w, h };
+}
+const RGBA = () => [gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT];
+function pair(w, h, filter){
+  const [a, b, c] = RGBA();
+  return { r: tex(w, h, a, b, c, filter), w: tex(w, h, a, b, c, filter), swap(){ const t = this.r; this.r = this.w; this.w = t; } };
+}
+let S = null;    // the simulation state
+const q = new URLSearchParams(location.search);
+const SIM_H = +(q.get('grid') || 256), DYE_K = 3;
+function build(){
+  const aspect = innerWidth/innerHeight;
+  const sh = SIM_H, sw = Math.max(64, Math.round(sh*aspect));
+  const dh = sh*DYE_K, dw = sw*DYE_K;
+  S = {
+    sw, sh, dw, dh, aspect,
+    vel: pair(sw, sh, gl.LINEAR),
+    curl: tex(sw, sh, gl.R32F, gl.RED, gl.FLOAT, gl.NEAREST),
+    div: tex(sw, sh, gl.R32F, gl.RED, gl.FLOAT, gl.NEAREST),
+    p: { r: tex(sw, sh, gl.R32F, gl.RED, gl.FLOAT, gl.NEAREST), w: tex(sw, sh, gl.R32F, gl.RED, gl.FLOAT, gl.NEAREST), swap(){ const t = this.r; this.r = this.w; this.w = t; } },
+    dye: pair(dw, dh, gl.LINEAR), dyeHat: tex(dw, dh, ...RGBA(), gl.LINEAR),
+  };
+}
+function bindTex(unit, t, U, name){ gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(U[name], unit); }
+function to(target){ gl.bindFramebuffer(gl.FRAMEBUFFER, target ? target.fb : null); gl.viewport(0, 0, target ? target.w : canvas.width, target ? target.h : canvas.height); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+
+// ---------------------------------------------------------------- the room
+const LIGHTS = [
+  { name: 'window light from the side', cos: -0.10, I: 1.0, amb: 0.020, dir: [0.83, -0.56], why: 'scattered through about 96 deg: the Rayleigh smoke is blue, the old smoke grey' },
+  { name: 'against the light', cos: 0.82, I: 0.55, amb: 0.016, dir: [0.80, -0.60], why: 'the window behind the smoke: scattered forward 35 deg, the big old particles blaze white' },
+  { name: 'light behind you', cos: -0.86, I: 1.3, amb: 0.020, dir: [0.86, -0.51], why: 'light thrown back 150 deg: dim, and only the small particles turn it back blue' },
+  { name: 'the window shut', cos: 0.0, I: 0.0, amb: 0.12, dir: [0.83, -0.56], why: 'only the room\'s grey light, and the ember' },
+];
+const st = {
+  light: 0, draught: false, three: false, paused: false, hide: false,
+  time: 0, sticks: [], expo: 1,
+};
+// a stick: base x, initial length, burn age; it burns about 1 cm a minute here (a real one is slower)
+const HEIGHT_CM = 70;
+function newStick(x, delay){ return { x, len: 0.22 + Math.random()*0.04, burnt: 0, lit: -delay, lean: (Math.random() - 0.5)*0.03, out: 0 }; }
+function setSticks(){
+  st.sticks = st.three ? [newStick(0.40, 0), newStick(0.5, 0.4), newStick(0.60, 0.8)] : [newStick(0.5, 0)];
+}
+setSticks();
+function tipOf(s){
+  const L = Math.max(0.02, s.len - s.burnt);
+  return [s.x + s.lean*L, 0.025 + L];
+}
+
+// pointer
+const ptr = { x: 0.5, y: 0.5, on: false, down: false, moved: 0, vx: 0, vy: 0, last: 0 };
+let puff = null;
+function setPtr(e){
+  const nx = e.clientX/innerWidth, ny = 1 - e.clientY/innerHeight;
+  const now = performance.now();
+  const dt = Math.max(8, now - ptr.last)/1000;
+  if (ptr.on){
+    const k = 0.5;
+    ptr.vx = ptr.vx*(1 - k) + k*(nx - ptr.x)/dt;
+    ptr.vy = ptr.vy*(1 - k) + k*(ny - ptr.y)/dt;
+  }
+  ptr.x = nx; ptr.y = ny; ptr.on = true; ptr.last = now;
+}
+canvas.addEventListener('pointerdown', e => { setPtr(e); ptr.down = true; ptr.moved = 0; ptr.sx = e.clientX; ptr.sy = e.clientY; canvas.setPointerCapture(e.pointerId); });
+canvas.addEventListener('pointermove', e => { setPtr(e); if (ptr.down) ptr.moved = Math.max(ptr.moved, Math.hypot(e.clientX - ptr.sx, e.clientY - ptr.sy)); });
+canvas.addEventListener('pointerup', e => {
+  if (ptr.down && ptr.moved < 6){
+    const tip = tipOf(st.sticks[0]);
+    puff = { x: ptr.x, y: ptr.y, right: ptr.x < tip[0], t: 0 };
+  }
+  ptr.down = false;
+});
+canvas.addEventListener('pointerleave', () => { ptr.on = false; });
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === ' '){ st.paused = !st.paused; e.preventDefault(); }
+  else if (k >= '1' && k <= '4') st.light = +k - 1;
+  else if (k === 'd') st.draught = !st.draught;
+  else if (k === 'n'){ st.three = !st.three; setSticks(); }
+  else if (k === 'r') setSticks();
+  else if (k === 'e') st.expo = st.expo >= 2.5 ? 0.7 : st.expo*1.4;
+  else if (k === 'h'){ st.hide = !st.hide; for (const id of ['hud', 'hint']) document.getElementById(id).style.display = st.hide ? 'none' : ''; }
+});
+addEventListener('resize', () => { const a = innerWidth/innerHeight; if (Math.abs(a - S.aspect) > 0.02) build(); fit(); });
+function fit(){
+  const dpr = Math.min(2, devicePixelRatio || 1);
+  canvas.width = Math.floor(innerWidth*dpr); canvas.height = Math.floor(innerHeight*dpr);
+}
+
+// ---------------------------------------------------------------- step
+const PARAM = { buoy: 520, conf: 2.0, cool: 0.32, stir: 0.12, fade: 0.035, ageT: 9.0 };
+let glow = [1, 1, 1];
+function step(dt){
+  const sT = [1/S.sw, 1/S.sh], aspect = [S.aspect, 1];
+  // the sticks burn
+  const tips = [], stick = [];
+  for (let i = 0; i < 3; i++){
+    const s = st.sticks[i];
+    if (!s){ tips.push(0, 0, 0, 0); stick.push(0, 0, 0, 0); continue; }
+    s.lit += dt;
+    let rate = 0;
+    if (s.lit > 0){
+      s.burnt += dt*0.00024*(1 + 0.2*Math.sin(st.time*0.05 + i));
+      const left = s.len - s.burnt;
+      if (left < 0.012){ s.out += dt; }
+      const on = left < 0.012 ? Math.exp(-s.out*0.8) : Math.min(1, s.lit/3);
+      const breathe = 0.85 + 0.15*Math.sin(st.time*0.9 + i*2.1) + 0.08*Math.sin(st.time*2.7 + i);
+      rate = on*breathe;
+      glow[i] = on*(0.75 + 0.25*breathe);
+    } else glow[i] = 0;
+    const t = tipOf(s);
+    tips.push(t[0], t[1], rate, rate);
+    const L = Math.max(0.02, s.len - s.burnt);
+    stick.push(s.x, 0.025, t[0], t[1]);
+  }
+  // when the last stick has gone out, someone lights another
+  if (st.sticks.every(s => s.out > 8)) setSticks();
+  const nTip = st.sticks.length;
+  st.tips = tips; st.stick = stick;
+
+  gl.bindVertexArray(vao);
+  // velocity (and temperature) carried by itself
+  let P = advectP;
+  gl.useProgram(P.p);
+  bindTex(0, S.vel.r.t, P.U, 'uVel'); bindTex(1, S.vel.r.t, P.U, 'uSrc');
+  gl.uniform2fv(P.U.uSimTexel, sT); gl.uniform1f(P.U.uDt, dt);
+  // (plain semi-Lagrangian for the air itself: its small numerical viscosity is what keeps the
+  // collocated grid from ringing; the smoke gets the sharper scheme)
+  to(S.vel.w); S.vel.swap();
+  // forces
+  P = curlP; gl.useProgram(P.p);
+  bindTex(0, S.vel.r.t, P.U, 'uVel'); gl.uniform2fv(P.U.uT, sT);
+  to(S.curl);
+  P = forceP; gl.useProgram(P.p);
+  bindTex(0, S.vel.r.t, P.U, 'uVel'); bindTex(1, S.curl.t, P.U, 'uCurl');
+  gl.uniform2fv(P.U.uT, sT); gl.uniform2fv(P.U.uAspect, aspect);
+  gl.uniform1f(P.U.uDt, dt); gl.uniform1f(P.U.uTime, st.time);
+  gl.uniform1f(P.U.uBuoy, PARAM.buoy); gl.uniform1f(P.U.uConf, PARAM.conf); gl.uniform1f(P.U.uCool, PARAM.cool);
+  gl.uniform1f(P.U.uStir, PARAM.stir); gl.uniform1f(P.U.uDraught, st.draught ? 18 : 0);
+  gl.uniform4fv(P.U.uTip, tips); gl.uniform1i(P.U.uNTip, nTip);
+  const hv = ptr.down && ptr.on && ptr.moved >= 6;
+  gl.uniform4f(P.U.uHand, ptr.x, ptr.y, ptr.vx*S.sw*0.6, ptr.vy*S.sh*0.6);
+  if (!hv) gl.uniform4f(P.U.uHand, 0, 0, 0, 0);
+  if (puff){
+    puff.t += dt;
+    const a = puff.t < 0.9 ? Math.sin(Math.PI*puff.t/0.9) : 0;
+    gl.uniform4f(P.U.uPuff, puff.x, puff.y, puff.right ? 1 : -1, a);
+    if (puff.t > 0.9) puff = null;
+  } else gl.uniform4f(P.U.uPuff, 0, 0, 0, 0);
+  to(S.vel.w); S.vel.swap();
+  // make it incompressible
+  P = divP; gl.useProgram(P.p);
+  bindTex(0, S.vel.r.t, P.U, 'uVel'); gl.uniform2fv(P.U.uT, sT);
+  to(S.div);
+  P = scaleP; gl.useProgram(P.p);
+  bindTex(0, S.p.r.t, P.U, 'uSrc'); gl.uniform1f(P.U.uK, 0.85);
+  to(S.p.w); S.p.swap();
+  P = presP; gl.useProgram(P.p);
+  gl.uniform2fv(P.U.uT, sT);
+  bindTex(1, S.div.t, P.U, 'uDiv');
+  for (let i = 0; i < 36; i++){
+    bindTex(0, S.p.r.t, P.U, 'uP');
+    to(S.p.w); S.p.swap();
+  }
+  P = gradP; gl.useProgram(P.p);
+  bindTex(0, S.p.r.t, P.U, 'uP'); bindTex(1, S.vel.r.t, P.U, 'uVel'); gl.uniform2fv(P.U.uT, sT);
+  to(S.vel.w); S.vel.swap();
+  // the smoke, carried on the finer grid
+  P = advectP; gl.useProgram(P.p);
+  bindTex(0, S.vel.r.t, P.U, 'uVel'); bindTex(1, S.dye.r.t, P.U, 'uSrc');
+  gl.uniform2fv(P.U.uSimTexel, sT); gl.uniform1f(P.U.uDt, dt);
+  to(S.dyeHat);
+  P = macP; gl.useProgram(P.p);
+  bindTex(0, S.vel.r.t, P.U, 'uVel'); bindTex(1, S.dye.r.t, P.U, 'uSrc'); bindTex(2, S.dyeHat.t, P.U, 'uHat');
+  gl.uniform2fv(P.U.uSimTexel, sT); gl.uniform2f(P.U.uSrcSize, S.dw, S.dh); gl.uniform1f(P.U.uDt, dt);
+  gl.uniform4f(P.U.uDecay, 1, 1, 1, 1);
+  to(S.dye.w); S.dye.swap();
+  P = smokeP; gl.useProgram(P.p);
+  bindTex(0, S.dye.r.t, P.U, 'uDye'); gl.uniform2fv(P.U.uSimT, sT);
+  gl.uniform1f(P.U.uDt, dt); gl.uniform1f(P.U.uFade, PARAM.fade); gl.uniform1f(P.U.uAgeT, PARAM.ageT);
+  gl.uniform4fv(P.U.uTip, tips); gl.uniform1i(P.U.uNTip, nTip);
+  to(S.dye.w); S.dye.swap();
+}
+let seed = 0;
+function render(){
+  const P = renderP, Lt = LIGHTS[st.light];
+  gl.useProgram(P.p);
+  bindTex(0, S.dye.r.t, P.U, 'uDye');
+  gl.uniform2f(P.U.uAspect, S.aspect, 1); gl.uniform2f(P.U.uRes, canvas.width, canvas.height);
+  gl.uniform1f(P.U.uTime, st.time); gl.uniform1f(P.U.uSeed, (seed++ % 61)*13.0);
+  gl.uniform1f(P.U.uExpo, 1.9*st.expo);
+  const d = Lt.dir, n = Math.hypot(d[0], d[1]);
+  gl.uniform2f(P.U.uBeamDir, d[0]/n, d[1]/n);
+  // the shaft passes through the plume a third of the way up
+  gl.uniform2f(P.U.uBeamP, S.aspect*0.5, 0.52);
+  gl.uniform1f(P.U.uBeamW, 0.17); gl.uniform1f(P.U.uBeamI, Lt.I);
+  gl.uniform1f(P.U.uCosTh, Lt.cos); gl.uniform1f(P.U.uAmb, Lt.amb);
+  gl.uniform4fv(P.U.uTip, st.tips); gl.uniform1i(P.U.uNTip, st.sticks.length);
+  const sk = st.stick.slice();
+  for (let i = 0; i < 3; i++) if (!st.sticks[i]) sk[i*4 + 3] = 0; else if (sk[i*4 + 3] === 0) sk[i*4 + 3] = 1e-3;
+  gl.uniform4fv(P.U.uStick, sk);
+  gl.uniform1fv(P.U.uGlow, glow);
+  to(null);
+}
+
+// ---------------------------------------------------------------- the words
+const rb = new Float32Array(4);
+let probeText = '';
+function readProbe(){
+  if (!ptr.on){ probeText = ''; return; }
+  const x = Math.min(S.dw - 1, Math.max(0, Math.floor(ptr.x*S.dw))), y = Math.min(S.dh - 1, Math.max(0, Math.floor(ptr.y*S.dh)));
+  gl.bindFramebuffer(gl.FRAMEBUFFER, S.dye.r.fb);
+  gl.readPixels(x, y, 1, 1, gl.RGBA, gl.FLOAT, rb);
+  const dens = rb[0];
+  const cm = (ptr.y*HEIGHT_CM).toFixed(0);
+  if (dens < 0.02){ probeText = `${cm} cm up: clear air`; return; }
+  const fresh = Math.min(1, rb[1]/dens), age = -PARAM.ageT*Math.log(Math.max(1e-3, fresh));
+  const kind = fresh > 0.6 ? 'small particles, Rayleigh: blue' : fresh > 0.25 ? 'growing particles: blue going grey' : 'grown particles, Mie: grey-white';
+  probeText = `${cm} cm up: smoke about ${age.toFixed(0)} s old, ${kind}` + (dens > 1.2 ? ', thick enough to go white' : '');
+}
+function lines(){
+  const s = st.sticks[0], left = Math.max(0, s.len - s.burnt);
+  const burning = st.sticks.filter(s => s.lit > 0 && s.out === 0).length;
+  const l1 = burning ? `${burning === 1 ? 'one stick' : burning + ' sticks'} of incense, ${(left*HEIGHT_CM).toFixed(1)} cm left to burn` : (st.sticks.every(s => s.out > 0) ? 'burnt out; someone will light another' : 'lighting a stick');
+  const l2 = `${LIGHTS[st.light].name}: ${LIGHTS[st.light].why}`;
+  const l3 = st.draught ? 'the door is open: a draught leans the thread and breaks it low' : 'the door is shut: only the room\'s own stirring breaks the thread';
+  return [l1, l2, l3];
+}
+
+// ---------------------------------------------------------------- life
+fit(); build();
+if (q.has('debug')) window.__dbg = (fb, w, h, x, y) => { const tgt = {dye:S.dye.r, vel:S.vel.r, p:S.p.r}[fb]; gl.bindFramebuffer(gl.FRAMEBUFFER, tgt.fb); const b = new Float32Array(4); gl.readPixels(Math.floor(x*tgt.w), Math.floor(y*tgt.h), 1, 1, gl.RGBA, gl.FLOAT, b); return Array.from(b); };
+if (q.has('light')) st.light = +q.get('light') - 1;
+if (q.has('draught')) st.draught = true;
+if (q.has('three')){ st.three = true; setSticks(); }
+const warm = +(q.get('warm') || 0);
+// let the first few seconds happen before anyone looks, so the thread is already standing
+for (let i = 0; i < 90 + warm; i++){ st.time += 1/60; step(1/60); }
+let last = performance.now(), frame = 0;
+function loop(now){
+  const dt = Math.min(1/30, (now - last)/1000); last = now;
+  if (!st.paused){
+    st.time += dt;
+    step(Math.max(1/120, dt));
+  }
+  render();
+  if (frame++ % 8 === 0){
+    readProbe();
+    const L = lines();
+    document.getElementById('l1').textContent = L[0];
+    document.getElementById('l2').textContent = L[1];
+    document.getElementById('l3').textContent = L[2];
+    document.getElementById('probe').textContent = probeText;
+  }
+  requestAnimationFrame(loop);
+}
+requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>

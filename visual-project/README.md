@@ -24,6 +24,43 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-08** — `2026-12-08-still-air.html`: a
+  hundred-and-twenty-fifth technique, and the archive's first smoke. After
+  two nights in space, a stick of incense in a dark room and one shaft of
+  window light. The air is solved as a real fluid (stable fluids:
+  advect, add forces, project out the divergence with a pressure solve on a
+  room with a floor, two walls and an open top), and its only engine is
+  heat: the ember warms the air at the tip and the warm air rises by
+  Boussinesq buoyancy, the temperature carried with the flow and slowly
+  given back to the room. Near the tip the column is thin and slow and the
+  flow is laminar, one smooth thread; as it climbs it speeds up, the shear
+  across its edges grows, and the faint stirring of a room that is never
+  quite still (a divergence-free noise current, a few millimetres a second)
+  is amplified until the thread buckles, rolls up into vortices and breaks
+  into the folding curtain above. The smoke is carried on a grid three
+  times finer, with MacCormack advection so the threads stay thin, as two
+  quantities: all of it, and the part still made of fresh particles much
+  smaller than the wavelength of light. Fresh smoke scatters as Rayleigh
+  (1/lambda^4, phase 1 + cos^2 theta), blue against the dark; as the
+  particles coagulate they scatter as Mie, grey and forward-peaked (a
+  Henyey-Greenstein lobe). Where the smoke is thick the light it takes out
+  of the beam saturates, blue first, 1 - exp(-tau), so dense smoke goes
+  white even when young, and the light that crosses the plume to reach its
+  far side is dimmed and reddened: the plume shadows itself along the
+  beam. Dust motes drift in the shaft; the window frame's bars cut it into
+  panes; the ember lights the smoke just above it orange and breathes.
+  The sticks burn down (about a centimetre a minute, faster than a real
+  one) and when the last has gone out someone lights another. (It is a
+  two-dimensional slice of a three-dimensional thing, and the coagulation
+  that turns blue smoke grey is hurried, to about ten seconds, so it can be
+  seen.) Drag to move a hand through the air, click to breathe out toward
+  the smoke, 1 to 4 for the light (from the side, against the light, from
+  behind you, the window shut), D for a draught from the door, N for one
+  stick or three, R to light a new stick, E for exposure, H to hide the
+  text, space to hold. Hover to read how high a point is, how old its smoke
+  is and how it scatters. Open the file directly in a browser (it needs
+  WebGL 2).
+
 - **2026-12-07** — `2026-12-07-ring-season.html`: a
   hundred-and-twenty-fourth technique, and the archive's first planet with
   rings. Last night light was bent by gravity; tonight it is only blocked
