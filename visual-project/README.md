@@ -24,6 +24,38 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-09** — `2026-12-09-sea-fire.html`: a
+  hundred-and-twenty-sixth technique, and the archive's first
+  bioluminescence. After last night's smoke, a beach on a moonless night
+  during a bloom of dinoflagellates, single cells that flash blue when the
+  water around them is sheared. The sea is the nonlinear shallow-water
+  equations on a staggered grid of half-metre cells (128 m of coast, 96 m
+  of sea), with upwinded depths, outflow limited so no cell holds less
+  than no water, Manning friction, and faces that carry flow only where
+  water stands above the sand next to it, so the swash runs up the beach
+  and drains back. Four trains of swell with slightly different periods
+  and directions are fed in from the open sea through a sponge, and where
+  they agree a set comes in. Nothing tells a wave to break: in shallow
+  water the crest outruns the trough, each wave steepens into a bore,
+  first on a crescent sandbar cut by two rip channels and again on the
+  beach. The light follows the cells: the stimulus is the rate of strain
+  of the flow, the shear of thin swash over sand and the whitewater left
+  behind each bore, and a cell that flashes spends its charge and needs
+  some fifteen seconds to recover, so water stirred hard goes dark for a
+  while and the HUD counts how much of the surf has recharged. Faint light
+  is drawn as a scatter of separate sparks and bright light as a
+  continuous glow. The bloom drifts along the coast in patches, a few
+  fish dart and leave streaks, the swell comes out of the open sea to a
+  starry horizon with a town's glow down the coast and a lighthouse on
+  the headland. (It is depth-averaged, so a wave does not curl over;
+  everything happens in the bore.) Drag in the water to wade, click it to
+  throw a pebble, drag on wet sand to walk and leave footprints that
+  flash, 1 to 3 for where you stand (on the dune, at the water's edge, on
+  the headland), W for the swell, B for the bloom, F for the fish, E for
+  exposure, H to hide the text, space to hold. Hover to read the depth,
+  the flow, how hard the water is being stirred and how much charge the
+  cells there have left. Open the file directly in a browser.
+
 - **2026-12-08** — `2026-12-08-still-air.html`: a
   hundred-and-twenty-fifth technique, and the archive's first smoke. After
   two nights in space, a stick of incense in a dark room and one shaft of

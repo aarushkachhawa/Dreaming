@@ -1,0 +1,855 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sea Fire</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:none; }
+  #hud { position:fixed; top:14px; left:16px; color:#e4ecf2; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.9), 0 0 2px rgba(0,0,0,0.8);
+    pointer-events:none; user-select:none; max-width:min(660px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #probe { opacity:.86; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#e4ecf2; opacity:.6; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #nogl { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#ccd; font-family:'Courier New', monospace; text-align:center; padding:20px; }
+  @media (max-width:640px){ #hud{ font-size:11px; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Sea Fire</b><br><span id="l1"></span><br><span id="l2"></span><br><span id="l3"></span><br><span id="probe"></span></div>
+<div id="hint">drag in the water &mdash; wade&nbsp;&nbsp;|&nbsp;&nbsp;drag on the sand &mdash; walk&nbsp;&nbsp;|&nbsp;&nbsp;1&ndash;3 &mdash; where you stand&nbsp;&nbsp;|&nbsp;&nbsp;W &mdash; swell&nbsp;&nbsp;|&nbsp;&nbsp;B &mdash; bloom&nbsp;&nbsp;|&nbsp;&nbsp;F &mdash; fish&nbsp;&nbsp;|&nbsp;&nbsp;E &mdash; exposure&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; hold</div>
+<div id="nogl">this piece needs WebGL 2</div>
+<script>
+(function(){
+"use strict";
+// Sea fire. A moonless night on a beach during a bloom of dinoflagellates, single cells a third of a
+// millimetre across that make light when the water they are in is disturbed. Every breaking wave is
+// outlined in blue.
+// ---------------------------------------------------------------- the sea
+// The nonlinear shallow-water equations on a staggered grid, 0.5 m cells, 128 m of coast by 96 m of
+// sea. Depth is upwinded at the faces and outflow is limited so no cell ever holds less than no water;
+// a face carries flow only where the water on one side stands above the sand on the other, so the
+// swash can run up the beach and drain back off it. Bottom friction is Manning's. Nothing tells a wave
+// to break: in shallow water the crest travels faster than the trough (c = sqrt(g h)), every wave
+// steepens as it shoals, and the front becomes a bore, a moving jump in the water level where the
+// energy of the swell is torn into turbulence. That is where the light is.
+const NX = 256, NY = 192, DX = 0.5, LX = NX*DX, LY = NY*DX, G = 9.81, N = NX*NY;
+const YS = 22;                       // the still-water line, metres from the top of the beach
+const SPONGE = 15;                   // where the swell comes in from the open sea
+const MANN = 0.022*0.022*G, NU = 0.08;
+const eta = new Float32Array(N), bed = new Float32Array(N), h = new Float32Array(N);
+const u = new Float32Array(N), un = new Float32Array(N);
+const v = new Float32Array(NX*(NY + 1)), vn = new Float32Array(NX*(NY + 1));
+const Fx = new Float32Array(N), Fy = new Float32Array(NX*(NY + 1)), lim = new Float32Array(N);
+const Uc = new Float32Array(N), Vc = new Float32Array(N);
+// the light: L is light being given off now, C the charge (how many cells are rested and ready to
+// flash), P the bloom, T whitewater turbulence carried with the flow, W how wet the sand is
+const L = new Float32Array(N), Lb = new Float32Array(N), C = new Float32Array(N), Cn = new Float32Array(N);
+const P = new Float32Array(N), T = new Float32Array(N), Tn = new Float32Array(N), W = new Float32Array(N);
+const stim = new Float32Array(N), Q = new Float32Array(N), tmp = new Float32Array(N);
+
+function pdist(a){ a = ((a % LX) + LX) % LX; return a > LX/2 ? a - LX : a; }
+function bedAt(x, y){
+  let b = y < YS ? (YS - y)/14 : -(y - YS)/28;
+  if (y < 3) b -= (3 - y)*(3 - y)*0.02;                  // the berm rounds over at the top
+  // a crescent sandbar, cut by two rip channels
+  const yb = 50 + 3.2*Math.sin(2*Math.PI*x/LX + 0.6) + 1.5*Math.sin(4*Math.PI*x/LX + 2.0);
+  const gap = Math.max(Math.exp(-Math.pow(pdist(x - 37)/7, 2)), 0.75*Math.exp(-Math.pow(pdist(x - 99)/5, 2)));
+  b += 0.52*Math.exp(-Math.pow((y - yb)/6.5, 2))*(1 - 0.9*gap);
+  // beach cusps at the top of the swash
+  b += 0.09*Math.cos(2*Math.PI*x/(LX/5))*Math.exp(-Math.pow((y - YS + 1.5)/4, 2));
+  // and a little unevenness everywhere
+  b += 0.025*Math.sin(x*1.7 + y*0.4)*Math.sin(y*1.3 - x*0.3);
+  return b;
+}
+const H0 = -bedAt(0, LY - SPONGE/2), C0 = Math.sqrt(G*H0);
+// four trains of swell, slightly different in period and direction: where they agree a set comes in
+const WAVES = [
+  { a: 0.27, T: 8.0, m: 0, ph: 0.0 },
+  { a: 0.17, T: 8.7, m: 1, ph: 1.3 },
+  { a: 0.10, T: 7.3, m: -2, ph: 2.1 },
+  { a: 0.04, T: 5.1, m: 3, ph: 4.0 },
+];
+for (const w of WAVES){
+  w.om = 2*Math.PI/w.T; const k = w.om/C0;
+  w.kx = 2*Math.PI*w.m/LX; w.ky = -Math.sqrt(Math.max(k*k - w.kx*w.kx, 1e-6));
+}
+const sea = { t: 0, scale: 1, bloom: 1 };
+const J0 = Math.floor((LY - SPONGE)/DX);
+// the swell in the sponge, made separable: cos(kx x + ky y - w t) from tables along x and along y
+const NW = WAVES.length, tabX = [], tabY = [];
+for (let n = 0; n < NW; n++){
+  const w = WAVES[n], cx = new Float32Array(2*NX), sx = new Float32Array(2*NX);
+  for (let i = 0; i < 2*NX; i++){ const x = i*DX/2; cx[i] = Math.cos(w.kx*x); sx[i] = Math.sin(w.kx*x); }
+  tabX.push([cx, sx]);
+  tabY.push([new Float32Array(2*(NY + 1)), new Float32Array(2*(NY + 1))]);
+}
+function swellTables(t){
+  for (let n = 0; n < NW; n++){
+    const w = WAVES[n], [cy, sy] = tabY[n];
+    for (let jj = 2*J0 - 2; jj <= 2*NY; jj++){ const y = jj*DX/2, a = w.ky*y - w.om*t + w.ph; cy[jj] = Math.cos(a); sy[jj] = Math.sin(a); }
+  }
+}
+// ix, jy in half cells
+function targetH(ix, jy, out){
+  let e = 0, ux = 0, uy = 0;
+  for (let n = 0; n < NW; n++){
+    const w = WAVES[n], X = tabX[n], Y = tabY[n];
+    const c = w.a*sea.scale*(X[0][ix % (2*NX)]*Y[0][jy] - X[1][ix % (2*NX)]*Y[1][jy]);
+    e += c; ux += c*G*w.kx/w.om; uy += c*G*w.ky/w.om;
+  }
+  out[0] = e; out[1] = ux; out[2] = uy;
+}
+const spW = new Float32Array(NY + 1);
+for (let j = 0; j <= NY; j++){ const s = (j*DX - (LY - SPONGE))/SPONGE; spW[j] = s > 0 ? s*s*7 : 0; }
+
+function initSea(){
+  for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++){
+    const k = j*NX + i, x = (i + 0.5)*DX, y = (j + 0.5)*DX;
+    bed[k] = bedAt(x, y);
+    eta[k] = Math.max(0, bed[k]);
+  }
+  u.fill(0); v.fill(0); L.fill(0); T.fill(0); stim.fill(0);
+  for (let k = 0; k < N; k++) W[k] = bed[k] < 0.15 ? 1 : 0;
+  makeBloom();
+  for (let k = 0; k < N; k++) C[k] = W[k] > 0 ? P[k] : 0;
+}
+function makeBloom(){
+  // patches of bloom, a few tens of metres across, drifting slowly along the coast
+  for (let j = 0; j < NY; j++) for (let i = 0; i < NX; i++){
+    const x = (i + 0.5)*DX, y = (j + 0.5)*DX;
+    let n = 0.5 + 0.22*Math.sin(2*Math.PI*x/LX*2 + 0.7 + 0.8*Math.sin(y*0.05)) + 0.16*Math.sin(2*Math.PI*x/LX*5 + y*0.09 + 1.9)
+      + 0.1*Math.sin(2*Math.PI*x/LX*9 - y*0.21);
+    P[j*NX + i] = Math.max(0.12, Math.min(1, n))*sea.bloom;
+  }
+}
+
+function stepSea(dt){
+  const t = sea.t;
+  for (let k = 0; k < N; k++){ const d = eta[k] - bed[k]; h[k] = d > 0 ? d : 0; }
+  const tg = [0, 0, 0];
+  // momentum, x faces (between cell i and i+1, periodic along the coast)
+  for (let j = 0; j < NY; j++){
+    const r = j*NX;
+    for (let i = 0; i < NX; i++){
+      const k = r + i, ip = i === NX - 1 ? r : k + 1, im = i === 0 ? r + NX - 1 : k - 1;
+      const eL = eta[k], eR = eta[ip];
+      const hf = (eL > eR ? eL : eR) - (bed[k] > bed[ip] ? bed[k] : bed[ip]);
+      if (hf <= 0.002){ un[k] = 0; continue; }
+      const uc = u[k];
+      const ux = uc > 0 ? uc - u[im] : u[ip] - uc;
+      const vb = 0.25*(v[k] + v[k + NX] + v[ip] + v[ip + NX]);
+      let uy = 0;
+      if (vb > 0){ if (j > 0) uy = uc - u[k - NX]; } else if (j < NY - 1) uy = u[k + NX] - uc;
+      const lap = u[im] + u[ip] + (j > 0 ? u[k - NX] : uc) + (j < NY - 1 ? u[k + NX] : uc) - 4*uc;
+      let w = uc - dt/DX*(uc*ux + vb*uy) - dt*G*(eR - eL)/DX + dt*NU/(DX*DX)*lap;
+      const sp = Math.sqrt(w*w + vb*vb);
+      w /= 1 + dt*MANN*sp/(hf*Math.cbrt(hf));
+      un[k] = w > 6 ? 6 : w < -6 ? -6 : w;
+    }
+  }
+  // momentum, y faces (face j sits between cell j-1 and cell j; the top of the beach and the far wall are closed)
+  for (let j = 1; j < NY; j++){
+    const r = j*NX;
+    for (let i = 0; i < NX; i++){
+      const kv = r + i, ku = kv, kd = kv - NX;
+      const ip = i === NX - 1 ? r : kv + 1, im = i === 0 ? r + NX - 1 : kv - 1;
+      const eD = eta[kd], eU = eta[ku];
+      const hf = (eD > eU ? eD : eU) - (bed[kd] > bed[ku] ? bed[kd] : bed[ku]);
+      if (hf <= 0.002){ vn[kv] = 0; continue; }
+      const vc = v[kv];
+      const vy = vc > 0 ? vc - v[kv - NX] : v[kv + NX] - vc;
+      const imD = i === 0 ? kd + NX - 1 : kd - 1;
+      const ub = 0.25*(u[kd] + u[ku] + u[imD] + u[im]);
+      const vx = ub > 0 ? vc - v[im] : v[ip] - vc;
+      const lap = v[im] + v[ip] + v[kv - NX] + v[kv + NX] - 4*vc;
+      let w = vc - dt/DX*(ub*vx + vc*vy) - dt*G*(eU - eD)/DX + dt*NU/(DX*DX)*lap;
+      const sp = Math.sqrt(w*w + ub*ub);
+      w /= 1 + dt*MANN*sp/(hf*Math.cbrt(hf));
+      vn[kv] = w > 6 ? 6 : w < -6 ? -6 : w;
+    }
+  }
+  for (let i = 0; i < NX; i++){ vn[i] = 0; vn[NY*NX + i] = 0; }
+  // the open sea: relax toward the incoming swell
+  swellTables(t);
+  for (let j = J0; j < NY; j++){
+    const a = 1 - Math.exp(-spW[j]*dt), av = 1 - Math.exp(-spW[j]*dt);
+    for (let i = 0; i < NX; i++){
+      const k = j*NX + i;
+      targetH(2*i + 2, 2*j + 1, tg); un[k] += (tg[1] - un[k])*a;
+      targetH(2*i + 1, 2*j, tg); vn[k] += (tg[2] - vn[k])*av;
+    }
+  }
+  // mass: upwinded depth at the faces, outflow limited to what the cell holds
+  for (let j = 0; j < NY; j++){
+    const r = j*NX;
+    for (let i = 0; i < NX; i++){ const k = r + i, ip = i === NX - 1 ? r : k + 1; const w = un[k]; Fx[k] = w*(w > 0 ? h[k] : h[ip]); }
+  }
+  for (let j = 1; j < NY; j++){
+    const r = j*NX;
+    for (let i = 0; i < NX; i++){ const k = r + i; const w = vn[k]; Fy[k] = w*(w > 0 ? h[k - NX] : h[k]); }
+  }
+  for (let i = 0; i < NX; i++){ Fy[i] = 0; Fy[NY*NX + i] = 0; }
+  const q = dt/DX;
+  for (let j = 0; j < NY; j++){
+    const r = j*NX;
+    for (let i = 0; i < NX; i++){
+      const k = r + i, im = i === 0 ? r + NX - 1 : k - 1;
+      const out = q*((Fx[k] > 0 ? Fx[k] : 0) - (Fx[im] < 0 ? Fx[im] : 0) + (Fy[k + NX] > 0 ? Fy[k + NX] : 0) - (Fy[k] < 0 ? Fy[k] : 0));
+      lim[k] = out > h[k] ? (out > 0 ? h[k]/out : 0) : 1;
+    }
+  }
+  for (let j = 0; j < NY; j++){
+    const r = j*NX;
+    for (let i = 0; i < NX; i++){
+      const k = r + i, ip = i === NX - 1 ? r : k + 1;
+      if (Fx[k] > 0){ if (lim[k] < 1){ Fx[k] *= lim[k]; un[k] *= lim[k]; } }
+      else if (lim[ip] < 1){ Fx[k] *= lim[ip]; un[k] *= lim[ip]; }
+      if (j > 0){
+        if (Fy[k] > 0){ if (lim[k - NX] < 1){ Fy[k] *= lim[k - NX]; vn[k] *= lim[k - NX]; } }
+        else if (lim[k] < 1){ Fy[k] *= lim[k]; vn[k] *= lim[k]; }
+      }
+    }
+  }
+  for (let j = 0; j < NY; j++){
+    const r = j*NX;
+    for (let i = 0; i < NX; i++){
+      const k = r + i, im = i === 0 ? r + NX - 1 : k - 1;
+      let e = eta[k] - q*(Fx[k] - Fx[im] + Fy[k + NX] - Fy[k]);
+      if (e < bed[k]) e = bed[k];
+      eta[k] = e;
+    }
+  }
+  for (let j = J0; j < NY; j++){
+    const a = 1 - Math.exp(-spW[j]*dt);
+    for (let i = 0; i < NX; i++){
+      const k = j*NX + i;
+      if (eta[k] - bed[k] < 0.05) continue;
+      targetH(2*i + 1, 2*j + 1, tg); eta[k] += (tg[0] - eta[k])*a;
+    }
+  }
+  u.set(un); v.set(vn);
+  sea.t += dt;
+}
+
+// semi-Lagrangian carry of a scalar with the flow (bilinear, periodic along the coast)
+function carry(src, dst, dt){
+  for (let j = 0; j < NY; j++){
+    for (let i = 0; i < NX; i++){
+      const k = j*NX + i;
+      if (h[k] < 0.004){ dst[k] = src[k]; continue; }
+      let x = i - Uc[k]*dt/DX, y = j - Vc[k]*dt/DX;
+      if (y < 0) y = 0; else if (y > NY - 1) y = NY - 1;
+      const i0 = Math.floor(x), j0 = Math.min(NY - 2, Math.floor(y)), fx = x - i0, fy = y - j0;
+      const a0 = ((i0 % NX) + NX) % NX, a1 = (a0 + 1) % NX;
+      const r0 = j0*NX, r1 = r0 + NX;
+      dst[k] = (src[r0 + a0]*(1 - fx) + src[r0 + a1]*fx)*(1 - fy) + (src[r1 + a0]*(1 - fx) + src[r1 + a1]*fx)*fy;
+    }
+  }
+}
+
+// The light. Lingulodinium and Noctiluca flash when the water around them is sheared: the cell wall is
+// deformed, a proton current acidifies a vacuole, and luciferin is oxidised in about a tenth of a
+// second. A cell that has flashed must recharge, which takes much longer, so water that has been
+// stirred hard goes dark for a while. Stimulus here is the rate of strain of the flow, the shear of
+// thin swash over sand, and the whitewater turbulence left behind each bore.
+const BIO = { thr: 1.0, full: 4.2, tauL: 0.22, tauSand: 0.7, tauR: 16, use: 0.9, gain: 6.0 };
+function stepLight(dt){
+  // flow at cell centres
+  for (let j = 0; j < NY; j++){
+    for (let i = 0; i < NX; i++){
+      const k = j*NX + i, im = i === 0 ? k + NX - 1 : k - 1;
+      Uc[k] = 0.5*(u[k] + u[im]); Vc[k] = 0.5*(v[k] + v[k + NX]);
+    }
+  }
+  carry(C, Cn, dt); C.set(Cn);
+  carry(T, Tn, dt); T.set(Tn);
+  const sd = Math.exp(-dt/0.12);
+  for (let j = 0; j < NY; j++){
+    for (let i = 0; i < NX; i++){
+      const k = j*NX + i, im = i === 0 ? k + NX - 1 : k - 1, ip = i === NX - 1 ? k - NX + 1 : k + 1;
+      const hh = h[k];
+      stim[k] *= sd;
+      if (hh < 0.004){
+        // sand: drains slowly; whatever was stranded on it dries with it
+        W[k] = Math.max(0, W[k] - dt/70);
+        L[k] *= Math.exp(-dt/BIO.tauSand);
+        L[k] += dt*BIO.gain*0.6*Math.min(1, stim[k]/BIO.full)*C[k]*W[k];
+        C[k] += (P[k]*W[k]*0.7 - C[k])*dt/60 - dt*BIO.use*Math.min(1, stim[k]/BIO.full)*C[k];
+        T[k] = 0; Q[k] = stim[k];
+        continue;
+      }
+      W[k] = 1;
+      const dudx = (u[k] - u[im])/DX, dvdy = (v[k + NX] - v[k])/DX;
+      const jm = j > 0 ? k - NX : k, jp = j < NY - 1 ? k + NX : k;
+      const dudy = (Uc[jp] - Uc[jm])/(DX*(jp - jm)/NX || 1), dvdx = (Vc[ip] - Vc[im])/(2*DX);
+      const S = Math.sqrt(2*dudx*dudx + 2*dvdy*dvdy + (dudy + dvdx)*(dudy + dvdx));
+      const sp = Math.sqrt(Uc[k]*Uc[k] + Vc[k]*Vc[k]);
+      const wet = hh > 0.02 ? 1 : hh/0.02;
+      const bottom = wet*sp/Math.max(hh, 0.05);
+      const conv = -(dudx + dvdy);
+      // a bore leaves turbulence behind it
+      T[k] = T[k]*Math.exp(-dt/2.2) + dt*3.0*Math.max(0, conv - 0.5)*Math.min(1, hh/0.1);
+      const q = S + 0.26*bottom + 1.6*T[k] + stim[k];
+      Q[k] = q;
+      let r = (q - BIO.thr)/(BIO.full - BIO.thr); r = r < 0 ? 0 : r > 1 ? 1 : r; r = r*Math.sqrt(r);
+      L[k] = L[k]*Math.exp(-dt/BIO.tauL) + dt*BIO.gain*r*C[k];
+      C[k] += (P[k] - C[k])*dt/BIO.tauR - dt*BIO.use*r*C[k];
+      if (C[k] < 0) C[k] = 0;
+    }
+  }
+  // the glow seen through water spreads: a soft halo
+  blur(L, Lb, 3);
+}
+function blur(src, dst, rad){
+  const n = 2*rad + 1;
+  for (let j = 0; j < NY; j++){
+    const r = j*NX; let s = 0;
+    for (let d = -rad; d <= rad; d++) s += src[r + ((d + NX) % NX)];
+    for (let i = 0; i < NX; i++){
+      tmp[r + i] = s/n;
+      s += src[r + (i + rad + 1) % NX] - src[r + (i - rad + NX) % NX];
+    }
+  }
+  for (let i = 0; i < NX; i++){
+    let s = 0;
+    for (let d = -rad; d <= rad; d++) s += tmp[Math.min(NY - 1, Math.max(0, d))*NX + i];
+    for (let j = 0; j < NY; j++){
+      dst[j*NX + i] = s/n;
+      s += tmp[Math.min(NY - 1, j + rad + 1)*NX + i] - tmp[Math.max(0, j - rad)*NX + i];
+    }
+  }
+}
+
+// ---------------------------------------------------------------- what moves in it
+// a few fish in the deeper water; when one darts it leaves a streak of light
+const fish = [];
+function makeFish(){
+  fish.length = 0;
+  for (let n = 0; n < 6; n++) fish.push({ x: Math.random()*LX, y: 40 + Math.random()*40, hd: Math.random()*6.28, sp: 0.5, dart: 0, turn: 0 });
+}
+function cellOf(x, y){
+  const i = ((Math.floor(x/DX) % NX) + NX) % NX, j = Math.floor(y/DX);
+  return j < 0 || j >= NY ? -1 : j*NX + i;
+}
+function splat(x, y, rad, amt){
+  const r = Math.ceil(rad/DX), ci = Math.floor(x/DX), cj = Math.floor(y/DX);
+  for (let dj = -r; dj <= r; dj++){
+    const j = cj + dj; if (j < 0 || j >= NY) continue;
+    for (let di = -r; di <= r; di++){
+      const i = ((ci + di) % NX + NX) % NX;
+      const dx = (ci + di + 0.5)*DX - x, dy = (j + 0.5)*DX - y;
+      const w = Math.exp(-(dx*dx + dy*dy)/(rad*rad));
+      if (w > 0.02) stim[j*NX + i] += amt*w;
+    }
+  }
+}
+function push(x, y, rad, vx, vy){
+  const r = Math.ceil(rad/DX), ci = Math.floor(x/DX), cj = Math.floor(y/DX);
+  for (let dj = -r; dj <= r; dj++){
+    const j = cj + dj; if (j < 1 || j >= NY - 1) continue;
+    for (let di = -r; di <= r; di++){
+      const i = ((ci + di) % NX + NX) % NX, k = j*NX + i;
+      const dx = (ci + di + 0.5)*DX - x, dy = (j + 0.5)*DX - y;
+      const w = Math.exp(-(dx*dx + dy*dy)/(rad*rad));
+      if (h[k] < 0.03) continue;
+      u[k] += (vx - u[k])*w*0.35; v[k] += (vy - v[k])*w*0.35;
+    }
+  }
+}
+function moveFish(dt){
+  if (!st.fish) return;
+  for (const f of fish){
+    f.turn += (Math.random() - 0.5)*dt*3; f.turn *= Math.exp(-dt*0.8);
+    f.hd += f.turn*dt;
+    if (f.dart > 0){ f.dart -= dt; f.sp += (4.2 - f.sp)*Math.min(1, dt*12); }
+    else { f.sp += (0.45 - f.sp)*Math.min(1, dt*3); if (Math.random() < dt*0.12){ f.dart = 0.45 + Math.random()*0.5; f.hd += (Math.random() - 0.5)*2.2; } }
+    const ax = f.x + Math.sin(f.hd)*2.5, ay = f.y + Math.cos(f.hd)*2.5;
+    const k = cellOf(ax, ay);
+    if (k < 0 || h[k] < 1.0 || ay > LY - 12){ f.hd += dt*4*(f.turn >= 0 ? 1 : -1); f.turn += 0.02*(f.turn >= 0 ? 1 : -1); }
+    f.x = (f.x + Math.sin(f.hd)*f.sp*dt + LX) % LX; f.y += Math.cos(f.hd)*f.sp*dt;
+    f.y = Math.max(6, Math.min(LY - 10, f.y));
+    splat(f.x, f.y, 0.55, dt*f.sp*f.sp*14);
+  }
+}
+
+// ---------------------------------------------------------------- footprints on wet sand
+// The cells stranded in the wet sand flash too, when the sand is squeezed underfoot.
+const feet = [];
+function stamp(x, y, ang, side){
+  const k = cellOf(x, y);
+  let str = 0;
+  if (k >= 0 && h[k] < 0.03){ str = Math.min(1.6, W[k]*C[k]*2.4); C[k] *= 0.6; }
+  if (k >= 0 && h[k] >= 0.03) return;
+  feet.push({ x, y, ang, side, t0: sea.t, str, imp: k >= 0 ? 0.35 + 0.65*W[k] : 0.5, wash: -1 });
+  if (feet.length > 32) feet.shift();
+}
+
+// ---------------------------------------------------------------- the view
+const canvas = document.getElementById('c');
+const gl = canvas.getContext('webgl2', { antialias:false, alpha:false });
+if (!gl){ document.getElementById('nogl').style.display = 'flex'; return; }
+
+function compile(type, src){
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s));
+  return s;
+}
+const VS = `#version 300 es
+layout(location=0) in vec2 aP; out vec2 vUv;
+void main(){ vUv = aP*0.5 + 0.5; gl_Position = vec4(aP, 0.0, 1.0); }`;
+const FS = `#version 300 es
+precision highp float; precision highp sampler2D;
+in vec2 vUv; out vec4 o;
+uniform sampler2D uS, uE;
+uniform vec3 uCam, uF, uR, uU; uniform vec2 uTan, uRes;
+uniform float uTime, uExp, uGain, uLH, uFade;
+uniform vec4 uWv[4]; uniform float uWa[4];
+uniform vec4 uFa[32], uFb[32]; uniform int uNF;
+const float LX = ${LX.toFixed(1)}, LY = ${LY.toFixed(1)}, NXf = ${NX}.0, NYf = ${NY}.0, BFAR = ${(-H0 - 0.25).toFixed(3)};
+const vec3 GLOW = vec3(0.06, 0.50, 1.0);
+
+float h21(vec2 p){ p = fract(p*vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x*p.y); }
+float h31(vec3 p){ p = fract(p*vec3(0.1031, 0.1030, 0.0973)); p += dot(p, p.yxz + 33.33); return fract((p.x + p.y)*p.z); }
+float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); vec2 u = f*f*(3.0 - 2.0*f);
+  return mix(mix(h21(i), h21(i + vec2(1,0)), u.x), mix(h21(i + vec2(0,1)), h21(i + vec2(1,1)), u.x), u.y); }
+float vnoise3(vec3 p){ float z = floor(p.z), f = fract(p.z); f = f*f*(3.0 - 2.0*f);
+  return mix(vnoise(p.xy + z*vec2(17.1, 31.7)), vnoise(p.xy + (z + 1.0)*vec2(17.1, 31.7)), f); }
+
+// the open sea beyond the model: the same four swells the model is fed with
+vec3 farSea(vec2 p){
+  vec3 r = vec3(0);
+  for (int n = 0; n < 4; n++){
+    float a = uWv[n].x*p.x + uWv[n].y*p.y - uWv[n].z*uTime + uWv[n].w;
+    r += uWa[n]*vec3(cos(a), -uWv[n].x*sin(a), -uWv[n].y*sin(a));
+  }
+  return r;
+}
+float duneBed(vec2 p){
+  float b0 = texture(uS, vec2(p.x/LX, 0.5/NYf)).y;
+  float y = 0.25 - p.y;
+  return b0 + y*0.10 + 1.2*(1.0 - exp(-y/9.0)) + 0.35*vnoise(p*0.11)*min(1.0, y/4.0) + 0.04*vnoise(p*1.7);
+}
+// eta, bed, light, turbulence | wet, halo, charge, depth
+void state(vec2 p, out vec4 s, out vec4 e){
+  if (p.y < 0.25){ float b = duneBed(p); s = vec4(b, b, 0, 0); e = vec4(0); return; }
+  vec2 uv = vec2(p.x/LX, p.y/LY);
+  s = texture(uS, uv); e = texture(uE, uv);
+  if (p.y > LY - 8.0){
+    float m = smoothstep(LY - 8.0, LY, p.y);
+    float f = farSea(p).x;
+    s = vec4(mix(s.x, f, m), mix(s.y, BFAR - max(0.0, p.y - LY)*0.03, m), s.zw*(1.0 - m));
+    e = vec4(mix(e.x, 1.0, m), e.y*(1.0 - m), e.z, mix(e.w, f - s.y, m));
+  }
+}
+float heightAt(vec2 p){
+  if (p.y < 0.25) return duneBed(p);
+  float z = texture(uS, vec2(p.x/LX, p.y/LY)).x;
+  if (p.y > LY - 8.0) z = mix(z, farSea(p).x, smoothstep(LY - 8.0, LY, p.y));
+  return z;
+}
+
+float landTop(float az){
+  float m = smoothstep(0.40, 0.52, az)*(1.0 - smoothstep(1.05, 1.5, az));
+  return m*(0.0075 + 0.010*smoothstep(0.55, 0.85, az) + 0.0025*vnoise(vec2(az*30.0, 0.5)) + 0.001*vnoise(vec2(az*160.0, 2.0)));
+}
+const float LHAZ = 0.50;
+vec3 stars(vec3 d, float pix){
+  vec3 acc = vec3(0);
+  for (int l = 0; l < 2; l++){
+    float sc = l == 0 ? 70.0 : 210.0, th = l == 0 ? 0.93 : 0.86;
+    vec3 id = floor(d*sc);
+    float hs = h31(id);
+    if (hs < th) continue;
+    vec3 jit = 0.25 + 0.5*vec3(h31(id + 7.1), h31(id + 3.3), h31(id + 9.7));
+    vec3 sp = normalize(id + jit);
+    float a = length(d - sp);
+    float w = pix*0.9;
+    float m = pow((hs - th)/(1.0 - th), 2.5)*(l == 0 ? 1.0 : 0.4);
+    float tc = h31(id + 1.9);
+    vec3 tint = tc < 0.3 ? vec3(1.0, 0.82, 0.62) : tc > 0.75 ? vec3(0.72, 0.84, 1.0) : vec3(1.0, 0.97, 0.93);
+    float tw = 1.0 + 0.35*sin(uTime*(9.0 + 7.0*hs) + hs*400.0)*exp(-max(d.z, 0.0)*6.0);
+    acc += tint*m*tw*exp(-a*a/(w*w))*0.09;
+  }
+  return acc;
+}
+vec3 sky(vec3 d, float pix, float blur){
+  float el = d.z, az = atan(d.x, d.y);
+  float g = pow(clamp(el, 0.0, 1.0), 0.4);
+  vec3 c = mix(vec3(0.0075, 0.0092, 0.0165), vec3(0.0008, 0.0012, 0.0032), g);
+  // a town somewhere down the coast to the left
+  float tw = pow(max(0.0, dot(normalize(d.xy + 1e-5), normalize(vec2(-0.86, 0.5)))), 8.0)*exp(-max(el, 0.0)*10.0);
+  c += tw*vec3(0.026, 0.013, 0.005);
+  c += vec3(0.0016, 0.0035, 0.0012)*exp(-abs(el - 0.06)*22.0);           // airglow
+  vec3 mwN = normalize(vec3(0.42, -0.38, 0.82));
+  float mb = dot(d, mwN);
+  float band = exp(-mb*mb/0.035);
+  float mw = band*(0.35 + 0.9*vnoise3(d*9.0)*vnoise3(d*23.0 + 4.0)) - 0.6*band*smoothstep(0.55, 0.8, vnoise3(d*14.0 + 9.0))*exp(-mb*mb/0.004);
+  c += max(mw, 0.0)*vec3(0.0055, 0.006, 0.0075)*smoothstep(0.0, 0.3, el);
+  float ext = exp(-0.06/max(el + 0.01, 0.01));
+  c += stars(d, pix + blur)*ext*(blur > 0.01 ? 0.25 : 1.0);
+  // the headland and its light
+  float lt = landTop(az);
+  if (el < lt) c = vec3(0.0010, 0.0011, 0.0016) + tw*vec3(0.002, 0.001, 0.0004);
+  vec3 lh = normalize(vec3(sin(LHAZ), cos(LHAZ), landTop(LHAZ) + 0.0018));
+  float a = length(d - lh), w = max(pix, 0.0005) + blur;
+  c += uLH*(exp(-a*a/(w*w))*2.5*(pix/w)*(pix/w) + 0.03*exp(-a/0.02) + 0.006*exp(-a/0.12))*vec3(1.0, 0.86, 0.62);
+  return c;
+}
+
+float footSD(vec2 q, float side){
+  q.x *= side;
+  float d = length((q - vec2(0.006, 0.04))/vec2(0.046, 0.082)) - 1.0;
+  d = min(d*0.046, (length((q - vec2(-0.004, -0.072))/vec2(0.034, 0.042)) - 1.0)*0.034);
+  d = min(d, length(q - vec2(0.030, 0.135)) - 0.017);
+  d = min(d, length(q - vec2(0.007, 0.143)) - 0.011);
+  d = min(d, length(q - vec2(-0.011, 0.139)) - 0.010);
+  d = min(d, length(q - vec2(-0.026, 0.130)) - 0.0085);
+  d = min(d, length(q - vec2(-0.038, 0.117)) - 0.0075);
+  return d;
+}
+
+void main(){
+  vec2 sxy = vUv*2.0 - 1.0;
+  vec3 rd = normalize(uF + uR*sxy.x*uTan.x + uU*sxy.y*uTan.y);
+  float pix = 2.0*uTan.y/uRes.y;
+  vec3 col;
+  if (rd.z > -0.00002){
+    col = sky(rd, pix, 0.0);
+  } else {
+    // march down through the slab the surface can occupy (geometric steps), then bisect
+    float zTop = min(uCam.z - 0.05, 7.0);
+    float ta = max(0.05, (zTop - uCam.z)/rd.z), tb = (-1.5 - uCam.z)/rd.z;
+    float q = pow(tb/ta, 1.0/40.0);
+    float t0 = ta, t1 = ta;
+    for (int i = 0; i < 40; i++){
+      t1 = t0*q;
+      vec3 pp = uCam + rd*t1;
+      if (pp.z < heightAt(pp.xy)) break;
+      t0 = t1;
+    }
+    for (int i = 0; i < 7; i++){
+      float tm = 0.5*(t0 + t1);
+      vec3 pp = uCam + rd*tm;
+      if (pp.z < heightAt(pp.xy)) t1 = tm; else t0 = tm;
+    }
+    float t = 0.5*(t0 + t1);
+    vec2 p = uCam.xy + rd.xy*t;
+    vec4 s, e; state(p, s, e);
+    float ep = max(0.2, t*pix*1.5);
+    float hx = heightAt(p + vec2(ep, 0)) - heightAt(p - vec2(ep, 0));
+    float hy = heightAt(p + vec2(0, ep)) - heightAt(p - vec2(0, ep));
+    vec3 n = normalize(vec3(-hx/(2.0*ep), -hy/(2.0*ep), 1.0));
+    if (p.y > LY){ vec3 f = farSea(p); float k = 1.0/(1.0 + pow(t*pix*0.5, 2.0)); n = normalize(vec3(-f.y*k, -f.z*k, 1.0)); }
+    float depth = (p.y < 0.25) ? 0.0 : (p.y > LY ? 3.0 : e.w);
+    float wet = smoothstep(0.003, 0.035, depth);
+    // a breeze puts ripples on the water
+    float rf = exp(-t/70.0)*wet;
+    vec2 rp = p*2.3 + vec2(uTime*0.4, -uTime*0.6);
+    float r0 = vnoise(rp), rx = vnoise(rp + vec2(0.05, 0)), ry = vnoise(rp + vec2(0, 0.05));
+    n = normalize(n + rf*0.9*vec3(r0 - rx, r0 - ry, 0.0));
+    vec3 V = -rd;
+    float ct = max(dot(n, V), 0.0);
+    float F = 0.02 + 0.98*pow(1.0 - ct, 5.0);
+    vec3 r = reflect(rd, n); r.z = max(r.z, 0.0015); r = normalize(r);
+    // the light: single cells flash, so where it is faint it is a scatter of sparks
+    vec2 gp = p*22.0, cell = floor(gp);
+    float ph = h21(cell);
+    float spark = h31(vec3(cell, floor(uTime*8.0 + ph*8.0)));
+    vec2 jit = vec2(h21(cell + 3.7), h21(cell + 8.1))*0.6 + 0.2;
+    float dot_ = exp(-dot(gp - cell - jit, gp - cell - jit)*9.0);
+    float L = s.z;
+    float near = 1.0 - smoothstep(6.0, 30.0, t);
+    float grainy = mix(0.25 + 2.2*spark*spark*spark, 0.2 + 5.0*spark*spark*spark*dot_, near);
+    float grain = mix(grainy, 1.0, clamp(L*1.4, 0.0, 0.85));
+    grain = mix(grain, 1.0, smoothstep(14.0, 50.0, t));
+    float em = (L*grain + 0.5*e.y)*uGain;
+    // water
+    vec3 wcol = F*sky(r, pix, 0.02 + 0.01*rf) + (1.0 - F)*vec3(0.0003, 0.0009, 0.0012);
+    float foam = clamp(s.w, 0.0, 1.0);
+    wcol += foam*vec3(0.010, 0.011, 0.013)*(0.5 + 0.5*vnoise(p*3.0 + uTime*0.2));
+    wcol += GLOW*em*(1.0 - 0.6*F);
+    // sand
+    float W = clamp(e.x, 0.0, 1.0);
+    vec3 alb = mix(vec3(0.22, 0.20, 0.165), vec3(0.085, 0.078, 0.07), W);
+    alb *= 0.85 + 0.3*vnoise(p*5.0);
+    vec3 amb = vec3(0.0060, 0.0068, 0.0110);
+    float Fs = 0.02 + 0.98*pow(1.0 - ct, 5.0);
+    vec3 scol = alb*amb + W*Fs*0.7*sky(r, pix, 0.03) + alb*GLOW*e.y*0.5*uGain;
+    vec3 semit = GLOW*L*grain*uGain;
+    // footprints
+    for (int i = 0; i < 32; i++){
+      if (i >= uNF) break;
+      vec4 fa = uFa[i], fb = uFb[i];
+      vec2 dq = p - fa.xy;
+      dq.x -= LX*floor(dq.x/LX + 0.5);
+      if (dot(dq, dq) > 0.09) continue;
+      float ca = cos(fa.z), sa = sin(fa.z);
+      vec2 q = vec2(dq.x*ca - dq.y*sa, dq.x*sa + dq.y*ca);
+      float d = footSD(q, fa.w);
+      float inside = smoothstep(0.003, -0.003, d), rim = exp(-pow((d - 0.002)/0.006, 2.0));
+      alb = alb;
+      scol *= 1.0 - fb.z*(0.45*inside - 0.25*rim*(1.0 - inside));
+      float age = fb.x;
+      float fl = fb.y*(1.0 - exp(-age/0.05))*(exp(-age/0.9) + 0.25*exp(-age/4.0));
+      float fsp = h31(vec3(floor(p*70.0), floor(uTime*10.0)));
+      semit += GLOW*fl*(inside*0.5 + rim)*(0.3 + 1.6*fsp*fsp)*1.6;
+    }
+    scol += semit;
+    col = mix(scol, wcol, wet);
+    // haze over distance
+    col = mix(col, vec3(0.0085, 0.010, 0.016), 1.0 - exp(-t/1400.0));
+  }
+  col *= uExp*uFade;
+  col = 1.0 - exp(-col);
+  col = pow(col, vec3(1.0/2.2));
+  col += (h21(gl_FragCoord.xy + fract(uTime)*97.0) - 0.5)/255.0;
+  o = vec4(col, 1.0);
+}`;
+const prog = gl.createProgram();
+gl.attachShader(prog, compile(gl.VERTEX_SHADER, VS));
+gl.attachShader(prog, compile(gl.FRAGMENT_SHADER, FS));
+gl.bindAttribLocation(prog, 0, 'aP');
+gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+const U = {};
+{ const n = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++){ const nm = gl.getActiveUniform(prog, i).name; U[nm.replace(/\[0\]$/, '')] = gl.getUniformLocation(prog, nm); } }
+const vao = gl.createVertexArray();
+gl.bindVertexArray(vao);
+gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer());
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0);
+gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+
+function mkTex(){
+  const t = gl.createTexture();
+  gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, NX, NY, 0, gl.RGBA, gl.FLOAT, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+}
+const tex0 = mkTex(), tex1 = mkTex();
+const buf0 = new Float32Array(N*4), buf1 = new Float32Array(N*4);
+function upload(){
+  for (let k = 0, o = 0; k < N; k++, o += 4){
+    buf0[o] = eta[k]; buf0[o + 1] = bed[k]; buf0[o + 2] = L[k]; buf0[o + 3] = T[k];
+    buf1[o] = W[k]; buf1[o + 1] = Lb[k]; buf1[o + 2] = C[k]; buf1[o + 3] = h[k];
+  }
+  gl.bindTexture(gl.TEXTURE_2D, tex0); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NX, NY, gl.RGBA, gl.FLOAT, buf0);
+  gl.bindTexture(gl.TEXTURE_2D, tex1); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, NX, NY, gl.RGBA, gl.FLOAT, buf1);
+}
+
+// ---------------------------------------------------------------- where you stand
+const VIEWS = [
+  { name: 'on the dune', x: LX/2, y: 3, z: 6.0, yaw: 0, pitch: -10.5, fov: 44 },
+  { name: "at the water's edge", x: LX/2 + 3, y: 16.5, z: bedAt(LX/2 + 3, 16.5) + 1.6, yaw: -10, pitch: -4.5, fov: 48 },
+  { name: 'on the headland', x: LX/2 - 46, y: -34, z: 34, yaw: 30, pitch: -20, fov: 54 },
+];
+const st = { view: 0, fish: true, bloomI: 1, swellI: 1, expo: 2.8, hide: false, paused: false, fade: 0 };
+const cam = Object.assign({}, VIEWS[0]);
+const BLOOMS = [[0.35, 'thin'], [1, 'dense'], [1.8, 'a red tide by day']], SWELLS = [[0.6, 'small'], [1, 'moderate'], [1.4, 'big']];
+let basis = null;
+function camBasis(){
+  const yw = cam.yaw*Math.PI/180, pt = cam.pitch*Math.PI/180;
+  const F = [Math.sin(yw)*Math.cos(pt), Math.cos(yw)*Math.cos(pt), Math.sin(pt)];
+  const R = [Math.cos(yw), -Math.sin(yw), 0];
+  const Up = [R[1]*F[2] - R[2]*F[1], R[2]*F[0] - R[0]*F[2], R[0]*F[1] - R[1]*F[0]];
+  const asp = canvas.width/canvas.height;
+  let ty = Math.tan(cam.fov*Math.PI/360);
+  const tx0 = Math.tan(56*Math.PI/360);
+  if (ty*asp < tx0) ty = tx0/asp;
+  basis = { F, R, Up, tx: ty*asp, ty };
+}
+function heightCPU(x, y){
+  if (y < 0.25) return bedAt(x, 0.25) + (0.25 - y)*0.1 + 1.2*(1 - Math.exp(-(0.25 - y)/9));
+  if (y > LY - 0.25) return 0;
+  const fx = x/DX - 0.5, fy = Math.min(NY - 1.001, Math.max(0, y/DX - 0.5));
+  const i0 = Math.floor(fx), j0 = Math.floor(fy), ax = fx - i0, ay = fy - j0;
+  const a = ((i0 % NX) + NX) % NX, b = (a + 1) % NX, r0 = j0*NX, r1 = Math.min(NY - 1, j0 + 1)*NX;
+  return (eta[r0 + a]*(1 - ax) + eta[r0 + b]*ax)*(1 - ay) + (eta[r1 + a]*(1 - ax) + eta[r1 + b]*ax)*ay;
+}
+function worldAt(px, py){
+  const sx = px/innerWidth*2 - 1, sy = 1 - py/innerHeight*2;
+  const { F, R, Up, tx, ty } = basis;
+  let d = [F[0] + R[0]*sx*tx + Up[0]*sy*ty, F[1] + R[1]*sx*tx + Up[1]*sy*ty, F[2] + R[2]*sx*tx + Up[2]*sy*ty];
+  const l = Math.hypot(d[0], d[1], d[2]); d = d.map(c => c/l);
+  if (d[2] > -0.0005) return null;
+  let t = -cam.z/d[2];
+  for (let i = 0; i < 7; i++){ const z = heightCPU(cam.x + d[0]*t, cam.y + d[1]*t); t = Math.max(0.1, t + 0.8*((z - cam.z)/d[2] - t)); }
+  return { x: cam.x + d[0]*t, y: cam.y + d[1]*t, t };
+}
+
+// ---------------------------------------------------------------- hands and feet
+const ptr = { on: false, down: false, x: 0, y: 0, mode: '', last: null, walk: 0, side: 1, moved: 0, sx: 0, sy: 0, wx: 0, wy: 0 };
+function setPtr(e){ ptr.x = e.clientX; ptr.y = e.clientY; ptr.on = true; }
+canvas.addEventListener('pointerdown', e => {
+  setPtr(e); ptr.down = true; ptr.moved = 0; ptr.sx = e.clientX; ptr.sy = e.clientY;
+  canvas.setPointerCapture(e.pointerId);
+  const w = worldAt(ptr.x, ptr.y);
+  ptr.last = w; ptr.walk = 0;
+  if (!w) { ptr.mode = ''; return; }
+  const k = cellOf(w.x, w.y);
+  ptr.mode = (k >= 0 && h[k] > 0.03) || w.y > LY ? 'wade' : 'walk';
+});
+canvas.addEventListener('pointermove', e => { setPtr(e); if (ptr.down) ptr.moved = Math.max(ptr.moved, Math.hypot(e.clientX - ptr.sx, e.clientY - ptr.sy)); });
+canvas.addEventListener('pointerup', () => {
+  if (ptr.down && ptr.moved < 6 && ptr.last){
+    const w = ptr.last;
+    if (ptr.mode === 'wade' && w.y < LY - 1){
+      // a pebble: a ring of waves, and a burst of light where it goes in
+      const k = cellOf(w.x, w.y);
+      if (k >= 0){ splat(w.x, w.y, 0.5, 30); eta[k] -= 0.12; }
+    } else if (ptr.mode === 'walk'){
+      const a = Math.atan2(w.x - cam.x, w.y - cam.y);
+      stamp(w.x + Math.cos(a)*0.1*ptr.side, w.y - Math.sin(a)*0.1*ptr.side, a, ptr.side); ptr.side = -ptr.side;
+    }
+  }
+  ptr.down = false; ptr.mode = '';
+});
+canvas.addEventListener('pointerleave', () => { ptr.on = false; });
+function handle(dt){
+  if (!ptr.down || !ptr.mode || ptr.moved < 6) return;
+  const w = worldAt(ptr.x, ptr.y);
+  if (!w || !ptr.last) { ptr.last = w; return; }
+  let dx = w.x - ptr.last.x, dy = w.y - ptr.last.y;
+  const d = Math.hypot(dx, dy);
+  if (d > 6){ ptr.last = w; return; }
+  if (ptr.mode === 'wade'){
+    const n = Math.max(1, Math.ceil(d/0.25)), vx = dx/Math.max(dt, 1e-3), vy = dy/Math.max(dt, 1e-3);
+    const sp = Math.min(4, Math.hypot(vx, vy)), f = sp > 0 ? Math.min(4, sp)/Math.hypot(vx, vy) : 0;
+    for (let s = 1; s <= n; s++){
+      const x = ptr.last.x + dx*s/n, y = ptr.last.y + dy*s/n;
+      splat(x, y, 0.45, (3 + 7*sp)/n*2);
+      push(x, y, 0.6, vx*f*0.6, vy*f*0.6);
+    }
+    ptr.last = w;
+  } else {
+    // a stride every 0.72 m along the way you drag
+    ptr.walk += d;
+    if (ptr.walk >= 0.72 || d > 0.72){
+      const a = Math.atan2(dx, dy);
+      stamp(w.x + Math.cos(a)*0.1*ptr.side, w.y - Math.sin(a)*0.1*ptr.side, a, ptr.side);
+      ptr.side = -ptr.side; ptr.walk = 0;
+    }
+    ptr.last = w;
+  }
+}
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === ' '){ st.paused = !st.paused; e.preventDefault(); }
+  else if (k >= '1' && k <= '3') st.view = +k - 1;
+  else if (k === 'w'){ st.swellI = (st.swellI + 1) % 3; sea.scale = SWELLS[st.swellI][0]; }
+  else if (k === 'b'){ st.bloomI = (st.bloomI + 1) % 3; sea.bloom = BLOOMS[st.bloomI][0]; makeBloom(); }
+  else if (k === 'f') st.fish = !st.fish;
+  else if (k === 'e') st.expo = st.expo >= 9 ? 2.4 : st.expo*1.5;
+  else if (k === 'h'){ st.hide = !st.hide; for (const id of ['hud', 'hint']) document.getElementById(id).style.display = st.hide ? 'none' : ''; }
+});
+function fit(){
+  const dpr = Math.min(1.5, devicePixelRatio || 1);
+  canvas.width = Math.floor(innerWidth*dpr); canvas.height = Math.floor(innerHeight*dpr);
+}
+addEventListener('resize', fit);
+
+// ---------------------------------------------------------------- the lighthouse: two flashes every ten seconds
+function lighthouse(t){
+  const ph = t % 10;
+  const f = x => Math.exp(-Math.pow((ph - x)/0.18, 2));
+  return 0.04 + f(0.4) + f(2.0);
+}
+
+// ---------------------------------------------------------------- HUD
+const el = id => document.getElementById(id);
+let hudT = 0, envPrev = 0;
+function envelope(t){
+  let re = 0, im = 0;
+  for (const w of WAVES){ const a = w.kx*LX/2 + w.ky*(LY - SPONGE) - w.om*t + w.ph; re += w.a*Math.cos(a); im += w.a*Math.sin(a); }
+  return Math.hypot(re, im)*sea.scale;
+}
+function hud(){
+  const env = envelope(sea.t), env2 = envelope(sea.t + 6);
+  const trend = env2 > env*1.04 ? 'a set building' : env2 < env*0.96 ? 'the set easing' : (env > 0.45*sea.scale ? 'a set breaking' : 'a lull between sets');
+  el('l1').textContent = `swell ${(2*env).toFixed(1)} m, 8 s, out past the bar · ${trend}`;
+  let sc = 0, sp = 0, lt = 0, lit = 0;
+  for (let j = 0; j < 130; j++) for (let i = 0; i < NX; i++){ const k = j*NX + i; if (h[k] < 0.02) continue; sc += C[k]; sp += P[k]; lt += L[k]; if (L[k] > 0.05) lit++; }
+  el('l2').textContent = `${(lit*DX*DX).toFixed(0)} m² of surf alight · the cells in it ${Math.round(100*sc/Math.max(sp, 1e-6))}% recharged`;
+  el('l3').textContent = `${VIEWS[st.view].name} · bloom ${BLOOMS[st.bloomI][1]} · swell ${SWELLS[st.swellI][1]}${st.fish ? '' : ' · no fish'}${st.paused ? ' · held' : ''}`;
+  let pr = '';
+  if (ptr.on && !ptr.down){
+    const w = worldAt(ptr.x, ptr.y);
+    if (!w) pr = '';
+    else if (w.y < 0) pr = 'the dune';
+    else if (w.y > LY) pr = `open water, ${Math.round(w.y - YS)} m out`;
+    else {
+      const k = cellOf(w.x, w.y);
+      if (h[k] > 0.004){
+        const s = Math.hypot(Uc[k], Vc[k]);
+        pr = `${h[k] < 0.2 ? 'swash' : 'water'} ${h[k] < 0.1 ? Math.round(h[k]*100) + ' cm' : h[k].toFixed(2) + ' m'} deep · moving ${s.toFixed(1)} m/s · stirred ${Q[k].toFixed(1)}/s · ${Math.round(100*C[k]/Math.max(P[k], 1e-6))}% recharged`;
+      } else if (W[k] > 0.05) pr = `wet sand, ${Math.round(100*(1 - W[k]))}% drained · stranded cells ${Math.round(100*C[k]/Math.max(P[k], 1e-6))}% charged`;
+      else pr = 'dry sand';
+    }
+  }
+  el('probe').textContent = pr;
+}
+
+// ---------------------------------------------------------------- run
+initSea(); makeFish(); fit();
+let last = performance.now(), acc = 0, warm = 0, drift = 0, frames = 0;
+function frame(now){
+  const fdt = Math.min(0.1, (now - last)/1000); last = now;
+  // the first seconds: the swell reaches the beach while your eyes adjust to the dark
+  if (warm < 600){ for (let s = 0; s < 6 && warm < 600; s++, warm++){ stepSea(1/60); stepLight(1/60); } }
+  else if (!st.paused){
+    acc += fdt;
+    let n = 0;
+    while (acc >= 1/60 && n < 2){ moveFish(1/60); handle(1/60); stepSea(1/60); stepLight(1/60); acc -= 1/60; n++; }
+    if (n === 2) acc = 0;
+    drift += fdt;
+    if (drift > 2.5){ drift = 0; for (let j = 0; j < NY; j++){ const r = j*NX, l = P[r + NX - 1]; P.copyWithin(r + 1, r, r + NX - 1); P[r] = l; } }
+  }
+  st.fade = Math.min(1, st.fade + fdt/(warm < 600 ? 14 : 3.5));
+  for (const f of feet){ const k = cellOf(f.x, f.y); if (f.wash < 0 && k >= 0 && h[k] > 0.03) f.wash = sea.t; }
+  for (let i = feet.length - 1; i >= 0; i--){ const f = feet[i]; if ((f.wash > 0 && sea.t - f.wash > 2.5) || sea.t - f.t0 > 240) feet.splice(i, 1); }
+  // camera eases toward where you stand
+  const tv = VIEWS[st.view], kk = 1 - Math.exp(-fdt*1.6);
+  for (const p of ['x', 'y', 'z', 'yaw', 'pitch', 'fov']) cam[p] += (tv[p] - cam[p])*kk;
+  camBasis();
+  upload();
+  gl.viewport(0, 0, canvas.width, canvas.height);
+  gl.useProgram(prog);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex0); gl.uniform1i(U.uS, 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, tex1); gl.uniform1i(U.uE, 1);
+  gl.uniform3f(U.uCam, cam.x, cam.y, cam.z);
+  gl.uniform3fv(U.uF, basis.F); gl.uniform3fv(U.uR, basis.R); gl.uniform3fv(U.uU, basis.Up);
+  gl.uniform2f(U.uTan, basis.tx, basis.ty); gl.uniform2f(U.uRes, canvas.width, canvas.height);
+  gl.uniform1f(U.uTime, sea.t); gl.uniform1f(U.uExp, st.expo); gl.uniform1f(U.uGain, 2.2); gl.uniform1f(U.uFade, st.fade*st.fade);
+  gl.uniform1f(U.uLH, lighthouse(sea.t));
+  const wv = [], wa = [];
+  for (const w of WAVES){ wv.push(w.kx, w.ky, w.om, w.ph); wa.push(w.a*sea.scale); }
+  gl.uniform4fv(U.uWv, wv); gl.uniform1fv(U.uWa, wa);
+  const fa = new Float32Array(128), fb = new Float32Array(128);
+  feet.forEach((f, i) => {
+    fa.set([f.x, f.y, f.ang, f.side], i*4);
+    const wf = f.wash > 0 ? Math.max(0, 1 - (sea.t - f.wash)/2.5) : 1;
+    fb.set([sea.t - f.t0, f.str, f.imp*wf*Math.min(1, (240 - (sea.t - f.t0))/40), 0], i*4);
+  });
+  gl.uniform4fv(U.uFa, fa); gl.uniform4fv(U.uFb, fb); gl.uniform1i(U.uNF, feet.length);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  hudT += fdt;
+  if (hudT > 0.25){ hudT = 0; hud(); }
+  frames++;
+  requestAnimationFrame(frame);
+}
+window.__sea = { st, sea, feet, stamp, worldAt, cellOf, h, W, C, VIEWS, cam, advance(n){ for (let s = 0; s < n; s++){ moveFish(1/60); stepSea(1/60); stepLight(1/60); } } };
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
