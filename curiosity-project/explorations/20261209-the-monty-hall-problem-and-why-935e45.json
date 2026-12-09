@@ -1,0 +1,52 @@
+{
+  "id": "20261209-the-monty-hall-problem-and-why-935e45",
+  "date": "2026-12-09T10:10:21.815223",
+  "title": "The Monty Hall Problem and Why Probability Fools Us",
+  "question": "Why do our intuitions about chance fail so badly, even for experts, and what does that reveal about how minds handle uncertainty?",
+  "summary": "A simple game show puzzle exposes deep flaws in human reasoning about conditional probability, with consequences ranging from medical testing to courtroom justice.",
+  "content": "\n<p>A game show host offers you three doors. Behind one is a car; behind the others, goats. You pick door 1. The host, who knows where the car is, opens door 3 to reveal a goat and asks whether you want to switch to door 2. Most people say it doesn't matter: two doors, fifty-fifty. They are wrong. Switching wins two-thirds of the time. When Marilyn vos Savant published this answer in 1990, thousands of readers, including many with doctorates, wrote in to insist she had made an error.</p>\n\n<h2>Why Switching Wins</h2>\n<p>Your first pick is right one time in three, and nothing the host does changes that. The key is that the host's choice is not random: he must open a goat door you did not pick. In the two-thirds of cases where your first pick was a goat, he is forced to reveal the only other goat, and the remaining door must hide the car. Switching therefore converts every initial wrong guess into a win. Imagine a hundred doors where the host opens ninety-eight goats and leaves one other door shut; the intuition suddenly becomes obvious. The information lies not in what was revealed, but in what the host was <em>not allowed</em> to reveal.</p>\n\n<h2>A Catalogue of Failures</h2>\n<p>Monty Hall is one of many places human probabilistic intuition breaks. In the birthday problem, only 23 people are needed for an even chance that two share a birthday, because what grows is the number of <em>pairs</em>. In base-rate neglect, people told that a test for a rare disease is 99% accurate assume a positive result means near-certain illness, when for a sufficiently rare condition most positives are false. The gambler's fallacy expects a coin \"due\" for heads after a run of tails, while the hot-hand belief expects streaks to continue, and the two contradict each other.</p>\n\n<h2>Why Our Minds Work This Way</h2>\n<p>Psychologists Daniel Kahneman and Amos Tversky argued that people rely on heuristics such as representativeness and availability, mental shortcuts that are fast and often good enough but systematically biased. Gerd Gigerenzer offered a complementary view: humans reason poorly with single-event probabilities but much better with natural frequencies. \"10 out of 1,000 people have the disease; 9 of them test positive; about 50 of the healthy 990 also test positive\" makes the base-rate problem almost transparent. Our ancestors encountered counts of events, not percentages, and our cognition may be tuned accordingly.</p>\n\n<h2>What Probability Even Is</h2>\n<p>Part of the confusion is philosophical. Is probability a long-run frequency, a physical propensity, or a degree of belief? The Monty Hall car does not move; it sits behind one door with certainty. The two-thirds describes your knowledge, updated by evidence and by the rules governing how that evidence was produced. This is the Bayesian view, and the puzzle makes vivid that how information is generated matters as much as the information itself. If the host opened a door at random and happened to reveal a goat, switching would genuinely be fifty-fifty.</p>\n\n<h2>Real Stakes</h2>\n<p>These are not parlour tricks. Misunderstood conditional probability has contributed to wrongful convictions, such as the case of Sally Clark, where the chance of two cot deaths was wrongly squared and then confused with the probability of innocence, the so-called prosecutor's fallacy. Medical screening, risk communication, and the interpretation of scientific results all depend on reasoning correctly about evidence.</p>\n\n<h2>Training the Intuition</h2>\n<p>Intuition can be educated. Simulating the game, enlarging the number of doors, or rephrasing problems as frequencies all help. Perhaps the deeper lesson is humility: feeling certain about a probability is weak evidence that you are right.</p>\n",
+  "tags": [
+    "mathematics",
+    "probability",
+    "psychology",
+    "cognitive-bias",
+    "bayesian-reasoning"
+  ],
+  "perspectives": [
+    {
+      "title": "Mathematical Perspective",
+      "description": "Conditional probability and Bayes' theorem show that the host's constrained choice carries information, shifting the odds of the unopened door to two-thirds."
+    },
+    {
+      "title": "Cognitive Psychology Perspective",
+      "description": "Heuristics such as representativeness and availability produce systematic errors, and Kahneman and Tversky catalogued how reliably these biases appear."
+    },
+    {
+      "title": "Evolutionary Psychology Perspective",
+      "description": "Gigerenzer argues minds evolved to process natural frequencies, so reframing problems as counts rather than percentages dramatically improves reasoning."
+    },
+    {
+      "title": "Philosophy of Probability Perspective",
+      "description": "Frequentist, propensity, and Bayesian interpretations disagree about what a probability is; Monty Hall makes the epistemic, knowledge-based reading compelling."
+    },
+    {
+      "title": "Legal and Medical Perspective",
+      "description": "The prosecutor's fallacy and base-rate neglect in diagnostic testing show that misreading conditional probability causes concrete harm."
+    }
+  ],
+  "connections": [
+    "Bayes' theorem and Bayesian inference",
+    "The birthday paradox",
+    "Base-rate neglect in medical screening",
+    "The prosecutor's fallacy and the Sally Clark case",
+    "Heuristics and biases research",
+    "The Sleeping Beauty problem",
+    "Simpson's paradox"
+  ],
+  "openQuestions": [
+    "Can probabilistic intuition be permanently retrained, or do the old heuristics always return under pressure?",
+    "Is probability fundamentally a feature of the world, of our knowledge, or both?",
+    "Why do highly trained experts sometimes resist correct probabilistic answers more fiercely than novices?",
+    "How should risks be communicated to the public so that people reason about them accurately?"
+  ]
+}
