@@ -24,6 +24,48 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-10** — `2026-12-10-hairy-star.html`: a
+  hundred-and-twenty-seventh technique, and the archive's first comet.
+  After last night's sea, back to the sky: a great comet a week or two
+  past perihelion, low in the dusk over a line of hills. Kometes is Greek
+  for long-haired, and nothing in the hair is drawn. The comet falls in on
+  a near-parabolic, steeply inclined orbit (integrated once with RK4 and
+  read back by Hermite interpolation) to a fifth of an AU from the sun,
+  and the earth's place on its own orbit is chosen so the apparition is a
+  good one. Each dust grain leaves the nucleus with the comet's velocity
+  plus a small push from the gas, and from then on feels only the sun:
+  gravity less the pressure of sunlight, beta ~ 0.57/(density x radius in
+  micrometres), so it moves on a Kepler orbit around a sun made lighter by
+  (1 - beta). Grains are integrated relative to the comet, so only the
+  difference in the sun's pull acts on the offset. Small grains fall
+  behind and outward fastest, big ones stay near the comet's own orbit,
+  and the curved, fanned dust tail is the envelope of those orbits:
+  syndynes and synchrones, with random outbursts laying down bright
+  synchrones as striae. Two active areas on a nucleus that turns every
+  thirteen hours throw jets while they are in sunlight. The CO+ ions are
+  picked up by the solar wind and carried almost straight away from the
+  sun along the aberrated wind direction, leaving in folding rays, rippled,
+  and every few days a disconnection event cuts the ion tail and lets the
+  severed piece drift away. Every grain is drawn as the light it sends
+  us: sunlight falling as 1/r^2, scattered by a forward-peaked phase
+  function (two Henyey-Greenstein lobes, so the tail brightens when the
+  comet is between us and the sun), spread over Delta^2 and divided by a
+  pixel's solid angle so what is stored is surface brightness; young dense
+  dust is drawn sharp and old sparse dust soft. The coma's C2 gas is a
+  green 1/rho profile out to a scale length that grows as r^2. The sky is
+  a twilight model, brighter and orange over where the sun went down, a
+  town's glow round the horizon, stars and a Milky Way band, all dimmed and
+  reddened by airmass; whether it is evening or morning, north or south,
+  is chosen to put the comet as high as it can be, and close to the sun it
+  can only be caught in bright twilight just after sunset. 1 for the
+  ground, 2 for the solar system seen from above (the earth's orbit, the
+  comet's, the line of sight, the tails as they really are in space), 3
+  for a telescope on the head; drag to look around, wheel to zoom, arrows
+  for the speed of time, T for how late in the dusk, D and I for the dust
+  and ion tails, E for exposure, R to start again, H to hide the text,
+  space to hold. Hover to ask a grain how big it is, its beta and when it
+  left. Open the file directly in a browser.
+
 - **2026-12-09** — `2026-12-09-sea-fire.html`: a
   hundred-and-twenty-sixth technique, and the archive's first
   bioluminescence. After last night's smoke, a beach on a moonless night

@@ -1,0 +1,829 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hairy Star</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; height:100%; width:100%; }
+  canvas { display:block; position:fixed; inset:0; width:100%; height:100%; }
+  canvas#o { cursor:grab; touch-action:none; }
+  #hud { position:fixed; top:14px; left:16px; color:#e6eaf2; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.85);
+    pointer-events:none; user-select:none; max-width:min(680px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #probe { opacity:.86; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#e6eaf2; opacity:.6; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  @media (max-width:640px){ #hud{ font-size:11px; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="o"></canvas>
+<div id="hud"><b>Hairy Star</b><br><span id="l1"></span><br><span id="l2"></span><br><span id="l3"></span><br><span id="probe"></span></div>
+<div id="hint">1 &mdash; from the ground&nbsp;&nbsp;|&nbsp;&nbsp;2 &mdash; from above the solar system&nbsp;&nbsp;|&nbsp;&nbsp;3 &mdash; telescope on the head&nbsp;&nbsp;|&nbsp;&nbsp;drag &mdash; look around&nbsp;&nbsp;|&nbsp;&nbsp;wheel &mdash; zoom&nbsp;&nbsp;|&nbsp;&nbsp;&larr; &rarr; &mdash; slower / faster&nbsp;&nbsp;|&nbsp;&nbsp;T &mdash; how late in the dusk&nbsp;&nbsp;|&nbsp;&nbsp;D / I &mdash; dust / ion tail&nbsp;&nbsp;|&nbsp;&nbsp;E &mdash; exposure&nbsp;&nbsp;|&nbsp;&nbsp;R &mdash; again&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; hold</div>
+<script>
+(function(){
+"use strict";
+// Hairy star. A great comet a week or two after it has rounded the sun, low in the dusk over a line
+// of hills. "Comet" is the Greek kometes, long-haired; nothing in the hair is drawn. It is a few
+// hundred thousand grains of dust and molecular ions, each followed through the solar system on its
+// own path, and seen from the place the earth has reached on its own orbit.
+//
+// Units are astronomical units and days. The sun's gravity is MU = k^2 (Gauss's constant).
+const MU = 0.01720209895*0.01720209895, DEG = Math.PI/180;
+const YEAR = 365.25636;
+function rng(seed){ let a = seed >>> 0; return function(){ a = (a + 0x6D2B79F5) >>> 0; let t = a;
+  t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0)/4294967296; }; }
+let R = rng(20261210);
+function gauss(){ let u = 0; while (u === 0) u = R(); return Math.sqrt(-2*Math.log(u))*Math.cos(2*Math.PI*R()); }
+
+// ---------------------------------------------------------------- the comet's orbit
+// A long-period comet falling in from the Oort cloud: nearly parabolic, steeply inclined, perihelion
+// a fifth of an AU from the sun, inside the orbit of Mercury. The orbit is integrated once with RK4
+// and tabulated; the comet is read from the table by Hermite interpolation of position and velocity.
+const QP = 0.205, ECC = 0.9994, INC = 71*DEG, NODE = 148*DEG, ARGP = 118*DEG;
+function toEcl(x, y){
+  const cw = Math.cos(ARGP), sw = Math.sin(ARGP), ci = Math.cos(INC), si = Math.sin(INC), cO = Math.cos(NODE), sO = Math.sin(NODE);
+  const xp = x*cw - y*sw, yp = x*sw + y*cw;
+  return [xp*cO - yp*ci*sO, xp*sO + yp*ci*cO, yp*si];
+}
+const TT0 = -70, TT1 = 120, TDT = 0.02, NT = Math.round((TT1 - TT0)/TDT) + 1;
+const tab = new Float64Array(NT*6);
+(function(){
+  const p0 = toEcl(QP, 0), v0 = toEcl(0, Math.sqrt(MU*(1 + ECC)/QP));
+  function acc(s, o){ const r2 = s[0]*s[0] + s[1]*s[1] + s[2]*s[2], f = -MU/(r2*Math.sqrt(r2)); o[0] = s[3]; o[1] = s[4]; o[2] = s[5]; o[3] = f*s[0]; o[4] = f*s[1]; o[5] = f*s[2]; }
+  function rk4(s, h){
+    const k1 = [], k2 = [], k3 = [], k4 = [], t = [];
+    acc(s, k1); for (let i = 0; i < 6; i++) t[i] = s[i] + 0.5*h*k1[i];
+    acc(t, k2); for (let i = 0; i < 6; i++) t[i] = s[i] + 0.5*h*k2[i];
+    acc(t, k3); for (let i = 0; i < 6; i++) t[i] = s[i] + h*k3[i];
+    acc(t, k4); for (let i = 0; i < 6; i++) s[i] += h*(k1[i] + 2*k2[i] + 2*k3[i] + k4[i])/6;
+  }
+  const i0 = Math.round(-TT0/TDT), SUB = 8;
+  for (const dir of [1, -1]){
+    const s = [p0[0], p0[1], p0[2], v0[0], v0[1], v0[2]];
+    for (let i = i0; i >= 0 && i < NT; i += dir){
+      for (let k = 0; k < 6; k++) tab[i*6 + k] = s[k];
+      for (let k = 0; k < SUB; k++) rk4(s, dir*TDT/SUB);
+    }
+  }
+})();
+function cometAt(t, o){
+  let f = (t - TT0)/TDT; f = Math.max(0, Math.min(NT - 1.0001, f));
+  const i = Math.floor(f), u = f - i, a = i*6, b = a + 6, h = TDT;
+  const h00 = 2*u*u*u - 3*u*u + 1, h10 = u*u*u - 2*u*u + u, h01 = -2*u*u*u + 3*u*u, h11 = u*u*u - u*u;
+  for (let k = 0; k < 3; k++){
+    o[k] = h00*tab[a + k] + h10*h*tab[a + 3 + k] + h01*tab[b + k] + h11*h*tab[b + 3 + k];
+    o[k + 3] = tab[a + 3 + k]*(1 - u) + tab[b + 3 + k]*u;
+  }
+  return o;
+}
+// The earth, on a circle. Where it starts on that circle is chosen so this apparition is a good one:
+// the comet well away from the sun in our sky after perihelion, with its tail seen broadside.
+let EL0 = 0;
+function earthAt(t, o){ const L = EL0 + 2*Math.PI*t/YEAR, w = 2*Math.PI/YEAR;
+  o[0] = Math.cos(L); o[1] = Math.sin(L); o[2] = 0; o[3] = -w*Math.sin(L); o[4] = w*Math.cos(L); o[5] = 0; return o; }
+(function(){
+  const c = new Float64Array(6), e = new Float64Array(6);
+  let best = -1e9, bl = 0;
+  for (let L = 0; L < 360; L += 2){
+    EL0 = L*DEG; let sc = 0;
+    for (let t = -2; t <= 28; t += 1.5){
+      cometAt(t, c); earthAt(t, e);
+      const dx = c[0] - e[0], dy = c[1] - e[1], dz = c[2] - e[2], D = Math.hypot(dx, dy, dz), rh = Math.hypot(c[0], c[1], c[2]);
+      const el = Math.acos(Math.max(-1, Math.min(1, -(dx*e[0] + dy*e[1] + dz*e[2])/D)));
+      const ph = Math.acos(Math.max(-1, Math.min(1, (-c[0]*-dx - c[1]*-dy - c[2]*-dz)/(rh*D))));
+      sc += Math.min(el/DEG, 36) + 14*Math.sin(ph) - (D < 0.35 ? 30 : 0) - 6*D;
+    }
+    if (sc > best){ best = sc; bl = L; }
+  }
+  EL0 = bl*DEG;
+})();
+
+// ---------------------------------------------------------------- the dust
+// Each grain leaves the nucleus with the comet's velocity plus a small push from the escaping gas,
+// and from then on feels only the sun: gravity, minus the pressure of sunlight on it. Both fall off
+// as 1/r^2, so a grain moves on a Kepler orbit around a sun whose mass is reduced by the factor
+// (1 - beta), where beta = radiation pressure / gravity ~ 0.57 / (density g/cm3 * radius um). Small
+// grains (large beta) fall behind and outward fastest; big ones stay near the comet's own orbit. The
+// tail is the fan these orbits make: grains of one size released at all times lie on a syndyne,
+// grains of all sizes released at one moment lie on a synchrone, and an outburst draws a synchrone
+// bright enough to see as a stria. The grains are integrated relative to the comet (only the
+// difference in the sun's pull acts on the offset), which keeps the slow, heavy ones accurate.
+const ND = 110000;
+const dX = new Float64Array(ND), dY = new Float64Array(ND), dZ = new Float64Array(ND);
+const dVX = new Float64Array(ND), dVY = new Float64Array(ND), dVZ = new Float64Array(ND);
+const dB = new Float32Array(ND), dT = new Float64Array(ND), dW = new Float32Array(ND);
+const dSX = new Float32Array(ND), dSY = new Float32Array(ND);
+let dN = 0, dHead = 0;
+// the CO+ ions are not dust: they are picked up by the solar wind, a few hundred km/s, and carried
+// almost straight away from the sun along the field lines that drape around the head. Their paths are
+// written down rather than integrated: they leave in folding rays and accelerate down the tail.
+const NI = 42000;
+const iOX = new Float64Array(NI), iOY = new Float64Array(NI), iOZ = new Float64Array(NI);
+const iAX = new Float32Array(NI), iAY = new Float32Array(NI), iAZ = new Float32Array(NI);
+const iEX = new Float32Array(NI), iEY = new Float32Array(NI), iEZ = new Float32Array(NI);
+const iTA = new Float32Array(NI), iPH = new Float32Array(NI), iK = new Float32Array(NI), iT = new Float64Array(NI), iRH = new Float32Array(NI);
+const iSX = new Float32Array(NI), iSY = new Float32Array(NI);
+let iN = 0, iHead = 0;
+const VI = 0.13, TAI = 0.3, LIFEI = 2.6;     // ion speed (AU/day, ~225 km/s), acceleration time, lifetime
+const VSW = 0.23;                            // solar wind, ~400 km/s
+
+// The nucleus turns every 13 hours about a fixed axis; two active areas on it throw jets while they
+// are in sunlight, which wind the inner coma into shells. Outbursts come at random.
+let spin = [0, 0, 1], sE1 = [1, 0, 0], sE2 = [0, 1, 0];
+const PROT = 0.54;
+const SRC = [{ lat: 38*DEG, lon: 0.3, f: 1.0 }, { lat: -22*DEG, lon: 2.6, f: 0.7 }];
+let bursts = [], discs = [];
+function setupNucleus(){
+  spin = [gauss(), gauss(), gauss()]; let n = Math.hypot(...spin); spin = spin.map(v => v/n);
+  let a = Math.abs(spin[0]) < 0.8 ? [1, 0, 0] : [0, 1, 0];
+  sE1 = cross(spin, a); n = Math.hypot(...sE1); sE1 = sE1.map(v => v/n); sE2 = cross(spin, sE1);
+  bursts = []; for (let t = TT0; t < TT1; t += -Math.log(1 - R())/0.22) bursts.push({ t, a: 2 + 7*R(), w: 0.05 + 0.12*R() });
+  discs = []; for (let t = -10; t < TT1; t += 2.5 + 5*R()) discs.push({ t, k: (R() < 0.5 ? -1 : 1)*(0.5 + R()) });
+}
+function cross(a, b){ return [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]]; }
+function burstAt(t){ let s = 1; for (const b of bursts){ const x = (t - b.t)/b.w; if (x > -4 && x < 4) s += b.a*Math.exp(-x*x); } return s; }
+function discGate(t){ let g = 1; for (const d of discs){ const x = (t - d.t)/0.07; if (x > -4 && x < 4) g -= 0.97*Math.exp(-x*x); } return Math.max(0, g); }
+function discKick(tb){ for (const d of discs){ const x = tb - d.t; if (x > -0.45 && x < 0) return d.k*(1 + x/0.45); } return 0; }
+
+const T_START = 2;
+const st = { t: T_START, speed: 1.0, hold: false, view: 1, dust: true, ion: true, exp: 1, D: 14.5, hide: false, Deff: null,
+  offAz: 0, offAlt: 0, zoom: 1, tfov: 2.2, oyaw: -0.6, otilt: 0.62, ozoom: 1 };
+const DLIST = [7, 10, 12, 14.5, 19];
+const C = new Float64Array(6), E = new Float64Array(6);
+let carryD = 0, carryI = 0;
+
+function emit(t, dt){
+  cometAt(t, C);
+  const rh = Math.hypot(C[0], C[1], C[2]);
+  const sx = -C[0]/rh, sy = -C[1]/rh, sz = -C[2]/rh;           // towards the sun
+  const act = Math.pow(0.32/rh, 2.5);
+  // dust
+  carryD += 1500*act*burstAt(t)*dt;
+  let n = Math.floor(carryD); carryD -= n;
+  const rot = 2*Math.PI*t/PROT;
+  const jets = SRC.map(s => { const c = Math.cos(s.lat), a = rot + s.lon;
+    const v = [c*(Math.cos(a)*sE1[0] + Math.sin(a)*sE2[0]) + Math.sin(s.lat)*spin[0],
+               c*(Math.cos(a)*sE1[1] + Math.sin(a)*sE2[1]) + Math.sin(s.lat)*spin[1],
+               c*(Math.cos(a)*sE1[2] + Math.sin(a)*sE2[2]) + Math.sin(s.lat)*spin[2]];
+    return { v, w: Math.max(0, v[0]*sx + v[1]*sy + v[2]*sz)*s.f }; });
+  const jw = jets[0].w + jets[1].w;
+  const vs = 0.00075/Math.sqrt(rh);
+  for (let k = 0; k < n; k++){
+    const i = dHead; dHead = (dHead + 1) % ND; if (dN < ND) dN++;
+    const beta = Math.exp(Math.log(0.0015) + R()*(Math.log(1.3) - Math.log(0.0015)));
+    let ux, uy, uz;
+    if (R() < 0.5 && jw > 0.05){
+      const j = R()*jw < jets[0].w ? jets[0] : jets[1];
+      ux = j.v[0] + 0.22*gauss(); uy = j.v[1] + 0.22*gauss(); uz = j.v[2] + 0.22*gauss();
+    } else {
+      ux = sx + gauss()*0.6; uy = sy + gauss()*0.6; uz = sz + gauss()*0.6;
+    }
+    const m = Math.hypot(ux, uy, uz) || 1, sp = vs*Math.sqrt(beta)*(0.55 + 0.9*R())/m, f = R()*dt;
+    dVX[i] = ux*sp; dVY[i] = uy*sp; dVZ[i] = uz*sp;
+    dX[i] = dVX[i]*f; dY[i] = dVY[i]*f; dZ[i] = dVZ[i]*f;
+    dB[i] = beta; dT[i] = t - f; dW[i] = Math.sqrt(beta);
+  }
+  // ions
+  carryI += 9000*Math.pow(0.32/rh, 2)*discGate(t)*dt;
+  n = Math.floor(carryI); carryI -= n;
+  if (n > 0){
+    // the tail axis is the direction of the solar wind as the moving comet feels it (aberration)
+    let ax = -sx*VSW - C[3], ay = -sy*VSW - C[4], az = -sz*VSW - C[5];
+    const am = Math.hypot(ax, ay, az); ax /= am; ay /= am; az /= am;
+    let r1 = cross([ax, ay, az], spin); let rm = Math.hypot(...r1); r1 = r1.map(v => v/rm);
+    const r2 = cross([ax, ay, az], r1);
+    for (let k = 0; k < n; k++){
+      const i = iHead; iHead = (iHead + 1) % NI; if (iN < NI) iN++;
+      const f = R()*dt;
+      iOX[i] = C[0] - C[3]*f; iOY[i] = C[1] - C[4]*f; iOZ[i] = C[2] - C[5]*f;
+      iAX[i] = ax; iAY[i] = ay; iAZ[i] = az;
+      const ray = Math.floor(R()*7), phi = ray*0.9 + 0.25*t + 0.15*gauss();
+      iEX[i] = Math.cos(phi)*r1[0] + Math.sin(phi)*r2[0];
+      iEY[i] = Math.cos(phi)*r1[1] + Math.sin(phi)*r2[1];
+      iEZ[i] = Math.cos(phi)*r1[2] + Math.sin(phi)*r2[2];
+      iTA[i] = Math.tan((3 + 30*Math.pow(R(), 1.6))*DEG);
+      iPH[i] = R()*6.283; iT[i] = t - f; iK[i] = discKick(t - f); iRH[i] = rh;
+    }
+  }
+}
+function stepDust(t, dt){
+  // offset from the comet; only the difference in the sun's pull acts on it
+  cometAt(t, C);
+  const cx = C[0], cy = C[1], cz = C[2], cr2 = cx*cx + cy*cy + cz*cz, fc = -MU/(cr2*Math.sqrt(cr2));
+  const acx = fc*cx, acy = fc*cy, acz = fc*cz;
+  for (let i = 0; i < dN; i++){
+    const x = cx + dX[i], y = cy + dY[i], z = cz + dZ[i];
+    const r2 = x*x + y*y + z*z, f = -MU*(1 - dB[i])/(r2*Math.sqrt(r2));
+    dVX[i] += (f*x - acx)*dt; dVY[i] += (f*y - acy)*dt; dVZ[i] += (f*z - acz)*dt;
+  }
+  for (let i = 0; i < dN; i++){ dX[i] += dVX[i]*dt; dY[i] += dVY[i]*dt; dZ[i] += dVZ[i]*dt; }
+}
+function advance(t, days){
+  const nsub = Math.max(1, Math.ceil(days/0.03)), dt = days/nsub;
+  for (let k = 0; k < nsub; k++){ emit(t, dt); stepDust(t, dt); t += dt; }
+  return t;
+}
+function restart(){
+  R = rng(20261210 + Math.floor(Math.random()*1e6));
+  setupNucleus();
+  dN = 0; dHead = 0; iN = 0; iHead = 0; carryD = 0; carryI = 0;
+  let t = -48;
+  while (t < T_START){ const h = Math.min(0.12, T_START - t); t = advance(t, h); }
+  st.t = T_START; cam.aim = null; Zs = null; st.Deff = null;
+}
+
+// ---------------------------------------------------------------- the stars
+// six thousand stars at random, magnitudes drawn so each fainter magnitude holds ~3x more, and a
+// band of faint ones along a great circle for the Milky Way
+const NS = 26000;
+const sDX = new Float32Array(NS), sDY = new Float32Array(NS), sDZ = new Float32Array(NS);
+const sF = new Float32Array(NS), sR = new Float32Array(NS), sG = new Float32Array(NS), sBl = new Float32Array(NS);
+(function(){
+  const r = rng(77), gp = [Math.cos(31*DEG)*Math.cos(266*DEG), Math.cos(31*DEG)*Math.sin(266*DEG), Math.sin(31*DEG)];
+  let g1 = cross(gp, [0, 0, 1]); let m = Math.hypot(...g1); g1 = g1.map(v => v/m); const g2 = cross(gp, g1);
+  for (let i = 0; i < NS; i++){
+    let x, y, z, mag;
+    if (i < 6000){
+      do { x = 2*r() - 1; y = 2*r() - 1; z = 2*r() - 1; m = x*x + y*y + z*z; } while (m > 1 || m < 1e-4);
+      m = Math.sqrt(m); x /= m; y /= m; z /= m;
+      mag = 7.4 + Math.log10(Math.max(1e-9, r()))/0.47;
+    } else {
+      const a = r()*2*Math.PI, bump = 0.5 + 0.5*Math.cos(a - 0.6);
+      const b = (r() + r() + r() - 1.5)*0.16*(0.6 + bump);
+      const ca = Math.cos(a), sa = Math.sin(a), cb = Math.cos(b), sb = Math.sin(b);
+      x = cb*(ca*g1[0] + sa*g2[0]) + sb*gp[0]; y = cb*(ca*g1[1] + sa*g2[1]) + sb*gp[1]; z = cb*(ca*g1[2] + sa*g2[2]) + sb*gp[2];
+      mag = 7.2 + 2.6*r() - 0.8*bump;
+    }
+    sDX[i] = x; sDY[i] = y; sDZ[i] = z; sF[i] = Math.pow(10, -0.4*mag);
+    const c = r(), T = c < 0.1 ? 0 : c < 0.75 ? 0.35*c : 0.5 + 0.5*r();   // 0 blue-white ... 1 orange
+    sR[i] = 0.78 + 0.32*T; sG[i] = 0.86 + 0.02*T; sBl[i] = 1.12 - 0.6*T;
+  }
+})();
+
+// ---------------------------------------------------------------- the picture
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const ov = document.getElementById('o'), octx = ov.getContext('2d');
+const buf = document.createElement('canvas'), bctx = buf.getContext('2d');
+let W = 0, H = 0, DPR = 1, RW = 0, RH = 0, aR, aG, aB, tR, tG, tB, img, bw, bh, bR, bG, bB, bT;
+let exR, exG, exB;
+function resize(){
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.floor(window.innerWidth*DPR); H = Math.floor(window.innerHeight*DPR);
+  cv.width = ov.width = W; cv.height = ov.height = H;
+  const s = Math.min(1, Math.sqrt(520000/(W*H)));
+  RW = Math.max(160, Math.floor(W*s)); RH = Math.max(100, Math.floor(H*s));
+  buf.width = RW; buf.height = RH; img = bctx.createImageData(RW, RH);
+  aR = new Float32Array(RW*RH); aG = new Float32Array(RW*RH); aB = new Float32Array(RW*RH);
+  tR = new Float32Array(RW*RH); tG = new Float32Array(RW*RH); tB = new Float32Array(RW*RH);
+  bw = Math.ceil(RW/4) + 2; bh = Math.ceil(RH/4) + 2;
+  bR = new Float32Array(bw*bh); bG = new Float32Array(bw*bh); bB = new Float32Array(bw*bh); bT = new Float32Array(bw*bh);
+  exR = new Float32Array(RH); exG = new Float32Array(RH); exB = new Float32Array(RH);
+  oR = new Float32Array(bw*bh); oG = new Float32Array(bw*bh); oB = new Float32Array(bw*bh);
+  rowR = new Float32Array(bw + 1); rowG = new Float32Array(bw + 1); rowB = new Float32Array(bw + 1);
+  skW = Math.ceil(RW/8) + 2; skH = Math.ceil(RH/8) + 2;
+  skR = new Float32Array(skW*skH); skG = new Float32Array(skW*skH); skB = new Float32Array(skW*skH);
+}
+let skW, skH, skR, skG, skB, oR, oG, oB, rowR, rowG, rowB;
+window.addEventListener('resize', resize);
+
+function splat(x, y, r, g, b){
+  const ix = Math.floor(x), iy = Math.floor(y);
+  if (ix < 0 || iy < 0 || ix >= RW - 1 || iy >= RH - 1) return;
+  const fx = x - ix, fy = y - iy, i = iy*RW + ix;
+  const w00 = (1 - fx)*(1 - fy), w10 = fx*(1 - fy), w01 = (1 - fx)*fy, w11 = fx*fy;
+  aR[i] += r*w00; aR[i + 1] += r*w10; aR[i + RW] += r*w01; aR[i + RW + 1] += r*w11;
+  aG[i] += g*w00; aG[i + 1] += g*w10; aG[i + RW] += g*w01; aG[i + RW + 1] += g*w11;
+  aB[i] += b*w00; aB[i + 1] += b*w10; aB[i + RW] += b*w01; aB[i + RW + 1] += b*w11;
+}
+function blur(a, t){
+  // [1 2 1]/4 both ways
+  for (let y = 0; y < RH; y++){ const o = y*RW; t[o] = a[o]; t[o + RW - 1] = a[o + RW - 1];
+    for (let x = 1; x < RW - 1; x++) t[o + x] = 0.25*a[o + x - 1] + 0.5*a[o + x] + 0.25*a[o + x + 1]; }
+  for (let x = 0; x < RW; x++){ a[x] = t[x]; a[(RH - 1)*RW + x] = t[(RH - 1)*RW + x]; }
+  for (let y = 1; y < RH - 1; y++){ const o = y*RW;
+    for (let x = 0; x < RW; x++) a[o + x] = 0.25*t[o + x - RW] + 0.5*t[o + x] + 0.25*t[o + x + RW]; }
+}
+// A coarse layer, a quarter of the resolution, holds three smooth things: the glow that spreads from
+// bright light in the eye and the lens, the sky, and the old dust far down the tail, where the grains
+// are too sparse to be drawn one pixel at a time.
+const BL = 0.022;
+function splatC(x, y, r, g, b){
+  x *= 0.25; y *= 0.25;
+  const ix = Math.floor(x), iy = Math.floor(y);
+  if (ix < 0 || iy < 0 || ix >= bw - 1 || iy >= bh - 1) return;
+  const fx = x - ix, fy = y - iy, i = iy*bw + ix, k = 1/(16*BL);
+  r *= k; g *= k; b *= k;
+  const w00 = (1 - fx)*(1 - fy), w10 = fx*(1 - fy), w01 = (1 - fx)*fy, w11 = fx*fy;
+  oR[i] += r*w00; oR[i + 1] += r*w10; oR[i + bw] += r*w01; oR[i + bw + 1] += r*w11;
+  oG[i] += g*w00; oG[i + 1] += g*w10; oG[i + bw] += g*w01; oG[i + bw + 1] += g*w11;
+  oB[i] += b*w00; oB[i + 1] += b*w10; oB[i + bw] += b*w01; oB[i + bw + 1] += b*w11;
+}
+function bloomPass(){
+  bR.set(oR); bG.set(oG); bB.set(oB);
+  for (let y = 0; y < RH; y++){ const by = (y >> 2)*bw, o = y*RW;
+    for (let x = 0; x < RW; x++){ const k = by + (x >> 2), i = o + x; bR[k] += aR[i]; bG[k] += aG[i]; bB[k] += aB[i]; } }
+  const passes = st.view === 3 ? 6 : 3;
+  for (const a of [bR, bG, bB]){
+    for (let pass = 0; pass < passes; pass++){
+      for (let y = 0; y < bh; y++){ const o = y*bw;
+        for (let x = 1; x < bw - 1; x++) bT[o + x] = 0.25*a[o + x - 1] + 0.5*a[o + x] + 0.25*a[o + x + 1];
+        bT[o] = 0.75*a[o] + 0.25*a[o + 1]; bT[o + bw - 1] = 0.75*a[o + bw - 1] + 0.25*a[o + bw - 2]; }
+      for (let x = 0; x < bw; x++){ a[x] = 0.75*bT[x] + 0.25*bT[x + bw]; const l = (bh - 1)*bw + x; a[l] = 0.75*bT[l] + 0.25*bT[l - bw]; }
+      for (let y = 1; y < bh - 1; y++){ const o = y*bw; for (let x = 0; x < bw; x++) a[o + x] = 0.25*bT[o + x - bw] + 0.5*bT[o + x] + 0.25*bT[o + x + bw]; }
+    }
+  }
+  for (let i = 0; i < bw*bh; i++){ bR[i] *= BL; bG[i] *= BL; bB[i] *= BL; }
+}
+
+// ---------------------------------------------------------------- the sky over the hills
+// Where the observer stands is set up so the sun is st.D degrees below the horizon and the ecliptic
+// leaves the horizon steeply; whether it is evening or morning, and which hemisphere, is chosen to
+// put the comet as high as it can be.
+let Zs = null, skyName = '';
+const cam = { F: [0, 0, 1], Rt: [1, 0, 0], U: [0, 1, 0], f: 1, S: [1, 0, 0], Sh: [1, 0, 0], Wh: [0, 1, 0], Z: [0, 0, 1], camAz: 0, camAlt: 0 };
+function dot(a, b){ return a[0]*b[0] + a[1]*b[1] + a[2]*b[2]; }
+function norm(a){ const m = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/m, a[1]/m, a[2]/m]; }
+function horizonFrame(headDir, fdt){
+  const S = [-E[0], -E[1], 0]; const Sn = norm(S);
+  const T = norm(cross([0, 0, 1], Sn)), N = [0, 0, 1], psi = 30*DEG;
+  // close to the sun the comet can only be caught in bright twilight, just after sunset
+  const el = Math.acos(Math.max(-1, Math.min(1, dot(Sn, headDir))))/DEG;
+  const want = Math.min(st.D, Math.max(2.5, el*0.55));
+  st.Deff = st.Deff == null ? want : st.Deff + (want - st.Deff)*Math.min(1, fdt*1.2);
+  const D = st.Deff*DEG;
+  let best = null, bestAlt = -9, names = ['evening, northern sky', 'evening, southern sky', 'morning, northern sky', 'morning, southern sky'];
+  let bi = 0;
+  [[1, 1], [1, -1], [-1, 1], [-1, -1]].forEach(([s, n], k) => {
+    const Z = [-Math.sin(D)*Sn[0] + Math.cos(D)*(s*Math.cos(psi)*T[0] + n*Math.sin(psi)*N[0]),
+               -Math.sin(D)*Sn[1] + Math.cos(D)*(s*Math.cos(psi)*T[1] + n*Math.sin(psi)*N[1]),
+               -Math.sin(D)*Sn[2] + Math.cos(D)*(s*Math.cos(psi)*T[2] + n*Math.sin(psi)*N[2])];
+    const a = dot(Z, headDir);
+    if (a > bestAlt + (Zs && dot(Z, Zs) > 0.999 ? 0 : 0.05)){ bestAlt = a; best = Z; bi = k; }
+  });
+  if (!Zs || dot(Zs, best) < 0) Zs = best;
+  else { const k = Math.min(1, fdt*0.8); Zs = norm([Zs[0] + (best[0] - Zs[0])*k, Zs[1] + (best[1] - Zs[1])*k, Zs[2] + (best[2] - Zs[2])*k]); }
+  skyName = names[bi];
+  cam.Z = Zs; cam.S = Sn;
+  const sz = dot(Sn, Zs); cam.Sh = norm([Sn[0] - sz*Zs[0], Sn[1] - sz*Zs[1], Sn[2] - sz*Zs[2]]);
+  cam.Wh = cross(Zs, cam.Sh);
+}
+function altAz(d){ const z = dot(d, cam.Z); return [Math.asin(Math.max(-1, Math.min(1, z))), Math.atan2(dot(d, cam.Wh), dot(d, cam.Sh))]; }
+function dirAltAz(alt, az){ const c = Math.cos(alt), s = Math.sin(alt), ca = Math.cos(az), sa = Math.sin(az);
+  return [c*(ca*cam.Sh[0] + sa*cam.Wh[0]) + s*cam.Z[0], c*(ca*cam.Sh[1] + sa*cam.Wh[1]) + s*cam.Z[1], c*(ca*cam.Sh[2] + sa*cam.Wh[2]) + s*cam.Z[2]]; }
+function setCamera(alt, az, hfov){
+  cam.camAlt = alt; cam.camAz = az;
+  cam.F = dirAltAz(alt, az); cam.Rt = norm(cross(cam.F, cam.Z)); cam.U = cross(cam.Rt, cam.F);
+  cam.f = (RW/2)/Math.tan(hfov/2);
+}
+// twilight: surface brightness in the same units as everything else (see KS below). The sky's
+// zenith brightness falls about a magnitude per degree as the sun sinks from 6 to 18 degrees, the
+// sky is brighter toward the horizon and much brighter, and orange, above where the sun went down.
+const KS = 3.2e-6;
+function skyAt(d, out){
+  const z = dot(d, cam.Z), alt = Math.asin(Math.max(-1, Math.min(1, z)))/DEG, a = Math.max(alt, 0) + 0.5;
+  const hx = dot(d, cam.Sh), hy = dot(d, cam.Wh), hm = Math.hypot(hx, hy) || 1, caz = hx/hm;
+  const D = st.Deff, zm = 21.6 - Math.max(0, 18.5 - D)*0.75;
+  const Z0 = Math.pow(10, -0.4*zm)*KS/2.35e-11;
+  const hor = 1 + 2.6*Math.exp(-a/11);
+  const gl = Math.max(0, 1 - D/19)*Math.pow(0.5 + 0.5*caz, 3)*Math.exp(-a/(5 + 6*Math.max(0, 1 - D/14)));
+  const glow = Z0*9*gl, base = Z0*hor;
+  const night = 0.00022*(1 + 1.8*Math.exp(-a/14));
+  // a town behind the hills, a hundred and thirty degrees round from where the sun set
+  const az = Math.atan2(hy, hx)/DEG, dz = ((az - 128 + 540) % 360) - 180, town = 0.0045*Math.exp(-a/5)*Math.exp(-dz*dz/700);
+  const hzn = Math.exp(-a/3);
+  out[0] = base*(0.30 + 0.25*hzn) + glow*1.0 + night*0.75 + town*1.0;
+  out[1] = base*(0.42 + 0.12*hzn) + glow*0.52 + night*0.85 + town*0.62;
+  out[2] = base*(0.95 - 0.35*hzn) + glow*0.22 + night*1.0 + town*0.35;
+}
+// the hills and the trees on them, as a function of azimuth (degrees)
+function hnoise(x, seed){ const i = Math.floor(x), f = x - i, u = f*f*(3 - 2*f);
+  const h = n => { let s = Math.sin(n*127.1 + seed*311.7)*43758.5453; return s - Math.floor(s); }; return h(i)*(1 - u) + h(i + 1)*u; }
+function landAt(az){
+  let h = 0.6 + 2.2*hnoise(az/22, 1) + 0.9*hnoise(az/6, 2) + 0.25*hnoise(az/1.7, 3) - 0.6;
+  const forest = hnoise(az/9, 4);
+  if (forest > 0.38){
+    const cell = 0.17, c0 = Math.floor(az/cell);
+    for (let c = c0 - 2; c <= c0 + 2; c++){
+      let s = Math.sin(c*91.7 + 3.1)*43758.5453; s -= Math.floor(s);
+      let s2 = Math.sin(c*47.3 + 8.7)*24634.6345; s2 -= Math.floor(s2);
+      const cx = (c + 0.5 + 0.6*(s - 0.5))*cell, ht = (0.25 + 0.75*s2)*0.85*Math.min(1, (forest - 0.38)*5), hw = ht*0.22 + 0.02;
+      const dd = Math.abs(az - cx); if (dd < hw){ const tv = ht*(1 - dd/hw) + 0.03*Math.sin(dd*300); if (h + tv > h) h = Math.max(h, h - 0.05 + tv + 0.05); }
+    }
+  }
+  return h;
+}
+// atmospheric extinction (Kasten & Young airmass, more in blue than in red)
+function airmass(altDeg){ if (altDeg < -1) return 40; const a = Math.max(altDeg, -0.9); return 1/(Math.sin(a*DEG) + 0.50572*Math.pow(a + 6.07995, -1.6364)); }
+
+// ---------------------------------------------------------------- one frame
+// Every grain is drawn as the light it sends us: sunlight falling on it (1/r^2), scattered toward us
+// by a phase function that is strongly forward-peaked (grains are bright when they lie between us and
+// the sun), spread over 1/Delta^2, and divided by the solid angle of a pixel so that what is stored is
+// surface brightness. Ions glow blue by fluorescence (CO+ comet-tail bands), also as 1/r^2.
+const HP = new Float64Array(6);
+function hg(g, c){ const q = 1 + g*g - 2*g*c; return (1 - g*g)/(q*Math.sqrt(q)); }
+let OLD0 = 1.5, OLD1 = 6;
+const KD = 3e-8, KI = 0.9e-8, KC = 1e-7;
+let tailVis = 15, headScreen = [0, 0, false], dustCen = [0, 0, 0], tailLen = 0, headAlt = 0, sunAlt = 0, fluxTot = 0;
+const sk = [0, 0, 0];
+const DITH = new Float32Array(4096); for (let i = 0; i < 4096; i++) DITH[i] = Math.random() - 0.5;
+
+function renderSky(fdt){
+  const t = st.t;
+  cometAt(t, C); earthAt(t, E);
+  const ex = C[0] - E[0], ey = C[1] - E[1], ez = C[2] - E[2], Dl = Math.hypot(ex, ey, ez);
+  const head = [ex/Dl, ey/Dl, ez/Dl];
+  horizonFrame(head, fdt);
+  const [ha, hz] = altAz(head); headAlt = ha;
+  // where to look: between the head and the middle of the dust tail
+  let aim, hfov;
+  if (st.view === 3){ aim = [ha + st.offAlt*st.tfov/60, hz + st.offAz*st.tfov/60]; hfov = st.tfov*DEG; }
+  else {
+    // frame the head, the tail and the horizon. The tail is taken to be as long as the angle from the
+    // head that holds 93% of the dust's light
+    const L = Math.min(75, Math.max(6, tailVis))*DEG;
+    const tipFrom = (cen) => { const ch = dot(cen, head), pd = norm([cen[0] - ch*head[0], cen[1] - ch*head[1], cen[2] - ch*head[2]]);
+      return altAz([Math.cos(L)*head[0] + Math.sin(L)*pd[0], Math.cos(L)*head[1] + Math.sin(L)*pd[1], Math.cos(L)*head[2] + Math.sin(L)*pd[2]]); };
+    // two guesses at where the tail goes: straight away from the sun (the ion tail), and toward the
+    // light-weighted centre of the dust
+    const rc = Math.hypot(C[0], C[1], C[2]);
+    const anti = norm([C[0]*(1 + 0.2/rc) - E[0], C[1]*(1 + 0.2/rc) - E[1], C[2]*(1 + 0.2/rc) - E[2]]);
+    const t1 = tipFrom(anti), t2 = dustCen[0] || dustCen[1] || dustCen[2] ? tipFrom(norm(dustCen)) : t1;
+    const unwrap = a => { let d = a - hz; if (d > Math.PI) d -= 2*Math.PI; if (d < -Math.PI) d += 2*Math.PI; return d; };
+    const d1 = unwrap(t1[1]), d2 = unwrap(t2[1]);
+    const ta = Math.max(t1[0], t2[0]);
+    const dzz = Math.abs(d1) > Math.abs(d2) ? d1 : d2;
+    const top = Math.max(ha, ta, 6*DEG) + 7*DEG;
+    const aspect = RW/RH;
+    let hf = Math.max(2*Math.atan(aspect*Math.tan((top + 3.5*DEG)/2)), Math.abs(dzz)*Math.cos(0.5*(ha + ta)) + 16*DEG, 38*DEG);
+    hf = Math.min(112*DEG, hf*st.zoom);
+    const az0 = hz + 0.5*dzz;
+    const vh = Math.atan(Math.tan(hf/2)/aspect);
+    const want = [vh - 3.5*DEG*Math.min(1, st.zoom) + st.offAlt, az0 + st.offAz, hf];
+    if (!cam.aim) cam.aim = want.slice();
+    const k = Math.min(1, fdt*1.2);
+    let da = want[1] - cam.aim[1]; if (da > Math.PI) da -= 2*Math.PI; if (da < -Math.PI) da += 2*Math.PI;
+    cam.aim[0] += (want[0] - cam.aim[0])*k; cam.aim[1] += da*k; cam.aim[2] += (want[2] - cam.aim[2])*k;
+    aim = cam.aim; hfov = cam.aim[2];
+  }
+  cam.hfov = hfov;
+  setCamera(aim[0], aim[1], hfov);
+  const F = cam.F, Rt = cam.Rt, U = cam.U, f = cam.f, cx = RW/2, cy = RH/2, Z = cam.Z;
+  const pixSA = f*f;
+  // extinction per row (no roll, so altitude is nearly a function of the row)
+  for (let y = 0; y < RH; y++){
+    const yn = (cy - y)/f, d = norm([F[0] + yn*U[0], F[1] + yn*U[1], F[2] + yn*U[2]]);
+    const alt = Math.asin(Math.max(-1, Math.min(1, dot(d, Z))))/DEG;
+    const X = airmass(alt), ok = alt > -1.2 ? 1 : 0;
+    exR[y] = ok*Math.exp(-0.11*X); exG[y] = ok*Math.exp(-0.19*X); exB[y] = ok*Math.exp(-0.34*X);
+  }
+  aR.fill(0); aG.fill(0); aB.fill(0); oR.fill(0); oG.fill(0); oB.fill(0);
+  // stars
+  const tw = performance.now()*0.001;
+  const sK = 3*KS*pixSA*(st.view === 3 ? 0.25 : 1);
+  for (let i = 0; i < NS; i++){
+    const dx = sDX[i], dy = sDY[i], dz = sDZ[i];
+    const zf = dx*F[0] + dy*F[1] + dz*F[2]; if (zf <= 0.2) continue;
+    const sx = cx + f*(dx*Rt[0] + dy*Rt[1] + dz*Rt[2])/zf, sy = cy - f*(dx*U[0] + dy*U[1] + dz*U[2])/zf;
+    if (sx < 0 || sy < 0 || sx >= RW - 1 || sy >= RH - 1) continue;
+    const row = sy | 0;
+    let fl = sF[i]*sK;
+    if (fl > 0.02){ const scint = 1 + (0.5 - exB[row]*0.4)*Math.sin(tw*(9 + (i % 13)) + i); fl *= scint; }
+    splat(sx, sy, fl*sR[i]*exR[row], fl*sG[i]*exG[row], fl*sBl[i]*exB[row]);
+  }
+  // dust (through the telescope the grains are sparse much sooner, so they are drawn soft sooner)
+  const o0 = st.view === 3 ? 0.08 : OLD0, o1 = st.view === 3 ? 0.5 : OLD1;
+  let cxs = 0, cys = 0, czs = 0; fluxTot = 0;
+  const hist = new Float32Array(240);
+  if (st.dust){
+    for (let i = 0; i < dN; i++){
+      const px = C[0] + dX[i], py = C[1] + dY[i], pz = C[2] + dZ[i];
+      const rx = px - E[0], ry = py - E[1], rz = pz - E[2];
+      const r2 = px*px + py*py + pz*pz, D2 = rx*rx + ry*ry + rz*rz, rr = Math.sqrt(r2), DD = Math.sqrt(D2);
+      // scattering angle: between sunlight's direction (p/r) and the direction to us (-(r)/Delta)
+      const cs = -(px*rx + py*ry + pz*rz)/(rr*DD);
+      const ph = 0.82*hg(0.25, cs) + 0.18*hg(0.88, cs);
+      const age = t - dT[i];
+      const fl = dW[i]*ph/(r2*D2)*Math.min(1, age*40 + 0.05);
+      const ux = rx/DD, uy = ry/DD, uz = rz/DD;
+      cxs += ux*fl; cys += uy*fl; czs += uz*fl; fluxTot += fl;
+      const dh = ux*head[0] + uy*head[1] + uz*head[2], ang = Math.sqrt(Math.max(0, 2*(1 - dh)))*(1 + (1 - dh)/6)/DEG;
+      const hb = Math.min(239, (ang*4) | 0); hist[hb] += fl;
+      const zf = ux*F[0] + uy*F[1] + uz*F[2]; if (zf <= 0.05){ dSX[i] = -1e5; continue; }
+      const sx = cx + f*(ux*Rt[0] + uy*Rt[1] + uz*Rt[2])/zf, sy = cy - f*(ux*U[0] + uy*U[1] + uz*U[2])/zf;
+      dSX[i] = sx; dSY[i] = sy;
+      if (sx < 0 || sy < 0 || sx >= RW - 1 || sy >= RH - 1) continue;
+      const row = sy | 0, v = fl*KD*pixSA, b = dB[i];
+      // big grains a little redder than the sunlight, the finest a little bluer
+      const cr = v*(1.0 - 0.06*b)*exR[row], cg = v*(0.86 + 0.03*b)*exG[row], cb = v*(0.66 + 0.2*b)*exB[row];
+      // young grains are dense and drawn sharp, old ones are sparse and drawn soft
+      const q = age < o0 ? 0 : age > o1 ? 1 : (age - o0)/(o1 - o0);
+      if (q < 1) splat(sx, sy, cr*(1 - q), cg*(1 - q), cb*(1 - q));
+      if (q > 0) splatC(sx, sy, cr*q, cg*q, cb*q);
+    }
+  }
+  dustCen = [cxs, cys, czs];
+  let acc = 0, tailVis2 = 0; tailLen = 0;
+  for (let k = 0; k < 240; k++){ acc += hist[k];
+    if (!tailVis2 && acc > 0.93*fluxTot) tailVis2 = (k + 1)/4;
+    if (acc > 0.985*fluxTot){ tailLen = (k + 1)/4; break; } }
+  if (fluxTot > 0) tailVis = tailVis*0.95 + 0.05*tailVis2;
+  // ions
+  if (st.ion){
+    for (let i = 0; i < iN; i++){
+      const age = t - iT[i]; if (age < 0 || age > LIFEI){ iSX[i] = -1e5; continue; }
+      const s = VI*(age - TAI*(1 - Math.exp(-age/TAI)));
+      const lat = s*iTA[i]*Math.exp(-age/0.35);
+      const ax = iAX[i], ay = iAY[i], az = iAZ[i], exx = iEX[i], exy = iEY[i], exz = iEZ[i];
+      const fx = ay*exz - az*exy, fy = az*exx - ax*exz, fz = ax*exy - ay*exx;
+      const wav = 0.05*s*Math.sin(s*70 - t*4 + iPH[i]*0.3) + 0.09*iK[i]*s*Math.min(1, age*2);
+      const px = iOX[i] + s*ax + lat*exx + wav*fx, py = iOY[i] + s*ay + lat*exy + wav*fy, pz = iOZ[i] + s*az + lat*exz + wav*fz;
+      const rx = px - E[0], ry = py - E[1], rz = pz - E[2], D2 = rx*rx + ry*ry + rz*rz, DD = Math.sqrt(D2);
+      const ux = rx/DD, uy = ry/DD, uz = rz/DD;
+      const zf = ux*F[0] + uy*F[1] + uz*F[2]; if (zf <= 0.05){ iSX[i] = -1e5; continue; }
+      const sx = cx + f*(ux*Rt[0] + uy*Rt[1] + uz*Rt[2])/zf, sy = cy - f*(ux*U[0] + uy*U[1] + uz*U[2])/zf;
+      iSX[i] = sx; iSY[i] = sy;
+      if (sx < 0 || sy < 0 || sx >= RW - 1 || sy >= RH - 1) continue;
+      const rh2 = iRH[i]*iRH[i], row = sy | 0;
+      const v = KI*pixSA*Math.exp(-age/1.3)*Math.min(1, age*6)/(rh2*D2);
+      if (st.view === 3 && age > 0.1) splatC(sx, sy, v*0.30*exR[row], v*0.62*exG[row], v*1.25*exB[row]);
+      else splat(sx, sy, v*0.30*exR[row], v*0.62*exG[row], v*1.25*exB[row]);
+    }
+  }
+  // the head: the coma's gas (C2 and CN, green) in a 1/rho profile out to its scale length, which
+  // grows as r^2 because the molecules last longer farther from the sun
+  {
+    const zf = dot(head, F);
+    if (zf > 0.05){
+      const sx = cx + f*dot(head, Rt)/zf, sy = cy - f*dot(head, U)/zf;
+      headScreen = [sx, sy, true];
+      const rh = Math.hypot(C[0], C[1], C[2]);
+      const Lkm = 1.2e5*rh*rh, Lpx = Math.max(0.6, (Lkm/1.496e8)/Dl*f);
+      const Q = KC*pixSA*Math.pow(0.32/rh, 2.2)*burstAt(t)/(rh*rh*Dl*Dl);
+      const row = Math.max(0, Math.min(RH - 1, sy | 0));
+      const rad = Math.min(90, Math.ceil(Lpx*2.5) + 2), norm2 = 1/(2*Math.PI*(Lpx + 0.5));
+      for (let y = Math.max(0, (sy - rad) | 0); y <= Math.min(RH - 1, (sy + rad) | 0); y++){
+        for (let x = Math.max(0, (sx - rad) | 0); x <= Math.min(RW - 1, (sx + rad) | 0); x++){
+          const rho = Math.hypot(x + 0.5 - sx, y + 0.5 - sy);
+          const v = Q*norm2*Math.exp(-rho/Lpx)/(rho + 0.6);
+          const i = y*RW + x;
+          aR[i] += v*0.55*exR[row]; aG[i] += v*1.0*exG[row]; aB[i] += v*0.62*exB[row];
+        }
+      }
+    } else headScreen = [0, 0, false];
+  }
+  composite(true);
+}
+
+const SQ = new Float32Array(4097); for (let i = 0; i <= 4096; i++) SQ[i] = 255*Math.sqrt(i/4096);
+function composite(withSky){
+  blur(aR, tR); blur(aG, tG); blur(aB, tB);
+  bloomPass();
+  if (withSky){
+    // the sky on an even coarser grid, added into the coarse layer
+    const F = cam.F, Rt = cam.Rt, U = cam.U, f = cam.f, cx = RW/2, cy = RH/2;
+    for (let j = 0; j < skH; j++) for (let i = 0; i < skW; i++){
+      const xn = (i*8 - cx)/f, yn = (cy - j*8)/f;
+      const d = norm([F[0] + xn*Rt[0] + yn*U[0], F[1] + xn*Rt[1] + yn*U[1], F[2] + xn*Rt[2] + yn*U[2]]);
+      skyAt(d, sk); const k = j*skW + i; skR[k] = sk[0]; skG[k] = sk[1]; skB[k] = sk[2];
+    }
+    for (let j = 0; j < bh; j++){
+      const gy = j*0.5, jj = Math.min(skH - 2, gy | 0), fy = gy - jj;
+      for (let i = 0; i < bw; i++){
+        const gx = i*0.5, ii = Math.min(skW - 2, gx | 0), fx = gx - ii, k = jj*skW + ii, o = j*bw + i;
+        const s00 = (1 - fx)*(1 - fy), s10 = fx*(1 - fy), s01 = (1 - fx)*fy, s11 = fx*fy;
+        bR[o] += skR[k]*s00 + skR[k + 1]*s10 + skR[k + skW]*s01 + skR[k + skW + 1]*s11;
+        bG[o] += skG[k]*s00 + skG[k + 1]*s10 + skG[k + skW]*s01 + skG[k + skW + 1]*s11;
+        bB[o] += skB[k]*s00 + skB[k + 1]*s10 + skB[k + skW]*s01 + skB[k + skW + 1]*s11;
+      }
+    }
+  }
+  const data = img.data, ex = st.exp*(st.view === 3 ? 0.12 : 1);
+  for (let y = 0; y < RH; y++){
+    const by = y*0.25, bj = Math.min(bh - 2, by | 0), fy = by - bj, o0 = bj*bw, o1 = o0 + bw;
+    for (let i = 0; i < bw; i++){
+      rowR[i] = bR[o0 + i] + (bR[o1 + i] - bR[o0 + i])*fy;
+      rowG[i] = bG[o0 + i] + (bG[o1 + i] - bG[o0 + i])*fy;
+      rowB[i] = bB[o0 + i] + (bB[o1 + i] - bB[o0 + i])*fy;
+    }
+    for (let x = 0; x < RW; x++){
+      const i = y*RW + x, bi = x >> 2, fx = (x & 3)*0.25;
+      let r = aR[i] + rowR[bi] + (rowR[bi + 1] - rowR[bi])*fx;
+      let g = aG[i] + rowG[bi] + (rowG[bi + 1] - rowG[bi])*fx;
+      let b = aB[i] + rowB[bi] + (rowB[bi + 1] - rowB[bi])*fx;
+      // a soft shoulder that keeps colour as it saturates
+      const l = (0.3*r + 0.55*g + 0.15*b)*ex, sc = ex/(1 + l);
+      r *= sc; g *= sc; b *= sc;
+      const o = i*4, dz = DITH[(x & 63) | ((y & 63) << 6)];
+      data[o] = SQ[r >= 1 ? 4096 : (r*4096) | 0] + dz;
+      data[o + 1] = SQ[g >= 1 ? 4096 : (g*4096) | 0] + dz;
+      data[o + 2] = SQ[b >= 1 ? 4096 : (b*4096) | 0] + dz;
+      data[o + 3] = 255;
+    }
+  }
+  bctx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true;
+  ctx.drawImage(buf, 0, 0, W, H);
+}
+
+function drawLand(){
+  octx.clearRect(0, 0, W, H);
+  if (st.view !== 1) return;
+  const s = W/RW, F = cam.F, Rt = cam.Rt, U = cam.U, f = cam.f*s, cx = W/2, cy = H/2;
+  const hf = cam.hfov/2*1.25 + 0.1, n = Math.min(4000, Math.ceil(cam.hfov/DEG/0.03));
+  const az0 = cam.camAz;
+  const pts = [];
+  for (let k = 0; k <= n; k++){
+    const daz = -hf + 2*hf*k/n, az = az0 + daz;
+    const h = landAt(az/DEG)*DEG;
+    const d = dirAltAz(h, az), zf = dot(d, F); if (zf <= 0.01) continue;
+    pts.push([cx + f*dot(d, Rt)/zf, cy - f*dot(d, U)/zf]);
+  }
+  if (pts.length < 2) return;
+  pts.sort((a, b) => a[0] - b[0]);
+  // the land is lit only by the sky: very dark, a little bluer than black
+  const L = Math.min(1, Math.pow(10, -0.4*(Math.max(0, st.Deff - 4)*0.9)));
+  const g = octx.createLinearGradient(0, Math.min(...pts.map(p => p[1])), 0, H);
+  g.addColorStop(0, `rgb(${(4 + 18*L)|0},${(5 + 18*L)|0},${(9 + 22*L)|0})`);
+  g.addColorStop(1, 'rgb(1,1,3)');
+  octx.fillStyle = g;
+  octx.beginPath(); octx.moveTo(pts[0][0], H + 10);
+  for (const p of pts) octx.lineTo(p[0], p[1]);
+  octx.lineTo(pts[pts.length - 1][0], H + 10); octx.closePath(); octx.fill();
+  // a few lit windows in the town's direction
+  const r = rng(5);
+  for (let k = 0; k < 14; k++){
+    const azd = 124 + 10*r(), alt = landAt(azd)*DEG - (0.15 + 0.4*r())*DEG;
+    const d = dirAltAz(alt, azd*DEG), zf = dot(d, F); if (zf <= 0.05) continue;
+    const x = cx + f*dot(d, Rt)/zf, y = cy - f*dot(d, U)/zf;
+    if (x < -5 || x > W + 5 || y < -5 || y > H + 5) continue;
+    octx.fillStyle = `rgba(255,${190 + (r()*40)|0},120,${0.5 + 0.4*r()})`;
+    octx.fillRect(x, y, Math.max(1, 0.8*DPR), Math.max(1, 0.8*DPR));
+  }
+  // where the sun is, under the hills
+  const ds = dirAltAz(0.4*DEG, 0), zs = dot(ds, F);
+  if (zs > 0.05){
+    const x = cx + f*dot(ds, Rt)/zs, y = cy - f*dot(ds, U)/zs;
+    if (x > 30 && x < W - 30 && y < H - 30){
+      octx.fillStyle = 'rgba(255,214,170,0.55)'; octx.font = `${11*DPR}px Courier New, monospace`; octx.textAlign = 'center';
+      octx.fillText(`sun ${st.Deff.toFixed(0)}° below`, x, Math.min(H - (W < 700*DPR ? 120 : 64)*DPR, y + 26*DPR));
+    }
+  }
+}
+
+// ---------------------------------------------------------------- view 2: from above
+function renderOrbit(){
+  const t = st.t;
+  cometAt(t, C); earthAt(t, E);
+  aR.fill(0); aG.fill(0); aB.fill(0); oR.fill(0); oG.fill(0); oB.fill(0);
+  const cy0 = Math.cos(st.oyaw), sy0 = Math.sin(st.oyaw), ct = Math.cos(st.otilt), stl = Math.sin(st.otilt);
+  const sc = Math.min(RW, RH)*0.36*st.ozoom, cx = RW/2, cy = RH/2;
+  const P = (x, y, z) => { const x1 = x*cy0 - y*sy0, y1 = x*sy0 + y*cy0; return [cx + x1*sc, cy - (y1*ct - z*stl)*sc]; };
+  // faint background stars
+  const r = rng(9);
+  for (let k = 0; k < 700; k++){ const v = Math.pow(r(), 8)*0.12 + 0.002; splat(r()*RW, r()*RH, v*0.9, v*0.92, v); }
+  const KO = 0.0007;
+  if (st.dust) for (let i = 0; i < dN; i++){
+    const px = C[0] + dX[i], py = C[1] + dY[i], pz = C[2] + dZ[i], r2 = px*px + py*py + pz*pz;
+    const [sx, sy] = P(px, py, pz); dSX[i] = sx; dSY[i] = sy;
+    const v = KO*dW[i]/r2*Math.min(1, (t - dT[i])*40 + 0.05), b = dB[i];
+    splat(sx, sy, v*(1 - 0.06*b), v*(0.86 + 0.03*b), v*(0.66 + 0.2*b));
+  }
+  if (st.ion) for (let i = 0; i < iN; i++){
+    const age = t - iT[i]; if (age < 0 || age > LIFEI){ iSX[i] = -1e5; continue; }
+    const s = VI*(age - TAI*(1 - Math.exp(-age/TAI))), lat = s*iTA[i]*Math.exp(-age/0.35);
+    const px = iOX[i] + s*iAX[i] + lat*iEX[i], py = iOY[i] + s*iAY[i] + lat*iEY[i], pz = iOZ[i] + s*iAZ[i] + lat*iEZ[i];
+    const [sx, sy] = P(px, py, pz); iSX[i] = sx; iSY[i] = sy;
+    const v = 0.00011*Math.exp(-age/1.3)/(iRH[i]*iRH[i]);
+    splat(sx, sy, v*0.3, v*0.62, v*1.25);
+  }
+  // the sun
+  const [sx, sy] = P(0, 0, 0);
+  for (let y = Math.max(0, (sy - 60) | 0); y < Math.min(RH, (sy + 60) | 0); y++) for (let x = Math.max(0, (sx - 60) | 0); x < Math.min(RW, (sx + 60) | 0); x++){
+    const d = Math.hypot(x - sx, y - sy), e = Math.max(0, 1 - d/60), v = (6/(1 + d*d*0.5) + 0.06*Math.exp(-d/18))*e*e; const i = y*RW + x; aR[i] += v; aG[i] += v*0.85; aB[i] += v*0.6;
+  }
+  const [hx, hy] = P(C[0], C[1], C[2]); splat(hx, hy, 3, 3.2, 2.6);
+  headScreen = [hx, hy, true];
+  composite(false);
+  // the orbits and the line of sight
+  octx.clearRect(0, 0, W, H);
+  const s = W/RW, Q = (x, y, z) => { const p = P(x, y, z); return [p[0]*s, p[1]*s]; };
+  octx.lineWidth = DPR;
+  octx.strokeStyle = 'rgba(120,170,255,0.35)'; octx.beginPath();
+  for (let k = 0; k <= 200; k++){ const a = 2*Math.PI*k/200, p = Q(Math.cos(a), Math.sin(a), 0); k ? octx.lineTo(p[0], p[1]) : octx.moveTo(p[0], p[1]); }
+  octx.stroke();
+  octx.strokeStyle = 'rgba(255,220,180,0.28)'; octx.setLineDash([3*DPR, 4*DPR]); octx.beginPath();
+  for (let k = 0; k < NT; k += 10){ const p = Q(tab[k*6], tab[k*6 + 1], tab[k*6 + 2]); k ? octx.lineTo(p[0], p[1]) : octx.moveTo(p[0], p[1]); }
+  octx.stroke();
+  const pe = Q(E[0], E[1], E[2]), pc = Q(C[0], C[1], C[2]);
+  octx.strokeStyle = 'rgba(200,220,255,0.25)'; octx.beginPath(); octx.moveTo(pe[0], pe[1]); octx.lineTo(pc[0], pc[1]); octx.stroke();
+  octx.setLineDash([]);
+  // the plane of the earth's orbit, seen as a disc: a few spokes from the sun
+  octx.fillStyle = 'rgb(110,170,255)'; octx.beginPath(); octx.arc(pe[0], pe[1], 3.2*DPR, 0, 7); octx.fill();
+  octx.fillStyle = 'rgba(230,236,245,0.75)'; octx.font = `${11*DPR}px Courier New, monospace`; octx.textAlign = 'left';
+  octx.fillText('earth', pe[0] + 8*DPR, pe[1] + 4*DPR);
+  const ps = Q(0, 0, 0); octx.fillText('sun', ps[0] + 10*DPR, ps[1] - 8*DPR);
+  octx.fillText('comet', pc[0] + 10*DPR, pc[1] + 14*DPR);
+  // the perihelion
+  const pp = Q(...toEcl(QP, 0)); octx.fillStyle = 'rgba(255,220,180,0.6)'; octx.beginPath(); octx.arc(pp[0], pp[1], 2*DPR, 0, 7); octx.fill();
+  octx.fillStyle = 'rgba(255,220,180,0.5)'; octx.fillText('perihelion', pp[0] + 6*DPR, pp[1] - 6*DPR);
+}
+
+// ---------------------------------------------------------------- interaction
+let drag = null, mouse = null;
+ov.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY, az: st.offAz, alt: st.offAlt, yaw: st.oyaw, tilt: st.otilt }; ov.setPointerCapture(e.pointerId); ov.style.cursor = 'grabbing'; });
+ov.addEventListener('pointermove', e => {
+  mouse = [e.clientX*DPR, e.clientY*DPR];
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+  if (st.view === 2){ st.oyaw = drag.yaw + dx*0.006; st.otilt = Math.max(0, Math.min(1.55, drag.tilt - dy*0.006)); }
+  else { const k = (cam.hfov || 1)/window.innerWidth; st.offAz = drag.az + dx*k; st.offAlt = Math.max(-0.5, Math.min(1.3, drag.alt + dy*k)); }
+});
+const up = () => { drag = null; ov.style.cursor = 'grab'; };
+ov.addEventListener('pointerup', up); ov.addEventListener('pointercancel', up);
+ov.addEventListener('pointerleave', () => { mouse = null; });
+ov.addEventListener('dblclick', () => { st.offAz = 0; st.offAlt = 0; st.zoom = 1; st.tfov = 2.2; st.ozoom = 1; });
+ov.addEventListener('wheel', e => { e.preventDefault(); const k = Math.exp(e.deltaY*0.0012);
+  if (st.view === 1) st.zoom = Math.max(0.08, Math.min(1.8, st.zoom*k));
+  else if (st.view === 3) st.tfov = Math.max(0.15, Math.min(12, st.tfov*k));
+  else st.ozoom = Math.max(0.4, Math.min(12, st.ozoom/k)); }, { passive: false });
+window.addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === ' '){ st.hold = !st.hold; e.preventDefault(); }
+  else if (k === '1' || k === '2' || k === '3'){ st.view = +k; }
+  else if (k === 'arrowright'){ st.speed = Math.min(12, st.speed*1.6); }
+  else if (k === 'arrowleft'){ st.speed = Math.max(0.05, st.speed/1.6); }
+  else if (k === 't'){ const i = DLIST.indexOf(st.D); st.D = DLIST[(i + 1) % DLIST.length]; }
+  else if (k === 'd'){ st.dust = !st.dust; }
+  else if (k === 'i'){ st.ion = !st.ion; }
+  else if (k === 'e'){ const L = [1, 2, 4, 0.5]; st.exp = L[(L.indexOf(st.exp) + 1) % L.length]; }
+  else if (k === 'r'){ restart(); }
+  else if (k === 'h'){ st.hide = !st.hide; for (const id of ['hud', 'hint']) document.getElementById(id).style.display = st.hide ? 'none' : ''; }
+});
+
+// ---------------------------------------------------------------- the words
+const $ = id => document.getElementById(id);
+function fmt(x, n){ return x.toFixed(n); }
+function probe(){
+  if (!mouse) return '';
+  const s = RW/W, mx = mouse[0]*s, my = mouse[1]*s;
+  if (headScreen[2] && Math.hypot(mx - headScreen[0], my - headScreen[1]) < 5) {
+    const rh = Math.hypot(C[0], C[1], C[2]);
+    return `the head: a nucleus a few km across, turning every ${fmt(PROT*24, 0)} h, inside a coma of C2 and CN gas ${fmt(1.2e5*rh*rh/1000, 0)} thousand km across`;
+  }
+  let best = 49, bi = -1, bk = 0;
+  if (st.dust) for (let i = 0; i < dN; i++){ const dx = dSX[i] - mx, dy = dSY[i] - my, d = dx*dx + dy*dy; if (d < best){ best = d; bi = i; bk = 0; } }
+  if (st.ion) for (let i = 0; i < iN; i++){ const dx = iSX[i] - mx, dy = iSY[i] - my, d = dx*dx + dy*dy; if (d < best*0.6){ best = d/0.6; bi = i; bk = 1; } }
+  if (bi < 0) return '';
+  if (bk === 0){
+    const b = dB[bi], age = st.t - dT[bi], a = 0.57/b;
+    const size = a < 1 ? `${fmt(a*1000, 0)} nm` : a < 1000 ? `${fmt(a, a < 10 ? 1 : 0)} µm` : `${fmt(a/1000, 1)} mm`;
+    const what = b > 1 ? 'pushed away from the sun harder than it is pulled' : b > 0.3 ? 'falls behind fast' : b < 0.01 ? 'stays near the comet’s own orbit' : 'drifts back along the tail';
+    return `a grain of dust ~${size} across, beta ${fmt(b, b < 0.01 ? 4 : 3)}, released ${fmt(age, 1)} days ago: ${what}`;
+  }
+  const age = st.t - iT[bi];
+  return `a CO+ ion, picked up by the solar wind ${fmt(age*24, 0)} h ago, now moving ~${fmt((VI*(1 - Math.exp(-age/TAI)))*1731, 0)} km/s down the tail`;
+}
+function hud(){
+  cometAt(st.t, C); earthAt(st.t, E);
+  const rh = Math.hypot(C[0], C[1], C[2]), dx = C[0] - E[0], dy = C[1] - E[1], dz = C[2] - E[2], Dl = Math.hypot(dx, dy, dz);
+  const el = Math.acos(-(dx*E[0] + dy*E[1] + dz*E[2])/Dl)/DEG;
+  const ph = Math.acos((C[0]*dx + C[1]*dy + C[2]*dz)/(rh*Dl))/DEG;
+  const mag = 4.6 + 5*Math.log10(Dl) + 10*Math.log10(rh) - 2.5*Math.log10(Math.max(1, (0.82*hg(0.25, -Math.cos(ph*DEG)) + 0.18*hg(0.88, -Math.cos(ph*DEG)))/0.8));
+  const tt = st.t, when = tt < 0 ? `${fmt(-tt, 1)} days before perihelion` : `${fmt(tt, 1)} days after perihelion`;
+  $('l1').textContent = `${when} · ${fmt(rh, 2)} AU from the sun, ${fmt(Dl, 2)} AU from us · ${fmt(el, 0)}° from the sun in the sky · magnitude ~${fmt(mag, 1)}`;
+  if (st.view === 1){
+    const ha = headAlt/DEG;
+    $('l2').textContent = ha > 0 ? `${skyName}, sun ${fmt(st.Deff, 0)}° below the horizon · head ${fmt(ha, 0)}° up · dust tail ~${fmt(tailLen, 0)}° long · phase angle ${fmt(ph, 0)}°`
+      : `the comet is below the horizon this ${skyName.split(',')[0]}: too close to the sun in the sky`;
+  } else if (st.view === 2){
+    $('l2').textContent = `from above the solar system: the earth's orbit in blue, the comet's in dashes, the line of sight from us to the head`;
+  } else {
+    $('l2').textContent = `through a telescope, ${fmt(st.tfov, 1)}° field: the coma, the dust thrown sunward and swept back, the ion rays folding in behind`;
+  }
+  $('l3').textContent = `${dN.toLocaleString()} grains and ${Math.min(iN, NI).toLocaleString()} ions in flight · ${fmt(st.speed, st.speed < 1 ? 2 : 1)} days a second${st.hold ? ' · held' : ''}${st.dust ? '' : ' · dust hidden'}${st.ion ? '' : ' · ions hidden'}${st.exp !== 1 ? ` · exposure x${st.exp}` : ''}`;
+  $('probe').textContent = probe();
+}
+
+// ---------------------------------------------------------------- run
+resize(); restart();
+let last = performance.now(), hudT = 1;
+function frame(now){
+  const fdt = Math.min(0.05, (now - last)/1000); last = now;
+  if (!st.hold){
+    st.t = advance(st.t, st.speed*fdt);
+    if (st.t > 48) restart();
+  }
+  if (st.view === 2) renderOrbit(); else { renderSky(fdt); drawLand(); }
+  hudT += fdt; if (hudT > 0.25){ hudT = 0; hud(); }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
