@@ -1,0 +1,742 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Every Sunset</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; height:100%; width:100%; }
+  canvas { display:block; position:fixed; inset:0; width:100%; height:100%; }
+  canvas#o { cursor:grab; touch-action:none; }
+  #hud { position:fixed; top:14px; left:16px; color:#ece4da; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.85);
+    pointer-events:none; user-select:none; max-width:min(680px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #probe { opacity:.86; }
+  #cap { opacity:.7; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#ece4da; opacity:.6; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #busy { position:fixed; left:50%; top:50%; transform:translate(-50%,-50%); color:#ece4da; opacity:.7;
+    font-family:'Courier New', monospace; font-size:12.5px; pointer-events:none; text-shadow:0 0 6px #000; }
+  @media (max-width:640px){ #hud{ font-size:11px; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="o"></canvas>
+<div id="hud"><b>Every Sunset</b><br><span id="cap"></span><br><span id="l1"></span><br><span id="l2"></span><br><span id="l3"></span><br><span id="probe"></span></div>
+<div id="busy"></div>
+<div id="hint">1 &mdash; the moon&nbsp;&nbsp;|&nbsp;&nbsp;2 &mdash; the shadow&nbsp;&nbsp;|&nbsp;&nbsp;3 &mdash; the earth from the moon&nbsp;&nbsp;|&nbsp;&nbsp;drag &mdash; pan&nbsp;&nbsp;|&nbsp;&nbsp;wheel &mdash; zoom&nbsp;&nbsp;|&nbsp;&nbsp;&larr; &rarr; &mdash; slower / faster&nbsp;&nbsp;|&nbsp;&nbsp;C &mdash; clouds&nbsp;&nbsp;|&nbsp;&nbsp;V &mdash; volcano&nbsp;&nbsp;|&nbsp;&nbsp;O &mdash; ozone&nbsp;&nbsp;|&nbsp;&nbsp;E &mdash; exposure&nbsp;&nbsp;|&nbsp;&nbsp;R &mdash; another eclipse&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; hold</div>
+<script>
+(function(){
+"use strict";
+// Every sunset. A total eclipse of the moon. The moon goes into the earth's shadow and does not go
+// out: it turns the colour of copper, because the only sunlight still reaching it has come the long
+// way, grazing through the earth's atmosphere, bent inward by refraction, reddened by the same air
+// that reddens a sunset. Standing on the moon you would see the earth as a black disc ringed with
+// fire: every sunrise and every sunset on the planet at once. That ring is what lights the moon,
+// and it is what is computed here.
+//
+// Geometry. The shadow axis points from the sun through the earth's centre. Angles are in radians as
+// seen from the earth's centre; a point P on the moon at distance L sits at angular offset rho from
+// the axis. A ray leaving P toward the sun that passes the earth's limb at azimuth phi and tangent
+// height h is bent toward the earth by delta(h); afterwards its direction (relative to the axis) is
+//     s' = f(h) u - rho,    u = (cos phi, sin phi),    f(h) = (R + h)/L - delta(h),
+// and it carries sunlight if s' lands on the sun's disc. Radiance is conserved through refraction,
+// so the light at P is the integral, over every bit of the limb ring, of the solar surface brightness
+// at s' (with limb darkening) times the atmosphere's transmission T(h, lambda), times the solid angle
+// that bit of ring subtends at P. Above 60 km the air does nothing and the sun is either in sight
+// or behind the earth.
+const DEG = Math.PI/180;
+const RE = 6371, HTOP = 60, DH = 0.25, NH = Math.round(HTOP/DH) + 1, NPHI = 180;
+const THS = 0.0046524;         // the sun's angular radius at 1 AU
+const RMOON = 1737.4;
+const VREL = 0.508*DEG;        // moon relative to the shadow, rad per hour
+function rng(seed){ let a = seed >>> 0; return function(){ a = (a + 0x6D2B79F5) >>> 0; let t = a;
+  t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0)/4294967296; }; }
+let R = rng(20261211);
+
+// ---------------------------------------------------------------- light
+// 36 wavelengths, 380-730 nm. The CIE 1931 observer from Wyman, Sloan and Shirley's piecewise
+// gaussians; the sun as a 5778 K black body with wavelength-dependent limb darkening; the moon's
+// reflectance rising toward the red, as it does (the full moon is faintly warm).
+const NL = 36, LAM = new Float64Array(NL);
+for (let k = 0; k < NL; k++) LAM[k] = 380 + 10*k;
+function g2(x, m, s1, s2){ const t = (x - m)/(x < m ? s1 : s2); return Math.exp(-0.5*t*t); }
+const CX = new Float64Array(NL), CY = new Float64Array(NL), CZ = new Float64Array(NL);
+const SUN = new Float64Array(NL), LD = new Float64Array(NL), REFL = new Float64Array(NL);
+for (let k = 0; k < NL; k++){
+  const l = LAM[k];
+  CX[k] = 1.056*g2(l, 599.8, 37.9, 31.0) + 0.362*g2(l, 442.0, 16.0, 26.7) - 0.065*g2(l, 501.1, 20.4, 26.2);
+  CY[k] = 0.821*g2(l, 568.8, 46.9, 40.5) + 0.286*g2(l, 530.9, 16.3, 31.1);
+  CZ[k] = 1.217*g2(l, 437.0, 11.8, 36.0) + 0.681*g2(l, 459.0, 26.0, 13.8);
+  SUN[k] = 1/(Math.pow(l/550, 5)*(Math.exp(1.4388e7/(l*5778)) - 1));
+  LD[k] = Math.max(0.45, 0.93 - 0.00128*(l - 400));
+  REFL[k] = 0.10*(1 + 0.0018*(l - 550));
+}
+// Ozone's Chappuis band, the broad absorption centred near 600 nm (cross-section, 1e-21 cm^2).
+const O3L = [380,400,420,440,460,480,500,520,540,560,580,600,620,640,660,680,700,720,740];
+const O3S = [0.0,0.01,0.05,0.15,0.40,0.85,1.6,2.3,3.0,3.9,4.6,5.1,4.6,3.4,2.4,1.8,1.2,0.8,0.6];
+function o3x(l){ for (let i = 0; i < O3L.length - 1; i++) if (l <= O3L[i+1]){ const t = (l - O3L[i])/(O3L[i+1] - O3L[i]); return (O3S[i] + t*(O3S[i+1] - O3S[i]))*1e-21; } return 0; }
+
+// Grazing paths. Each absorber has a vertical profile normalised to unit vertical column; the column
+// along a ray whose closest approach is h is the integral of that profile along the straight chord,
+// z(s) = sqrt((R+h)^2 + s^2) - R. For air with an 8 km scale height a ray skimming the ground
+// crosses about seventy vertical atmospheres.
+function chord(h, prof){
+  let sum = 0; const a = RE + h;
+  for (let s = 0.25; s < 2500; s += 0.5){ const z = Math.sqrt(a*a + s*s) - RE; if (z > 130) break; sum += prof(z)*0.5; }
+  return 2*sum;
+}
+const gaussProf = (z0, w) => { const n = 1/(w*Math.sqrt(2*Math.PI)); return z => n*Math.exp(-0.5*((z - z0)/w)*((z - z0)/w)); };
+const GR = new Float64Array(NH), GT = new Float64Array(NH), GS = new Float64Array(NH), GO = new Float64Array(NH);
+for (let i = 0; i < NH; i++){
+  const h = i*DH;
+  GR[i] = chord(h, z => Math.exp(-z/8)/8);          // molecules (Rayleigh)
+  GT[i] = chord(h, z => Math.exp(-z/1.6)/1.6);      // tropospheric haze
+  GS[i] = chord(h, gaussProf(20, 4.5));             // stratospheric sulphate
+  GO[i] = chord(h, gaussProf(23, 6.5));             // ozone
+}
+// Refraction: a ray grazing sea level is bent about 70 arcminutes in all (twice the horizontal
+// refraction a sunset sees), and the bending falls with the density of the air.
+const DELTA0 = 70.5/60*DEG, HRHO = 7.3;
+
+// ---------------------------------------------------------------- the eclipse
+const CLOUDNAME = ['clear skies round the terminator', 'ordinary weather round the terminator', 'storms round the terminator'];
+const S = { L:384400, gam:0, ang:0, dec:0, cloud:1, volc:false, ozone:true, wseed:1 };
+let HC = new Float64Array(NPHI);
+let AT = null;              // atmosphere tables
+function newEclipse(){
+  S.L = 357500 + 47000*R();
+  const rU = (RE + HTOP)/S.L - THS, rm = RMOON/S.L;
+  S.gam = (R() < 0.5 ? -1 : 1)*(rU - rm)*0.92*Math.pow(R(), 0.8);   // always total, sometimes barely
+  S.ang = (R() - 0.5)*0.7;
+  S.dec = (R() - 0.5)*46*DEG;
+  S.wseed = (R()*1e9) | 0;
+  S.t = -tSpan();
+  rebuild();
+}
+function tSpan(){ const rP = (RE + HTOP)/S.L + THS, rm = RMOON/S.L, d = rP + rm + 0.12*DEG; return Math.sqrt(Math.max(0, d*d - S.gam*S.gam))/VREL; }
+function moonAt(t){ const e = [-Math.cos(S.ang), Math.sin(S.ang)], n = [Math.sin(S.ang), Math.cos(S.ang)];
+  return [S.gam*n[0] + VREL*t*e[0], S.gam*n[1] + VREL*t*e[1]]; }
+
+// Weather on the terminator. Clouds stop the low rays outright; their tops follow latitude (high in
+// the tropics, low at the poles), and a random sum of waves round the ring stands for the weather
+// systems on the day. The limb point at azimuth phi lies roughly at latitude asin(sin phi cos dec).
+function makeWeather(){
+  const r = rng(S.wseed), K = 14, amp = [], ph = [];
+  for (let k = 1; k <= K; k++){ amp.push((r() + 0.3)/Math.pow(k, 0.75)); ph.push(r()*2*Math.PI); }
+  const base = [[1.0, 2.5, 1.0, 0.3, 6.5], [3.5, 7.5, 2.2, 1.5, 16], [7.0, 8.0, 2.6, 3.0, 17.5]][S.cloud];
+  for (let j = 0; j < NPHI; j++){
+    const phi = j*2*Math.PI/NPHI, lat = Math.asin(Math.sin(phi)*Math.cos(S.dec)), c2 = Math.cos(lat)*Math.cos(lat);
+    let n = 0; for (let k = 0; k < K; k++) n += amp[k]*Math.cos((k + 1)*phi + ph[k]);
+    HC[j] = Math.min(base[4], Math.max(base[3], base[0] + base[1]*c2 + base[2]*n*0.55));
+  }
+}
+function buildAtmos(){
+  const L = S.L;
+  const tauS = S.volc ? 0.14 : 0.006, tauT = 0.09, du = S.ozone ? 310 : 0;
+  const A = { Am:new Float64Array(NH*3), Bm:new Float64Array(NH*3), As:new Float64Array(NH*3), Bs:new Float64Array(NH*3),
+    F:new Float64Array(NH), D:new Float64Array(NH), W:new Float64Array(NH), CL:new Float32Array(NPHI*NH), IH:new Int32Array(NPHI),
+    Adm:[0,0,0], Bdm:[0,0,0], Ads:[0,0,0], Bds:[0,0,0] };
+  const add = (arr, o, k, v) => { arr[o] += v*CX[k]; arr[o+1] += v*CY[k]; arr[o+2] += v*CZ[k]; };
+  for (let i = 0; i < NH; i++){
+    const h = i*DH;
+    for (let k = 0; k < NL; k++){
+      const l = LAM[k], lu = l/1000;
+      const tau = 0.0088*Math.pow(lu, -4.05)*GR[i] + tauT*Math.pow(l/550, -1.3)*GT[i] + tauS*Math.pow(l/550, -1.2)*GS[i] + o3x(l)*du*2.687e16*GO[i];
+      const T = Math.exp(-tau), s = SUN[k]*T;
+      add(A.As, 3*i, k, s); add(A.Bs, 3*i, k, s*LD[k]); add(A.Am, 3*i, k, s*REFL[k]); add(A.Bm, 3*i, k, s*REFL[k]*LD[k]);
+    }
+    A.D[i] = DELTA0*Math.exp(-h/HRHO);
+    A.F[i] = (RE + h)/L - A.D[i];
+    A.W[i] = (RE + h)*(2*Math.PI/NPHI)*DH/(L*L);
+  }
+  for (let k = 0; k < NL; k++){
+    const s = SUN[k];
+    for (let c = 0; c < 3; c++){ const cm = [CX, CY, CZ][c][k];
+      A.Ads[c] += s*cm; A.Bds[c] += s*LD[k]*cm; A.Adm[c] += s*REFL[k]*cm; A.Bdm[c] += s*REFL[k]*LD[k]*cm; }
+  }
+  makeWeather();
+  for (let j = 0; j < NPHI; j++){
+    A.IH[j] = Math.max(0, Math.floor((HC[j] - 4)/DH));
+    for (let i = 0; i < NH; i++) A.CL[j*NH + i] = 1/(1 + Math.exp(-(i*DH - HC[j])/0.7));
+  }
+  // Normalise: the un-eclipsed full moon has Y = 1, and the sun's disc has mean radiance Y = 1.
+  let w0 = 0, w1 = 0;
+  for (const sm of SUNS){ w0 += sm[2]; w1 += sm[2]*sm[3]; }
+  const ym = A.Adm[1]*w0 - A.Bdm[1]*w1, ys = (A.Ads[1]*w0 - A.Bds[1]*w1)/w0;
+  for (let i = 0; i < NH*3; i++){ A.Am[i] /= ym; A.Bm[i] /= ym; A.As[i] /= ys; A.Bs[i] /= ys; }
+  for (let c = 0; c < 3; c++){ A.Adm[c] /= ym; A.Bdm[c] /= ym; A.Ads[c] /= ys; A.Bds[c] /= ys; }
+  A.full = [A.Adm[0]*w0 - A.Bdm[0]*w1, 1, A.Adm[2]*w0 - A.Bdm[2]*w1];
+  A.w0 = w0;
+  return A;
+}
+// The sun's disc as a grid of samples: angular offset, solid angle, 1 - mu.
+const SUNS = [];
+(function(){ const n = 34, d = 2/n;
+  for (let a = 0; a < n; a++) for (let b = 0; b < n; b++){
+    const x = -1 + (a + 0.5)*d, y = -1 + (b + 0.5)*d, r2 = x*x + y*y;
+    if (r2 < 1) SUNS.push([x*THS, y*THS, d*d*THS*THS, 1 - Math.sqrt(1 - r2)]);
+  } })();
+
+// Light reaching one point rho of the moon's plane, as XYZ relative to the full moon.
+function lightAt(px, py, A, out){
+  const L = S.L, rr = Math.hypot(px, py), Rp = (RE + HTOP)/L;
+  let X = 0, Y = 0, Z = 0, vis = 0;
+  if (rr >= Rp + THS){ vis = A.w0; }
+  else if (rr > Rp - THS){
+    let w0 = 0, w1 = 0; const R2 = Rp*Rp;
+    for (let k = 0; k < SUNS.length; k++){ const sm = SUNS[k], qx = px + sm[0], qy = py + sm[1];
+      if (qx*qx + qy*qy >= R2){ w0 += sm[2]; w1 += sm[2]*sm[3]; } }
+    vis = w0;
+    X = A.Adm[0]*w0 - A.Bdm[0]*w1; Y = A.Adm[1]*w0 - A.Bdm[1]*w1; Z = A.Adm[2]*w0 - A.Bdm[2]*w1;
+  }
+  if (rr >= Rp + THS){ X = A.full[0]; Y = 1; Z = A.full[2]; }
+  else {
+    const disc0 = THS*THS - rr*rr, F = A.F, T2 = THS*THS;
+    for (let j = 0; j < NPHI; j++){
+      const phi = j*2*Math.PI/NPHI, ux = Math.cos(phi), uy = Math.sin(phi);
+      const c = ux*px + uy*py, d = c*c + disc0;
+      if (d <= 0) continue;
+      const sq = Math.sqrt(d), f1 = c - sq, f2 = c + sq;
+      let lo = A.IH[j], hi = NH - 1;
+      if (F[hi] < f1) continue;
+      let a = lo, b = hi; while (a < b){ const m = (a + b) >> 1; if (F[m] < f1) a = m + 1; else b = m; }
+      for (let i = a; i <= hi; i++){
+        const f = F[i]; if (f > f2) break;
+        const sx = f*ux - px, sy = f*uy - py, r2 = (sx*sx + sy*sy)/T2;
+        if (r2 >= 1) continue;
+        const mu1 = 1 - Math.sqrt(1 - r2), w = A.W[i]*A.CL[j*NH + i], o = 3*i;
+        X += w*(A.Am[o] - mu1*A.Bm[o]); Y += w*(A.Am[o+1] - mu1*A.Bm[o+1]); Z += w*(A.Am[o+2] - mu1*A.Bm[o+2]);
+      }
+    }
+  }
+  out[0] = X; out[1] = Y; out[2] = Z; out[3] = vis/A.w0;
+  return out;
+}
+
+// The table of light over the shadow's cross-section at the moon, stored as logarithms so that
+// interpolation follows the exponential fall-off at the umbra's edge. Built a few rows at a time.
+const N = 150;
+let ET = null, job = null;
+function rebuild(){
+  AT = buildAtmos();
+  const W = (RE + HTOP)/S.L + THS + 0.07*DEG;
+  job = { W, data:new Float32Array(N*N*4), row:0, A:AT };
+}
+function stepJob(budget){
+  if (!job) return;
+  const t0 = performance.now(), o = [0,0,0,0], W = job.W, lf = [Math.log(job.A.full[0]), 0, Math.log(job.A.full[2])];
+  while (job.row < N && performance.now() - t0 < budget){
+    const j = job.row, y = -W + (j + 0.5)*2*W/N;
+    for (let i = 0; i < N; i++){
+      const x = -W + (i + 0.5)*2*W/N, q = 4*(j*N + i);
+      if (Math.hypot(x, y) > (RE + HTOP)/S.L + THS){ job.data[q] = lf[0]; job.data[q+1] = 0; job.data[q+2] = lf[2]; job.data[q+3] = 1; continue; }
+      lightAt(x, y, job.A, o);
+      job.data[q] = Math.log(Math.max(o[0], 1e-13)); job.data[q+1] = Math.log(Math.max(o[1], 1e-13));
+      job.data[q+2] = Math.log(Math.max(o[2], 1e-13)); job.data[q+3] = o[3];
+    }
+    job.row++;
+  }
+  if (job.row >= N){ ET = { W:job.W, data:job.data, A:job.A }; job = null; uploadTables(); }
+}
+function Eat(x, y, out){
+  const W = ET.W, tx = (x + W)/(2*W)*N - 0.5, ty = (y + W)/(2*W)*N - 0.5;
+  if (tx < 0 || ty < 0 || tx > N - 1 || ty > N - 1){ out[0] = ET.A.full[0]; out[1] = 1; out[2] = ET.A.full[2]; out[3] = 1; return out; }
+  const i = Math.min(N - 2, tx | 0), j = Math.min(N - 2, ty | 0), fx = tx - i, fy = ty - j, d = ET.data;
+  for (let c = 0; c < 4; c++){
+    const a = d[4*(j*N + i) + c], b = d[4*(j*N + i + 1) + c], e = d[4*((j+1)*N + i) + c], f = d[4*((j+1)*N + i + 1) + c];
+    const v = (a*(1 - fx) + b*fx)*(1 - fy) + (e*(1 - fx) + f*fx)*fy;
+    out[c] = c < 3 ? Math.exp(v) : v;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- the moon's face
+// Near side at full moon, orthographic, north up: the maria where they are (Imbrium, Serenitatis,
+// Tranquillitatis, Crisium, Fecunditatis, Nectaris, Nubium, Humorum, Procellarum, Frigoris), Tycho's
+// ray system, Copernicus, Kepler, Aristarchus, and a scatter of fresh bright craters. At full moon
+// there are no shadows, only albedo.
+const AS = 768;
+let ALB = null, ALBF = null;
+function makeAlbedo(){
+  const r = rng(77), P = new Uint8Array(512); for (let i = 0; i < 256; i++) P[i] = i;
+  for (let i = 255; i > 0; i--){ const j = (r()*(i + 1)) | 0; const t = P[i]; P[i] = P[j]; P[j] = t; } for (let i = 0; i < 256; i++) P[i + 256] = P[i];
+  const G = new Float32Array(256); for (let i = 0; i < 256; i++) G[i] = r();
+  const vn = (x, y) => { const xi = Math.floor(x), yi = Math.floor(y), fx = x - xi, fy = y - yi, ux = fx*fx*(3 - 2*fx), uy = fy*fy*(3 - 2*fy);
+    const a = G[P[(P[xi & 255] + yi) & 511]], b = G[P[(P[(xi+1) & 255] + yi) & 511]], c = G[P[(P[xi & 255] + yi + 1) & 511]], d = G[P[(P[(xi+1) & 255] + yi + 1) & 511]];
+    return (a + (b - a)*ux)*(1 - uy) + (c + (d - c)*ux)*uy; };
+  const fbm = (x, y, o) => { let s = 0, a = 0.5, f = 1; for (let i = 0; i < o; i++){ s += a*vn(x*f, y*f); f *= 2.03; a *= 0.5; } return s; };
+  // [x, y, rx, ry, depth, tint(+red / -blue)]
+  const MARIA = [[-0.30,0.44,0.29,0.25,1.0,0.6],[0.16,0.43,0.17,0.16,0.9,-0.2],[0.36,0.17,0.21,0.16,1.0,-0.9],[0.73,0.30,0.11,0.13,1.0,-0.2],
+    [0.63,-0.13,0.13,0.17,0.85,-0.3],[0.42,-0.27,0.09,0.09,0.85,0],[-0.17,-0.34,0.18,0.15,0.8,0.2],[-0.56,-0.40,0.10,0.10,0.9,0.1],
+    [-0.62,0.08,0.24,0.42,0.95,0.4],[-0.70,0.42,0.12,0.12,0.7,0.3],[0.0,0.77,0.42,0.06,0.65,0],[0.05,0.22,0.08,0.06,0.6,0],
+    [-0.30,-0.16,0.08,0.07,0.6,0.2],[0.22,0.04,0.06,0.05,0.5,0],[-0.45,-0.10,0.12,0.12,0.7,0.3],[0.55,0.50,0.08,0.06,0.6,0]];
+  const RAYC = [[-0.12,-0.72,1.0,34,1.2],[-0.33,0.17,0.7,22,0.55],[-0.60,0.13,0.5,16,0.4],[0.50,-0.42,0.4,10,0.35]];
+  const rays = RAYC.map(c => { const a = []; for (let k = 0; k < c[3]; k++) a.push([r()*2*Math.PI, 0.008 + 0.02*r(), (0.3 + 0.9*r())*c[4], 0.4 + 0.6*r()]); return a; });
+  ALB = new Uint8ClampedArray(AS*AS*4); ALBF = new Float32Array(AS*AS);
+  for (let j = 0; j < AS; j++) for (let i = 0; i < AS; i++){
+    const x = (i + 0.5)/AS*2 - 1, y = 1 - (j + 0.5)/AS*2;
+    const n1 = fbm(x*2.6 + 3, y*2.6 + 7, 5), n2 = fbm(x*11 + 1, y*11 + 4, 4), n3 = fbm(x*5 - 2, y*5 + 9, 4);
+    const wx = x + 0.16*(fbm(x*3.1 + 11, y*3.1 - 4, 4) - 0.5), wy = y + 0.16*(fbm(x*3.1 - 7, y*3.1 + 13, 4) - 0.5);
+    let m = 0, tint = 0;
+    for (const M of MARIA){
+      const dx = (wx - M[0])/M[2], dy = (wy - M[1])/M[3], d = Math.sqrt(dx*dx + dy*dy) + 0.8*(n1 - 0.5) + 0.25*(n3 - 0.5) + 0.1*(n2 - 0.5);
+      const v = M[4]*Math.min(1, Math.max(0, (1.0 - d)/0.22));
+      if (v > m){ m = v; tint = M[5]; }
+    }
+    let a = (1.12 + 0.35*(n2 - 0.5) + 0.2*(n3 - 0.5))*(1 - 0.52*m*(0.85 + 0.35*n3));
+    for (let c = 0; c < RAYC.length; c++){
+      const C = RAYC[c], dx = x - C[0], dy = y - C[1], d = Math.hypot(dx, dy), th = Math.atan2(dy, dx);
+      let ray = 0;
+      for (const q of rays[c]){ let dt = Math.abs(th - q[0]); dt = Math.min(dt, 2*Math.PI - dt);
+        const wd = q[1] + 0.02*d; if (dt < 3*wd && d < q[2]) ray += q[3]*Math.exp(-0.5*(dt/wd)*(dt/wd))*Math.pow(1 - d/q[2], 1.5); }
+      a += C[2]*0.35*Math.min(1.2, ray)*(0.6 + 0.8*n2);
+      const cr = 0.022*Math.sqrt(C[2]); a += C[2]*0.9*Math.exp(-(d*d)/(cr*cr*2));
+    }
+    ALBF[j*AS + i] = a;
+    const q = 4*(j*AS + i); ALB[q+1] = 128 + 60*tint*m; ALB[q+2] = 128; ALB[q+3] = 255;
+  }
+  // fresh small craters: bright, power-law sizes, fewer on the maria
+  for (let k = 0; k < 420; k++){
+    const x = r()*2 - 1, y = r()*2 - 1; if (x*x + y*y > 0.98) continue;
+    const rad = 0.0022*Math.pow(r(), -0.5), br = (0.08 + 0.3*r())*(r() < 0.1 ? 2.5 : 1);
+    const ci = (x + 1)/2*AS, cj = (1 - y)/2*AS, rp = rad*AS/2*3;
+    for (let j = Math.max(0, cj - rp | 0); j < Math.min(AS, cj + rp + 1); j++) for (let i = Math.max(0, ci - rp | 0); i < Math.min(AS, ci + rp + 1); i++){
+      const d = Math.hypot(i - ci, j - cj)/(rad*AS/2); ALBF[j*AS + i] += br*Math.exp(-d*d*0.8)*(d < 1 ? 1 : 0.6);
+    }
+  }
+  // Aristarchus, the brightest spot on the near side
+  { const ci = (-0.69 + 1)/2*AS, cj = (1 - 0.40)/2*AS; for (let j = cj - 12 | 0; j < cj + 12; j++) for (let i = ci - 12 | 0; i < ci + 12; i++){ const d = Math.hypot(i - ci, j - cj); ALBF[j*AS + i] += 1.6*Math.exp(-d*d/10); } }
+  let s = 0, n = 0; for (let j = 0; j < AS; j++) for (let i = 0; i < AS; i++){ const x = (i + 0.5)/AS*2 - 1, y = 1 - (j + 0.5)/AS*2; if (x*x + y*y < 1){ s += ALBF[j*AS + i]; n++; } }
+  for (let k = 0; k < AS*AS; k++){ ALBF[k] /= s/n; ALB[4*k] = Math.min(255, ALBF[k]/2.2*255); }
+}
+function albAt(x, y){ const i = Math.min(AS - 1, Math.max(0, ((x + 1)/2*AS) | 0)), j = Math.min(AS - 1, Math.max(0, ((1 - y)/2*AS) | 0)); return ALBF[j*AS + i]; }
+
+// ---------------------------------------------------------------- GL
+const cv = document.getElementById('c'), ov = document.getElementById('o'), ctx = ov.getContext('2d');
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false });
+if (!gl){ document.getElementById('busy').textContent = 'This needs WebGL2.'; return; }
+const VS = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p*2.0 - 1.0, 0.0, 1.0); }`;
+const COMMON = `#version 300 es
+precision highp float; precision highp int;
+out vec4 frag;
+uniform vec2 uRes; uniform float uScale; uniform vec2 uCen; uniform float uExp; uniform vec3 uWB;
+uniform sampler2D uE; uniform float uW; uniform vec3 uFull;
+const int N = ${N};
+vec3 toRGB(vec3 c){ return vec3(dot(c, vec3(3.2406,-1.5372,-0.4986)), dot(c, vec3(-0.9689,1.8758,0.0415)), dot(c, vec3(0.0557,-0.2040,1.0570))); }
+vec3 aces(vec3 x){ return clamp((x*(2.51*x + 0.03))/(x*(2.43*x + 0.59) + 0.14), 0.0, 1.0); }
+vec3 srgb(vec3 c){ return mix(12.92*c, 1.055*pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
+uint hsh(uvec2 v){ v = v*1664525u + 1013904223u; v.x += v.y*1664525u; v.y += v.x*1664525u; v ^= v >> 16u; v.x += v.y*1664525u; v.y += v.x*1664525u; v ^= v >> 16u; return v.x ^ v.y; }
+float h1(ivec2 c, uint s){ return float(hsh(uvec2(c + 40000) + uvec2(s, 3u*s)) & 0xffffffu)/16777216.0; }
+vec4 Elog(vec2 r){
+  vec2 t = (r + uW)/(2.0*uW)*float(N) - 0.5;
+  if (t.x < 0.0 || t.y < 0.0 || t.x > float(N - 1) || t.y > float(N - 1)) return vec4(log(uFull.x), 0.0, log(uFull.z), 1.0);
+  ivec2 i = min(ivec2(floor(t)), ivec2(N - 2)); vec2 f = t - vec2(i);
+  vec4 a = texelFetch(uE, i, 0), b = texelFetch(uE, i + ivec2(1,0), 0), c = texelFetch(uE, i + ivec2(0,1), 0), d = texelFetch(uE, i + ivec2(1,1), 0);
+  return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
+}
+vec3 E(vec2 r){ return exp(Elog(r).xyz); }
+// procedural stars: one per cell, magnitudes drawn from a power law (about the real counts)
+vec3 stars(vec2 sky, float cell, float psf, float omegaMoon){
+  vec2 g = sky/cell; ivec2 gi = ivec2(floor(g)); vec3 acc = vec3(0.0);
+  for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++){
+    ivec2 c = gi + ivec2(i, j);
+    float u = max(h1(c, 1u), 1e-7);
+    float m = 15.5 + log(u)/log(10.0)/0.42;
+    if (m > 15.0) continue;
+    vec2 pos = (vec2(c) + vec2(h1(c, 2u), h1(c, 3u)))*cell;
+    vec2 d = sky - pos; float d2 = dot(d, d);
+    float F = pow(10.0, -0.4*(m + 12.74))*omegaMoon;
+    float sb = F/(6.2832*psf*psf)*exp(-0.5*d2/(psf*psf));
+    float tt = h1(c, 4u);
+    vec3 tint = mix(vec3(1.0, 0.72, 0.48), vec3(0.75, 0.85, 1.12), smoothstep(0.1, 0.9, tt));
+    acc += sb*tint;
+  }
+  return acc;
+}
+// scene passes write exposed linear light; the glare and the tone curve are applied afterwards
+vec3 finish(vec3 rgb){ return min(max(rgb, 0.0)*uExp, vec3(60000.0)); }
+`;
+const FS_MOON = COMMON + `
+uniform vec2 uMoon; uniform float uRm; uniform vec2 uSky; uniform sampler2D uAlb;
+uniform vec3 uHalo; uniform vec2 uHaloC; uniform float uPsf;
+void main(){
+  vec2 o = (gl_FragCoord.xy - 0.5*uRes)*uScale + uCen;
+  float d = length(o);
+  vec3 col = vec3(0.0);
+  // sky: a little airglow and town light, and moonlight scattered by haze close round the moon
+  vec2 dh = o - uHaloC; float rm2 = uRm*uRm;
+  vec3 skyx = uHalo*(1.6e-3*rm2/(dot(dh, dh) + 0.6*rm2) + 4e-6);
+  col += toRGB(skyx)*uWB + vec3(0.55, 0.68, 1.0)*4.0e-7;
+  col += stars(uSky + o, 6.98e-4, max(1.15*uScale, 1.0e-5), 3.14159*rm2);
+  float cov = clamp((uRm - d)/uScale + 0.5, 0.0, 1.0);
+  if (cov > 0.0){
+    vec2 q = o/uRm; float z = sqrt(max(0.0, 1.0 - dot(q, q)));
+    vec4 al = texture(uAlb, q*0.5 + 0.5);
+    float a = al.r*2.2, t = (al.g - 0.5)*2.0;
+    vec3 e = E(uMoon + o)*a*vec3(1.0 + 0.05*t, 1.0, 1.0 - 0.14*t)*(0.93 + 0.07*z);
+    vec3 m = toRGB(e)*uWB;
+    col = mix(col, m, cov);
+  }
+  frag = vec4(finish(col), 1.0);
+}`;
+const FS_MAP = COMMON + `
+uniform vec2 uMoon; uniform float uRm;
+void main(){
+  vec2 r = (gl_FragCoord.xy - uCen)*uScale;
+  vec4 lg = Elog(r);
+  vec3 e = exp(lg.xyz);
+  vec3 c = max(toRGB(e)*uWB, 0.0);
+  c = srgb(c/max(1e-30, max(c.r, max(c.g, c.b))));
+  float b = clamp((lg.y/log(10.0) + 7.0)/7.0, 0.0, 1.0);
+  vec3 col = c*(0.16 + 0.84*b)*0.6;
+  float dm = length(r - uMoon);
+  col = mix(col, col*1.3 + 0.02, smoothstep(uRm + uScale, uRm - uScale, dm)*0.5);
+  float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)))*43758.5453);
+  frag = vec4(col + (n - 0.5)/255.0, 1.0);
+}`;
+const FS_EARTH = COMMON + `
+uniform vec2 uP; uniform float uL; uniform sampler2D uT; uniform sampler2D uH;
+uniform vec3 uAd; uniform vec3 uBd;
+const float RE = ${RE.toFixed(1)}, HTOP = ${HTOP.toFixed(1)}, DH = ${DH}, THS = ${THS};
+const int NH = ${NH}, NPHI = ${NPHI};
+vec3 radiance(vec2 v){
+  float rv = length(v), h = uL*rv - RE;
+  if (h < 0.0) return vec3(0.0);
+  if (h >= HTOP){
+    vec2 s = v - uP; float r2 = dot(s, s)/(THS*THS);
+    if (r2 >= 1.0) return vec3(0.0);
+    float mu1 = 1.0 - sqrt(1.0 - r2);
+    return uAd - mu1*uBd;
+  }
+  float x = h/DH; int i = min(int(x), NH - 2); float fx = x - float(i);
+  vec4 a0 = mix(texelFetch(uT, ivec2(i, 0), 0), texelFetch(uT, ivec2(i + 1, 0), 0), fx);
+  vec4 b0 = mix(texelFetch(uT, ivec2(i, 1), 0), texelFetch(uT, ivec2(i + 1, 1), 0), fx);
+  vec2 u = v/rv;
+  vec2 s = (rv - b0.w)*u - uP; float r2 = dot(s, s)/(THS*THS);
+  if (r2 >= 1.0) return vec3(0.0);
+  float phi = atan(u.y, u.x); if (phi < 0.0) phi += 6.2831853;
+  float pj = phi/6.2831853*float(NPHI); int j0 = int(pj) % NPHI; int j1 = (j0 + 1) % NPHI;
+  float hc = mix(texelFetch(uH, ivec2(j0, 0), 0).r, texelFetch(uH, ivec2(j1, 0), 0).r, fract(pj));
+  float cl = 1.0/(1.0 + exp(-(h - hc)/0.7));
+  float mu1 = 1.0 - sqrt(1.0 - r2);
+  return (a0.xyz - mu1*b0.xyz)*cl;
+}
+void main(){
+  vec2 base = (gl_FragCoord.xy - 0.5*uRes)*uScale + uCen;
+  vec3 acc = vec3(0.0);
+  for (int k = 0; k < 9; k++){
+    vec2 jt = (vec2(float(k % 3), float(k / 3)) - 1.0)/3.0;
+    acc += radiance(base + jt*uScale);
+  }
+  acc /= 9.0;
+  vec3 col = toRGB(acc)*uWB;
+  float rv = length(base);
+  if (uL*rv > RE + 0.5) col += stars(base*0.3 + vec2(0.13, 0.07), 6.98e-4, max(1.15*uScale*0.3, 1.0e-5), 6.5e-5)*30.0;
+  frag = vec4(finish(col), 1.0);
+}`;
+function sh(type, src){ const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+function prog(fs){ const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const u = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++){ const a = gl.getActiveUniform(p, i); u[a.name] = gl.getUniformLocation(p, a.name); }
+  return { p, u }; }
+const FS_DOWN = `#version 300 es
+precision highp float; out vec4 frag; uniform sampler2D uSrc; uniform vec2 uOut; uniform float uMax;
+void main(){ vec2 uv = gl_FragCoord.xy/uOut, t = 0.5/uOut;
+  vec3 c = texture(uSrc, uv + vec2(-t.x, -t.y)).rgb + texture(uSrc, uv + vec2(t.x, -t.y)).rgb + texture(uSrc, uv + vec2(-t.x, t.y)).rgb + texture(uSrc, uv + vec2(t.x, t.y)).rgb;
+  frag = vec4(min(0.25*c, vec3(uMax)), 1.0); }`;
+// Glare: the light of very bright, very small things (the ring, the lit crescent) spreads in the eye
+// and the lens. A pyramid of half-size copies, added back with falling weights, makes a broad kernel.
+const FS_COMP = `#version 300 es
+precision highp float; out vec4 frag; uniform vec2 uRes; uniform float uBloom;
+uniform sampler2D u0, u1, u2, u3, u4, u5, u6, u7;
+vec3 aces(vec3 x){ return clamp((x*(2.51*x + 0.03))/(x*(2.43*x + 0.59) + 0.14), 0.0, 1.0); }
+vec3 srgb(vec3 c){ return mix(12.92*c, 1.055*pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
+void main(){ vec2 uv = gl_FragCoord.xy/uRes;
+  vec3 b = 0.30*texture(u1, uv).rgb + 0.22*texture(u2, uv).rgb + 0.16*texture(u3, uv).rgb + 0.12*texture(u4, uv).rgb
+         + 0.09*texture(u5, uv).rgb + 0.06*texture(u6, uv).rgb + 0.05*texture(u7, uv).rgb;
+  vec3 c = texture(u0, uv).rgb*(1.0 - 0.6*uBloom) + uBloom*b;
+  c = srgb(aces(c));
+  float n = fract(sin(dot(gl_FragCoord.xy, vec2(12.9898, 78.233)))*43758.5453);
+  frag = vec4(c + (n - 0.5)/255.0, 1.0); }`;
+const PM = prog(FS_MOON), PS = prog(FS_MAP), PE = prog(FS_EARTH), PD = prog(FS_DOWN), PC = prog(FS_COMP);
+const CBF = gl.getExtension('EXT_color_buffer_float'); gl.getExtension('OES_texture_float_linear');
+let LV = [];
+function levels(){
+  if (LV.length && LV[0].w === cv.width && LV[0].h === cv.height) return;
+  for (const l of LV){ gl.deleteTexture(l.t); gl.deleteFramebuffer(l.f); }
+  LV = []; let w = cv.width, h = cv.height;
+  for (let k = 0; k < 8; k++){
+    const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+    if (CBF) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null); else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+    LV.push({ t, f, w, h }); w = Math.max(1, w >> 1); h = Math.max(1, h >> 1);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
+function glare(strength, cap){
+  for (let k = 1; k < LV.length; k++){
+    gl.bindFramebuffer(gl.FRAMEBUFFER, LV[k].f); gl.viewport(0, 0, LV[k].w, LV[k].h); gl.useProgram(PD.p);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, LV[k-1].t); gl.uniform1i(PD.u.uSrc, 0); gl.uniform2f(PD.u.uOut, LV[k].w, LV[k].h); gl.uniform1f(PD.u.uMax, k === 1 ? cap : 60000);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv.width, cv.height); gl.useProgram(PC.p);
+  for (let k = 0; k < 8; k++){ gl.activeTexture(gl.TEXTURE0 + k); gl.bindTexture(gl.TEXTURE_2D, LV[k].t); gl.uniform1i(PC.u['u' + k], k); }
+  gl.uniform2f(PC.u.uRes, cv.width, cv.height); gl.uniform1f(PC.u.uBloom, strength);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+gl.bindVertexArray(gl.createVertexArray());
+function tex(){ const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; }
+const TE = tex(), TT = tex(), TH = tex(), TA = tex();
+let WB = [1, 1, 1];
+function uploadTables(){
+  gl.bindTexture(gl.TEXTURE_2D, TE); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, N, N, 0, gl.RGBA, gl.FLOAT, ET.data);
+  const A = ET.A, t = new Float32Array(NH*2*4);
+  for (let i = 0; i < NH; i++){ for (let c = 0; c < 3; c++){ t[4*i + c] = A.As[3*i + c]; t[4*(NH + i) + c] = A.Bs[3*i + c]; } t[4*i + 3] = A.F[i]; t[4*(NH + i) + 3] = A.D[i]; }
+  gl.bindTexture(gl.TEXTURE_2D, TT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NH, 2, 0, gl.RGBA, gl.FLOAT, t);
+  gl.bindTexture(gl.TEXTURE_2D, TH); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R32F, NPHI, 1, 0, gl.RED, gl.FLOAT, new Float32Array(HC));
+  // white balance: most of the way from the moon's own warm cream to neutral, as eye and camera do
+  const f = A.full, rgb = [3.2406*f[0] - 1.5372*f[1] - 0.4986*f[2], -0.9689*f[0] + 1.8758*f[1] + 0.0415*f[2], 0.0557*f[0] - 0.2040*f[1] + 1.0570*f[2]];
+  const m = (rgb[0] + rgb[1] + rgb[2])/3; WB = rgb.map(v => 0.25 + 0.75*m/v);
+}
+makeAlbedo();
+gl.bindTexture(gl.TEXTURE_2D, TA);
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, AS, AS, 0, gl.RGBA, gl.UNSIGNED_BYTE, ALB);
+gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false);
+gl.generateMipmap(gl.TEXTURE_2D);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+
+// ---------------------------------------------------------------- state & input
+let view = 1, speed = 3, paused = false, hide = false, expMode = 0, endHold = 0;
+const SPEEDS = [0.5, 1, 2, 4, 8, 16, 32];   // minutes of eclipse per second
+const VZ = { 1:{ z:1, px:0, py:0 }, 2:{ z:1, px:0, py:0 }, 3:{ z:1, px:0, py:0 } };
+let W = 0, H = 0, DPR = 1, logExp = null, mouse = null;
+function resize(){ DPR = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+  cv.width = ov.width = Math.round(W*DPR); cv.height = ov.height = Math.round(H*DPR); }
+addEventListener('resize', resize); resize();
+newEclipse();
+S.t = -0.55*tSpan();
+// #t=-0.5&v=2 in the address opens at that many hours from greatest eclipse, in that view
+{ const q = new URLSearchParams(location.hash.slice(1)); if (q.has('t')) S.t = +q.get('t'); if (q.has('v')) view = +q.get('v'); if (q.has('hold')) paused = true; }
+
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === '1' || k === '2' || k === '3') view = +k;
+  else if (k === 'arrowright') speed = Math.min(SPEEDS.length - 1, speed + 1);
+  else if (k === 'arrowleft') speed = Math.max(0, speed - 1);
+  else if (k === ' '){ paused = !paused; e.preventDefault(); }
+  else if (k === 'h') hide = !hide;
+  else if (k === 'e') expMode = (expMode + 1) % 3;
+  else if (k === 'c'){ S.cloud = (S.cloud + 1) % 3; rebuild(); }
+  else if (k === 'v'){ S.volc = !S.volc; rebuild(); }
+  else if (k === 'o'){ S.ozone = !S.ozone; rebuild(); }
+  else if (k === 'r'){ newEclipse(); logExp = null; }
+});
+let drag = null, stand = [0, 0];      // where on the moon (in moon radii) view 3 stands
+ov.addEventListener('pointerdown', e => { drag = { x:e.clientX, y:e.clientY, moved:0 }; ov.setPointerCapture(e.pointerId); ov.style.cursor = 'grabbing'; });
+ov.addEventListener('pointerup', e => {
+  if (drag && drag.moved < 5 && view === 1){
+    const sc = moonScale(), v = VZ[1], rm = RMOON/S.L, o = [(e.clientX - W/2 - v.px)*sc/rm, -(e.clientY - H/2 - v.py)*sc/rm];
+    stand = Math.hypot(o[0], o[1]) < 1 ? o : [0, 0];
+    if (e.pointerType === 'touch' && Math.hypot(o[0], o[1]) >= 1) view = 2;     // no keyboard: tap the sky for the next view
+  } else if (drag && drag.moved < 5 && e.pointerType === 'touch') view = view % 3 + 1;
+  drag = null; ov.style.cursor = 'grab'; });
+ov.addEventListener('pointermove', e => {
+  mouse = { x:e.clientX, y:e.clientY };
+  if (drag){ const v = VZ[view]; v.px += (e.clientX - drag.x); v.py += (e.clientY - drag.y); drag.moved += Math.abs(e.clientX - drag.x) + Math.abs(e.clientY - drag.y); drag.x = e.clientX; drag.y = e.clientY; }
+});
+ov.addEventListener('pointerleave', () => { mouse = null; });
+ov.addEventListener('wheel', e => {
+  e.preventDefault(); const v = VZ[view], f = Math.exp(-e.deltaY*0.0015), zmax = view === 3 ? 400 : 12;
+  const nz = Math.min(zmax, Math.max(0.6, v.z*f)), g = nz/v.z;
+  const cx = e.clientX - W/2, cy = e.clientY - (view === 2 ? H*0.44 : H/2);
+  v.px = cx - (cx - v.px)*g; v.py = cy - (cy - v.py)*g; v.z = nz;
+}, { passive:false });
+
+// screen (css px) <-> angle, per view
+function moonScale(){ return (RMOON/S.L)/(0.31*Math.min(W, H))/VZ[1].z; }   // rad per css px
+function mapScale(){ return (ET ? ET.W : 0.023)/(0.40*Math.min(W, H))/VZ[2].z; }
+function earthScale(){ return (RE/S.L)/(0.36*Math.min(W, H))/VZ[3].z; }
+
+// How bright the ring looks to one pixel: the sun's image in the limb is often much thinner than a
+// pixel, so a pixel sees the ring's radiance integrated over height, spread over its own width.
+function ringPeak(P, kmPerPx){
+  const A = ET.A; let peak = 0;
+  for (let j = 0; j < NPHI; j += 2){
+    const phi = j*2*Math.PI/NPHI, ux = Math.cos(phi), uy = Math.sin(phi); let mx = 0, integ = 0;
+    for (let i = 0; i < NH; i++){
+      const sx = A.F[i]*ux - P[0], sy = A.F[i]*uy - P[1], r2 = (sx*sx + sy*sy)/(THS*THS); if (r2 >= 1) continue;
+      const v = (A.As[3*i+1] - (1 - Math.sqrt(1 - r2))*A.Bs[3*i+1])*A.CL[j*NH + i]; mx = Math.max(mx, v); integ += v*DH;
+    }
+    peak = Math.max(peak, Math.min(mx, integ/kmPerPx));
+  }
+  return peak;
+}
+
+// ---------------------------------------------------------------- per-frame statistics of the moon
+const tmp = [0,0,0,0];
+function moonStats(m){
+  const rm = RMOON/S.L, n = 22; let sx = 0, sy = 0, sz = 0, sw = 0, sy2 = 0, cx = 0, cy = 0, cnt = 0;
+  for (let j = 0; j < n; j++) for (let i = 0; i < n; i++){
+    const x = (i + 0.5)/n*2 - 1, y = (j + 0.5)/n*2 - 1; if (x*x + y*y >= 1) continue;
+    const a = albAt(x, y); Eat(m[0] + x*rm, m[1] + y*rm, tmp);
+    const Y = tmp[1]*a; sx += tmp[0]*a; sy += Y; sz += tmp[2]*a; sy2 += Y*Y; cx += Y*x; cy += Y*y; cnt++;
+  }
+  return { F:[sx/cnt, sy/cnt, sz/cnt], key:sy2/Math.max(1e-30, sy), c:[cx/Math.max(1e-30, sy)*rm, cy/Math.max(1e-30, sy)*rm] };
+}
+function contacts(){
+  const rU = (RE + HTOP)/S.L - THS, rP = (RE + HTOP)/S.L + THS, rm = RMOON/S.L, g = Math.abs(S.gam);
+  const tc = d => d > g ? Math.sqrt(d*d - g*g)/VREL : null;
+  return { P:tc(rP + rm), U1:tc(rU + rm), U2:tc(rU - rm), rU, rP };
+}
+function hm(t){ const s = t < 0 ? '−' : '+', a = Math.abs(t), h = Math.floor(a), m = Math.floor((a - h)*60); return s + h + 'h ' + String(m).padStart(2, '0') + 'm'; }
+
+// ---------------------------------------------------------------- frame
+const busy = document.getElementById('busy'), hud = document.getElementById('hud'), hint = document.getElementById('hint');
+const elCap = document.getElementById('cap'), el1 = document.getElementById('l1'), el2 = document.getElementById('l2'), el3 = document.getElementById('l3'), elP = document.getElementById('probe');
+const CAPS = {
+  1:'The moon in the earth’s shadow, lit only by sunlight that has come through the air at the edge of the world. Click the moon to choose where to stand for view 3.',
+  2:'The shadow at the moon’s distance: colour of the light, brightness on a log scale over seven decades. Dashed: the geometric umbra and penumbra.',
+  3:'The earth from the moon. Every sunrise and sunset on the planet at once, and all the light the moon gets. Wheel in on the rim — the sun is in there, squashed flat.'
+};
+let last = performance.now();
+function frame(now){
+  const dt = Math.min(0.1, (now - last)/1000); last = now;
+  stepJob(job && !ET ? 60 : 18);
+  if (!ET){ busy.textContent = 'tracing sunlight through the air at the edge of the earth … ' + Math.round(100*(job ? job.row : N)/N) + '%'; requestAnimationFrame(frame); return; }
+  busy.textContent = job ? 're-tracing … ' + Math.round(100*job.row/N) + '%' : '';
+  const span = tSpan();
+  if (!paused){
+    if (S.t < span) S.t += dt*SPEEDS[speed]/60;
+    else { endHold += dt; if (endHold > 3){ endHold = 0; newEclipse(); logExp = null; } }
+  }
+  const m = moonAt(S.t), st = moonStats(m);
+  const rm = RMOON/S.L;
+  // exposure: chase the brightness-weighted mean of the disc, compressing the range a little the way
+  // the eye does, so that totality is dim and coloured rather than a bright red copy of the full moon
+  const target = Math.log(0.42/Math.pow(st.key, 0.9));
+  if (logExp === null) logExp = target; else logExp += (target - logExp)*(1 - Math.exp(-dt/1.2));
+  const expo = expMode === 0 ? Math.exp(logExp) : expMode === 1 ? 0.42 : 0.42/Math.pow(1e-4, 0.9);
+  gl.viewport(0, 0, cv.width, cv.height);
+  ctx.setTransform(DPR, 0, 0, DPR, 0, 0); ctx.clearRect(0, 0, W, H);
+  const common = (P, scale, cen) => {
+    gl.useProgram(P.p);
+    gl.uniform2f(P.u.uRes, cv.width, cv.height); gl.uniform1f(P.u.uScale, scale/DPR); gl.uniform2f(P.u.uCen, cen[0], cen[1]);
+    gl.uniform3f(P.u.uWB, WB[0], WB[1], WB[2]);
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, TE); gl.uniform1i(P.u.uE, 0);
+    gl.uniform1f(P.u.uW, ET.W); gl.uniform3f(P.u.uFull, ET.A.full[0], 1, ET.A.full[2]);
+  };
+  const v = VZ[view];
+  if (view !== 2){ levels(); gl.bindFramebuffer(gl.FRAMEBUFFER, LV[0].f); gl.viewport(0, 0, cv.width, cv.height); }
+  if (view === 1){
+    const sc = moonScale();
+    common(PM, sc, [-v.px*sc, v.py*sc]);
+    gl.uniform1f(PM.u.uExp, expo);
+    gl.uniform2f(PM.u.uMoon, m[0], m[1]); gl.uniform1f(PM.u.uRm, rm);
+    // the moon moves east against the stars; the shadow itself creeps east at the sun's rate
+    gl.uniform2f(PM.u.uSky, m[0] - 0.0411*DEG*S.t + 0.3, m[1] + 0.2);
+    gl.uniform3f(PM.u.uHalo, st.F[0], st.F[1], st.F[2]); gl.uniform2f(PM.u.uHaloC, st.c[0], st.c[1]);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, TA); gl.uniform1i(PM.u.uAlb, 1);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    glare(0.05, 6);
+    if (stand[0] || stand[1]){ const x = W/2 + v.px + stand[0]*rm/sc, y = H/2 + v.py - stand[1]*rm/sc;
+      ctx.strokeStyle = 'rgba(236,228,218,0.6)'; ctx.lineWidth = 1; ctx.beginPath();
+      ctx.moveTo(x - 9, y); ctx.lineTo(x - 3, y); ctx.moveTo(x + 3, y); ctx.lineTo(x + 9, y); ctx.moveTo(x, y - 9); ctx.lineTo(x, y - 3); ctx.moveTo(x, y + 3); ctx.lineTo(x, y + 9); ctx.stroke(); }
+  } else if (view === 2){
+    const sc = mapScale(), cen = [W/2 + v.px, H*0.44 + v.py];
+    common(PS, sc, [cen[0]*DPR, (H - cen[1])*DPR]);
+    gl.uniform2f(PS.u.uMoon, m[0], m[1]); gl.uniform1f(PS.u.uRm, rm);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    drawMapOverlay(sc, cen, m, rm);
+  } else {
+    const sc = earthScale();
+    common(PE, sc, [-v.px*sc, v.py*sc]);
+    const P = [m[0] + stand[0]*rm, m[1] + stand[1]*rm], here = lightAt(P[0], P[1], ET.A, [0,0,0,0]);
+    const peak = Math.max(ringPeak(P, sc/DPR*S.L), here[3]*0.6, 1e-12);
+    const t3 = Math.log(2.2/peak);
+    if (VZ[3].le === undefined) VZ[3].le = t3; else VZ[3].le += (t3 - VZ[3].le)*(1 - Math.exp(-dt/0.8));
+    gl.uniform1f(PE.u.uExp, Math.exp(VZ[3].le)*[1, 0.15, 6][expMode]);
+    gl.uniform2f(PE.u.uP, P[0], P[1]); gl.uniform1f(PE.u.uL, S.L);
+    const A = ET.A; gl.uniform3f(PE.u.uAd, A.Ads[0], A.Ads[1], A.Ads[2]); gl.uniform3f(PE.u.uBd, A.Bds[0], A.Bds[1], A.Bds[2]);
+    gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, TT); gl.uniform1i(PE.u.uT, 1);
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, TH); gl.uniform1i(PE.u.uH, 2);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    glare(0.32, 60000);
+    if (v.z < 3){ ctx.fillStyle = 'rgba(236,228,218,0.4)'; ctx.font = '11px "Courier New", monospace'; ctx.textAlign = 'center';
+      ctx.fillText('ring drawn to scale: the air is 1/100 of the earth’s radius', W/2 + v.px, H/2 + v.py + (RE/S.L)/sc + 34); }
+  }
+  // HUD
+  hud.style.display = hint.style.display = hide ? 'none' : '';
+  const C = contacts(), dist = Math.hypot(m[0], m[1]);
+  let phase;
+  if (dist > C.rP + rm) phase = S.t < 0 ? 'before the eclipse' : 'over';
+  else if (dist > C.rU + rm) phase = 'penumbral' + (dist < C.rP - rm ? ', the whole moon in the penumbra' : '');
+  else if (dist > C.rU - rm) phase = 'partial';
+  else phase = 'total';
+  const dmag = -2.5*Math.log10(Math.max(1e-30, st.F[1]));
+  let next = '';
+  if (C.U2 !== null){ if (S.t < -C.U2) next = 'totality begins in ' + hm(-C.U2 - S.t).slice(1); else if (S.t < C.U2) next = 'totality ends in ' + hm(C.U2 - S.t).slice(1); }
+  elCap.textContent = CAPS[view];
+  el1.textContent = 'greatest eclipse ' + hm(S.t) + '   ·   ' + phase + (next ? '   ·   ' + next : '') + '   ·   ' + SPEEDS[speed] + ' min/s' + (paused ? ' (held)' : '');
+  el2.textContent = 'the moon is ' + dmag.toFixed(1) + ' magnitudes fainter than full   ·   1/' + fmtN(1/Math.max(1e-30, st.F[1])) + ' of its light';
+  el3.textContent = CLOUDNAME[S.cloud] + '   ·   ' + (S.volc ? 'a recent great eruption' : 'clean stratosphere') + '   ·   ozone ' + (S.ozone ? 'on' : 'off') +
+    '   ·   moon ' + Math.round(S.L).toLocaleString('en') + ' km away   ·   exposure ' + ['follows the eye', 'set for the full moon', 'set for totality'][expMode];
+  elP.textContent = probe(m, rm);
+  requestAnimationFrame(frame);
+}
+function fmtN(x){ return x < 10 ? x.toFixed(1) : x < 1e4 ? Math.round(x).toLocaleString('en') : Number(x.toPrecision(2)).toLocaleString('en'); }
+function probe(m, rm){
+  if (!mouse) return '';
+  let rho = null;
+  if (view === 1){ const sc = moonScale(), v = VZ[1], o = [(mouse.x - W/2 - v.px)*sc, -(mouse.y - H/2 - v.py)*sc];
+    if (Math.hypot(o[0], o[1]) < rm) rho = [m[0] + o[0], m[1] + o[1]]; }
+  else if (view === 2){ const sc = mapScale(), v = VZ[2]; rho = [(mouse.x - W/2 - v.px)*sc, -(mouse.y - H*0.44 - v.py)*sc]; }
+  if (!rho) return '';
+  const e = lightAt(rho[0], rho[1], ET.A, [0,0,0,0]);
+  const Y = e[1], dm = -2.5*Math.log10(Math.max(1e-30, Y));
+  const rgb = [3.2406*e[0] - 1.5372*e[1] - 0.4986*e[2], -0.9689*e[0] + 1.8758*e[1] + 0.0415*e[2], 0.0557*e[0] - 0.2040*e[1] + 1.0570*e[2]].map((v, i) => Math.max(0, v*WB[i]));
+  const mx = Math.max(...rgb, 1e-30), tint = rgb[0]/mx > 0.9 && rgb[2]/mx < 0.35 ? 'red' : rgb[0]/mx > 0.9 && rgb[2]/mx < 0.7 ? 'amber' : rgb[2]/mx > 0.95 && rgb[0]/mx < 0.8 ? 'blue' : 'near white';
+  const sky = e[3] >= 0.999 ? 'the whole sun is up' : e[3] > 0 ? Math.round((1 - e[3])*100) + '% of the sun is behind the earth' : 'the sun is behind the earth: only the red ring';
+  return 'here: 1/' + fmtN(1/Math.max(1e-30, Y)) + ' of full sunlight (' + dm.toFixed(1) + ' mag), ' + tint + '   ·   standing here, ' + sky;
+}
+function drawMapOverlay(sc, cen, m, rm){
+  const C = contacts(), toS = (x, y) => [cen[0] + x/sc, cen[1] - y/sc];
+  ctx.lineWidth = 1; ctx.setLineDash([4, 5]); ctx.strokeStyle = 'rgba(236,228,218,0.35)';
+  for (const r of [C.rU, C.rP]){ ctx.beginPath(); ctx.arc(cen[0], cen[1], r/sc, 0, 2*Math.PI); ctx.stroke(); }
+  ctx.setLineDash([]);
+  // the moon's path
+  const sp = tSpan(); ctx.strokeStyle = 'rgba(236,228,218,0.25)'; ctx.beginPath();
+  for (let k = 0; k <= 40; k++){ const p = moonAt(-sp + 2*sp*k/40), s = toS(p[0], p[1]); k ? ctx.lineTo(s[0], s[1]) : ctx.moveTo(s[0], s[1]); } ctx.stroke();
+  const ms = toS(m[0], m[1]); ctx.strokeStyle = 'rgba(255,255,255,0.75)'; ctx.beginPath(); ctx.arc(ms[0], ms[1], rm/sc, 0, 2*Math.PI); ctx.stroke();
+  ctx.fillStyle = 'rgba(236,228,218,0.55)'; ctx.font = '11px "Courier New", monospace'; ctx.textAlign = 'left';
+  ctx.fillText('umbra', cen[0] + C.rU/sc*0.7071 + 6, cen[1] - C.rU/sc*0.7071); ctx.fillText('penumbra', cen[0] + C.rP/sc*0.7071 + 6, cen[1] - C.rP/sc*0.7071);
+  // profile along the horizontal through the axis
+  const pw = Math.min(W - 40, 640), ph = Math.min(120, H*0.16), x0 = W/2 - pw/2, y0 = H - 46 - ph;
+  if (y0 < cen[1] + 60) return;
+  ctx.fillStyle = 'rgba(0,0,0,0.55)'; ctx.fillRect(x0 - 8, y0 - 18, pw + 16, ph + 34);
+  ctx.strokeStyle = 'rgba(236,228,218,0.15)';
+  for (let d = 0; d <= 7; d++){ const y = y0 + ph*d/7; ctx.beginPath(); ctx.moveTo(x0, y); ctx.lineTo(x0 + pw, y); ctx.stroke(); }
+  const Wd = ET.W, ch = [[0, 'rgba(255,120,90,0.9)'], [1, 'rgba(240,240,240,0.95)'], [2, 'rgba(110,160,255,0.9)']];
+  const fz = [ET.A.full[0], 1, ET.A.full[2]];
+  for (const [c, col] of ch){ ctx.strokeStyle = col; ctx.beginPath();
+    for (let k = 0; k <= pw; k += 2){ const x = -Wd + 2*Wd*k/pw; Eat(x, 0, tmp); const v = Math.log10(Math.max(1e-12, tmp[c]/fz[c])); const y = y0 + ph*Math.min(1, -v/7);
+      k ? ctx.lineTo(x0 + k, y) : ctx.moveTo(x0 + k, y); } ctx.stroke(); }
+  ctx.fillStyle = 'rgba(236,228,218,0.6)'; ctx.textAlign = 'left';
+  ctx.fillText('light across the shadow, log scale: X (red), Y (white), Z (blue), each relative to full sun', x0, y0 - 5);
+  ctx.textAlign = 'right'; ctx.fillText('1', x0 - 2, y0 + 4); ctx.fillText('10⁻⁷', x0 - 2, y0 + ph + 4);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

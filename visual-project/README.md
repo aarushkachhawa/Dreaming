@@ -24,6 +24,49 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-11** — `2026-12-11-every-sunset.html`: a
+  hundred-and-twenty-eighth technique, and the archive's first lunar
+  eclipse. After last night's comet, the moon in the earth's shadow. It
+  does not go dark; it turns copper, because the only sunlight still
+  reaching it has grazed through the earth's atmosphere, been bent inward
+  by refraction and reddened on the way, and standing on the moon you
+  would see the earth as a black disc ringed with every sunrise and sunset
+  on the planet at once. That ring is what is computed. A point on the
+  moon is lit by integrating, over every bit of the limb (180 azimuths,
+  tangent heights every quarter kilometre up to 60 km), the solar surface
+  brightness at the place on the sun's disc that a ray through that bit of
+  air lands on after refraction bends it by about 70 arcminutes times the
+  air's density (with wavelength-dependent limb darkening), times the
+  transmission of the grazing path, times the solid angle that bit of ring
+  subtends; radiance is conserved through refraction, so the dimming by
+  spreading falls out of the geometry. Transmission is computed at 36
+  wavelengths along the chord through Rayleigh-scattering air (an 8 km
+  scale height, about seventy vertical atmospheres for a ray skimming the
+  ground), tropospheric haze, a stratospheric sulphate layer and the ozone
+  layer's Chappuis band, and the spectra are folded into CIE XYZ through
+  a 5778 K sun and the moon's reddish reflectance. Clouds stop the low
+  rays outright; their tops follow latitude round the terminator, high in
+  the tropics, and a random sum of waves stands for the day's weather,
+  which is why one side of the umbra is darker than the other. Rays that
+  reach the middle of the umbra have to be bent the most, so they come
+  from the lowest few kilometres, and the centre of the shadow is the
+  darkest. Near the edge the light comes through the ozone, which takes
+  out orange and greys the red. The result is tabulated over the shadow's
+  cross-section, stored as logarithms, and the moon (maria, Tycho's rays,
+  Copernicus, Kepler, Aristarchus, near side at full, albedo only) is drawn
+  through it, among procedural stars that come out as the moon fades, with
+  an exposure that follows a brightness-weighted mean of the disc and
+  compresses the range a little, as the eye does. 1 for the moon, 2 for the
+  shadow at the moon's distance on a log scale with its profile, 3 for the
+  earth seen from the moon: the ring drawn to scale and computed per pixel
+  from the same tables, so wheeling in on the rim shows the sun squashed
+  into a strip of air; click the moon in view 1 to choose where to stand.
+  C for the weather, V for a recent great eruption (the darkest
+  eclipses), O to take the ozone away, E for exposure, R for another
+  eclipse (a new distance, path and season), arrows for the speed of time,
+  H to hide the text, space to hold. Hover to ask a spot how much sunlight
+  reaches it. Open the file directly in a browser.
+
 - **2026-12-10** — `2026-12-10-hairy-star.html`: a
   hundred-and-twenty-seventh technique, and the archive's first comet.
   After last night's sea, back to the sky: a great comet a week or two
