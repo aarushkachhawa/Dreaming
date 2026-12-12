@@ -1,0 +1,14 @@
+{
+  "id": "20261211-benford-s-law-why-the-number-1-eb7501",
+  "date": "2026-12-11T10:10:49.505708",
+  "title": "Benford's Law: Why the Number 1 Leads the World",
+  "question": "Why do so many real-world datasets start with the digit 1 about 30% of the time, instead of the 11% we'd naively expect?",
+  "summary": "An exploration of Benford's Law, the strange first-digit pattern hiding in river lengths, stock prices, and tax returns, and what it reveals about scale, growth, and the shape of numbers in nature.",
+  "tags": [
+    "mathematics",
+    "statistics",
+    "probability",
+    "forensics",
+    "scale invariance"
+  ]
+}
