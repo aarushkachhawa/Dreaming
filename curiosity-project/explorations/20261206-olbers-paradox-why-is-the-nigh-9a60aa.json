@@ -1,0 +1,48 @@
+{
+  "id": "20261206-olbers-paradox-why-is-the-nigh-9a60aa",
+  "date": "2026-12-06T10:10:08.978573",
+  "title": "Olbers' Paradox: Why Is the Night Sky Dark?",
+  "question": "If the universe is vast and full of stars, why isn't every point in the night sky ablaze with light?",
+  "summary": "How the simple fact that the night sky is dark turns out to be evidence that the universe has a finite age, is expanding, and once glowed in every direction.",
+  "content": "\n<h2>A Question a Child Could Ask</h2>\n<p>Why is the night sky dark? The answer seems obvious: the Sun has set. But in the early 1800s Heinrich Olbers (building on Kepler and Halley) noticed that the obvious answer collides with a very reasonable picture of the cosmos. If the universe is infinite, eternal, static, and evenly sprinkled with stars, then every line of sight you draw from your eye should eventually end on the surface of some star. A star twice as far away appears four times dimmer, but there are four times as many stars in a shell at that distance. The two effects cancel exactly. Shell after shell adds the same amount of light, and the whole sky should blaze as bright as the surface of the Sun.</p>\n<p>It doesn't. That simple observation \u2014 darkness \u2014 turns out to be one of the most informative measurements in cosmology.</p>\n\n<h2>The Wrong Answers</h2>\n<p>Olbers himself proposed that interstellar dust absorbs the distant starlight. It is an elegant idea, but it fails: in an eternal universe the dust would absorb energy until it heated up and glowed as brightly as the stars themselves. Absorption only moves the problem around. Others suggested that stars are arranged hierarchically, in clusters of clusters, so that their density thins out with distance. That can work mathematically, but it requires a very contrived cosmos.</p>\n\n<h2>The Right Answer: The Universe Has a History</h2>\n<p>The resolution, first sketched intuitively by Edgar Allan Poe in his 1848 prose poem <em>Eureka</em> and later made precise by Lord Kelvin and modern cosmology, is that the universe is not eternal. It is about 13.8 billion years old. Light travels at a finite speed, so we can only see stars whose light has had time to reach us. Most lines of sight, followed backward, never hit a star \u2014 they run out of cosmic history first. The observable universe is a bubble with an edge in time, not in space.</p>\n<p>Two further effects deepen the darkness. Stars do not live forever; there simply isn't enough energy in all the stars that will ever exist to fill space with sunlight-level brightness. And the universe is expanding, which stretches light from distant sources to longer, weaker wavelengths \u2014 redshift drains energy from the most distant glow.</p>\n\n<h2>The Sky Is Not Actually Dark</h2>\n<p>Here is the beautiful twist. If you follow a line of sight back far enough, it <em>does</em> end on a glowing surface: the hot plasma that filled the universe about 380,000 years after the Big Bang. That surface was roughly as hot as a red dwarf star. Olbers was, in a sense, right \u2014 every direction ends on something bright. But expansion has stretched that light by a factor of about 1,100, cooling it from thousands of degrees to 2.7 kelvin. The sky glows uniformly in every direction; it just glows in microwaves. We call it the cosmic microwave background, and it is the ghost of Olbers' blazing sky.</p>\n\n<h2>What Darkness Teaches</h2>\n<p>Olbers' paradox is a model of how science works at its best: a commonplace fact, taken seriously, refutes an entire worldview. The darkness between the stars tells us that the universe had a beginning, that it is changing, and that the speed of light shapes what we can know. Every night, without instruments, anyone can look up and see evidence for the Big Bang \u2014 in what is <em>missing</em>.</p>\n",
+  "tags": [
+    "cosmology",
+    "physics",
+    "astronomy",
+    "paradox",
+    "history-of-science"
+  ],
+  "perspectives": [
+    {
+      "title": "Cosmology Perspective",
+      "description": "The finite age of the universe and the finite speed of light limit how much starlight can reach us. Expansion and redshift further weaken the light from distant sources, making darkness a direct consequence of Big Bang cosmology."
+    },
+    {
+      "title": "Thermodynamics Perspective",
+      "description": "An eternal, static universe would reach thermal equilibrium, with dust and stars at the same temperature. The darkness of the sky is a sign that the cosmos is far from equilibrium \u2014 the same disequilibrium that powers stars, life, and time's arrow."
+    },
+    {
+      "title": "History of Science Perspective",
+      "description": "Kepler, Halley, Olbers, Poe and Kelvin all wrestled with the puzzle. It shows how a question can stay open for centuries until the right conceptual framework \u2014 a universe with a history \u2014 makes the answer obvious."
+    },
+    {
+      "title": "Philosophy Perspective",
+      "description": "The paradox shows how absence can be evidence. An everyday non-event (no light) carries deep information, a reminder that what we fail to observe constrains our theories as much as what we do."
+    }
+  ],
+  "connections": [
+    "The cosmic microwave background",
+    "Big Bang cosmology and cosmic expansion",
+    "Redshift and the stretching of light",
+    "The finite speed of light and the observable universe",
+    "Thermodynamic equilibrium and heat death",
+    "Time's arrow and the low-entropy past",
+    "The Fermi Paradox as another argument from absence"
+  ],
+  "openQuestions": [
+    "Is the universe spatially infinite beyond our observable horizon, and can we ever know?",
+    "Will accelerating expansion eventually make even neighboring galaxies vanish from view, leaving future astronomers unable to discover the Big Bang?",
+    "What other everyday observations secretly encode deep facts about the universe?",
+    "How should we reason about parts of the cosmos that are permanently beyond any possible observation?"
+  ]
+}
