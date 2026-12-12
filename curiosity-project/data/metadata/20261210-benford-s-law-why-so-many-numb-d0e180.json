@@ -1,0 +1,14 @@
+{
+  "id": "20261210-benford-s-law-why-so-many-numb-d0e180",
+  "date": "2026-12-10T10:10:52.216485",
+  "title": "Benford's Law: Why So Many Numbers Start With 1",
+  "question": "Why do the first digits of real-world numbers, from river lengths to tax returns, favor 1 far more than 9?",
+  "summary": "How a pattern spotted on worn logarithm tables reveals the multiplicative, scale-free nature of the world, and why it helps catch fraud.",
+  "tags": [
+    "mathematics",
+    "statistics",
+    "probability",
+    "forensics",
+    "scale-invariance"
+  ]
+}
