@@ -24,6 +24,52 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-12** — `2026-12-12-night-shining.html`: a
+  hundred-and-twenty-ninth technique, and the archive's first noctilucent
+  clouds. After last night's eclipse, sunlight that comes round the curve
+  of the earth again, but this time it lands on ice. At the top of the
+  mesosphere, 83 km up, the summer air is the coldest on the planet and
+  what little water there is freezes onto meteor dust as grains a few tens
+  of nanometres across; by day they are invisible. Around midnight in the
+  weeks either side of midsummer, at 50-65 degrees north, with the sun 6 to
+  16 degrees down, the air beneath them is in the earth's shadow while they
+  are not, and they glow blue-white over the northern horizon. Nothing is
+  painted. Each pixel is a line of sight from a lake shore 3 m above the
+  water, walked out through a spherical atmosphere to the ice layer; at
+  each step air (Rayleigh, 8 km scale height) and haze (Mie, 1.2 km) send
+  the eye whatever sunlight reaches that point, and sunlight reaches it
+  only if the straight ray to the sun clears the ground and the tops of
+  the weather near where it grazes. Its colour is the grazing path's
+  optical depth (Rayleigh, haze and the ozone layer's Chappuis band),
+  integrated by brute force into a table indexed by height and distance to
+  the top of the air, as Bruneton and Neyret index theirs, so the shadow's
+  edge is resolved finely. The ice is a single scattering layer: sunlight
+  arriving there, times its optical depth along the line of sight (thicker
+  toward the horizon, where the eye looks along it), times a small-grain
+  phase function, scattering as one over wavelength to the fourth, times
+  the air between it and the eye. That is why the clouds are blue and
+  silver, gold where they sit low behind a long path of air, and copper
+  along their upper edge where the light that reaches them has skimmed the
+  weather. Where the ray to the sun dips under the weather they simply
+  stop, a sharp edge that climbs and falls as the sun swings round under
+  the pole. Their shape is the shape of gravity waves breaking near the
+  mesopause: long bands some fifty kilometres apart crossed by a second set
+  and, in patches, short billows, all bent by a slow warp, carried toward
+  the west-south-west by the mesopause wind, and filtered by each pixel's
+  footprint on the layer so the distant bands do not alias. A spruce shore
+  2 km off, the lake mirroring everything with Fresnel's reflectance at
+  grazing incidence and a few catspaws, stars turning about the pole, and
+  an eye that adapts to the brightest of the sky and the ice. 1 for the
+  sky, 2 for the side view: the plane through you and the sun, heights
+  stretched, coloured by the sunlight reaching each point, with grazing
+  rays and lines of sight, so you can see why the ice is lit and the air
+  under it is not. Drag to look around, wheel to zoom, arrows for the speed
+  and the hour, C to clear the weather off the horizon (the shadow drops
+  and more of the layer lights), O to take away the ozone, R for another
+  night (latitude, date, storms, wind), H to hide the text, space to hold.
+  Hover to ask how far away the ice is and what light reaches it. Open the
+  file directly in a browser.
+
 - **2026-12-11** — `2026-12-11-every-sunset.html`: a
   hundred-and-twenty-eighth technique, and the archive's first lunar
   eclipse. After last night's comet, the moon in the earth's shadow. It

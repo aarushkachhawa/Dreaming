@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Night Shining</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; height:100%; width:100%; }
+  canvas { display:block; position:fixed; inset:0; width:100%; height:100%; }
+  canvas#o { cursor:grab; touch-action:none; }
+  #hud { position:fixed; top:14px; left:16px; color:#e6e8ee; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.85);
+    pointer-events:none; user-select:none; max-width:min(700px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #probe { opacity:.86; }
+  #cap { opacity:.7; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#e6e8ee; opacity:.6; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #nogl { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#ccd; font-family:'Courier New', monospace; }
+  @media (max-width:640px){ #hud{ font-size:11px; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="o"></canvas>
+<div id="nogl">this piece needs WebGL 2</div>
+<div id="hud"><b>Night Shining</b><br><span id="cap"></span><br><span id="l1"></span><br><span id="l2"></span><br><span id="l3"></span><br><span id="probe"></span></div>
+<div id="hint">1 &mdash; the northern sky&nbsp;&nbsp;|&nbsp;&nbsp;2 &mdash; the shadow, side on&nbsp;&nbsp;|&nbsp;&nbsp;drag &mdash; look around&nbsp;&nbsp;|&nbsp;&nbsp;wheel &mdash; zoom&nbsp;&nbsp;|&nbsp;&nbsp;&larr; &rarr; &mdash; slower / faster&nbsp;&nbsp;|&nbsp;&nbsp;&uarr; &darr; &mdash; earlier / later&nbsp;&nbsp;|&nbsp;&nbsp;C &mdash; weather&nbsp;&nbsp;|&nbsp;&nbsp;O &mdash; ozone&nbsp;&nbsp;|&nbsp;&nbsp;R &mdash; another night&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; hold</div>
+<script>
+(function(){
+"use strict";
+// Night shining. Noctilucent clouds: the highest clouds on earth, a thin veil of ice 83 km up at the
+// top of the mesosphere, where in high summer the air is the coldest anywhere on the planet (around
+// minus 130 C) and the little water vapour there freezes onto meteoric dust as grains a few tens of
+// nanometres across. By day they are far too thin to see. They show only in the hour or two around
+// midnight in the weeks either side of the summer solstice, at latitudes 50-65 degrees, when the sun
+// is 6 to 16 degrees below the horizon: low enough that the air beneath them has gone dark, high
+// enough that sunlight still reaches 83 km over the northern horizon. Then they glow, electric blue
+// and silver, in long bands and herringbone billows against a sky that is otherwise night.
+//
+// Nothing here is painted. Each pixel is a line of sight from a lake shore at 3 m. It is walked out
+// through a spherical atmosphere (radius 6371 km, air to 100 km) to the cloud layer; at each step
+// air molecules (Rayleigh, 1/lambda^4, scale height 8 km) and haze (Mie, forward, 1.2 km) send toward
+// the eye whatever sunlight reaches that point. That sunlight has come round the curve of the earth:
+// it reaches a point only if the straight ray from the point to the sun clears the ground and the
+// tops of the weather (a few to a dozen kilometres up, near where the ray grazes), and it arrives
+// dimmed and coloured by the whole grazing path, Rayleigh, haze and the ozone layer's Chappuis band.
+// That path's optical depth is precomputed by brute force into a table indexed the way Bruneton and
+// Neyret index theirs (height, and distance to the top of the air), so the horizon is resolved finely.
+//
+// The cloud is a single scattering layer at 83 km. Its brightness is the sunlight reaching it, times
+// its optical depth along the line of sight (thicker toward the horizon, where the eye looks along the
+// layer), times a phase function for small grains (mostly Rayleigh, with some forward scattering),
+// times the transmission of the air between it and the eye. The grains are small, so like the air
+// they scatter blue far more than red; and the light reaching them has come through the ozone, which
+// takes out orange: both are why the clouds are blue-white while the lowest sky under them is the
+// reddened remains of twilight. Where the ray to the sun dips below the weather the layer is in
+// shadow, and the clouds simply end, a sharp edge that climbs and falls as the sun swings round under
+// the pole.
+//
+// The clouds' shape is the shape of the waves in the air. Gravity waves launched by weather far below
+// grow as the air thins until they break near the mesopause; NLC trace them as long parallel bands
+// (tens of kilometres apart) crossed by a second set, and in places by short billows a few kilometres
+// apart. Here those are sums of plane waves, bent by a slowly turning warp, carried by the wind at
+// the mesopause (tens of metres a second toward the west-south-west), and the fine structure is
+// filtered by the size of each pixel's footprint on the layer so the distant bands do not alias.
+const cv=document.getElementById('c'), ov=document.getElementById('o');
+const hud=document.getElementById('hud'), hint=document.getElementById('hint');
+const QS=new URLSearchParams(location.search);
+const gl=cv.getContext('webgl2',{antialias:false,alpha:false,premultipliedAlpha:false,preserveDrawingBuffer:QS.has('shot')});
+if(!gl){ document.getElementById('nogl').style.display='flex'; return; }
+const octx=ov.getContext('2d');
+const PI=Math.PI, TAU=2*PI, DEG=PI/180;
+const clamp=(x,a,b)=>x<a?a:(x>b?b:x);
+const smooth=(a,b,x)=>{ const t=clamp((x-a)/(b-a),0,1); return t*t*(3-2*t); };
+function rng(seed){ let a=seed>>>0; return function(){ a=(a+0x6D2B79F5)>>>0; let t=a;
+  t=Math.imul(t^(t>>>15),t|1); t^=t+Math.imul(t^(t>>>7),t|61); return ((t^(t>>>14))>>>0)/4294967296; }; }
+
+// ---------------------------------------------------------------- the air
+const R=6371, RT=R+100, RC=R+83, EYE=0.003, HH=Math.sqrt(RT*RT-R*R);
+const BR=[5.802e-3,13.558e-3,33.1e-3];   // Rayleigh scattering per km at sea level, 680/550/440 nm
+const BO=[0.650e-3,1.881e-3,0.085e-3];   // ozone (Chappuis) absorption per km at the layer's peak
+const BM=0.004, HM=1.2, HR=8, G=0.76;    // haze: scattering per km, scale height, forward bias
+const E_SUN=20;
+const ozD=h=>Math.max(0,1-Math.abs(h-25)/15);
+
+// Optical depth from a point at radius r, along a direction with cosine-of-zenith mu, to the top of
+// the air. rgb: Rayleigh + haze, a: the ozone column (scaled in the shader so ozone can be removed).
+const NX=48, NM=192;
+const LUT=new Float32Array(NX*NM*4);
+(function(){
+  for(let j=0;j<NX;j++){
+    const xr=j/(NX-1), rho=HH*xr, r=Math.sqrt(rho*rho+R*R);
+    for(let i=0;i<NM;i++){
+      const xmu=i/(NM-1), dmin=RT-r, dmax=rho+HH, d=dmin+xmu*(dmax-dmin);
+      const mu=d<1e-9?1:clamp((HH*HH-rho*rho-d*d)/(2*r*d),-1,1);
+      const N=500, dt=d/N; let a=0,b=0,c=0,z=0;
+      for(let k=0;k<N;k++){
+        const t=(k+0.5)*dt, h=Math.sqrt(r*r+t*t+2*r*mu*t)-R;
+        const er=Math.exp(-h/HR), em=BM*1.11*Math.exp(-h/HM);
+        a+=BR[0]*er+em; b+=BR[1]*er+em; c+=BR[2]*er+em; z+=ozD(h);
+      }
+      const o=(j*NM+i)*4;
+      LUT[o]=Math.min(a*dt,60); LUT[o+1]=Math.min(b*dt,60); LUT[o+2]=Math.min(c*dt,60); LUT[o+3]=Math.min(z*dt,6e4);
+    }
+  }
+})();
+function lutCPU(r,mu){
+  const rho=Math.sqrt(Math.max(r*r-R*R,0)), dis=r*r*(mu*mu-1)+RT*RT;
+  const d=Math.max(0,-r*mu+Math.sqrt(Math.max(dis,0)));
+  const dmin=RT-r, dmax=rho+HH;
+  const xmu=clamp((d-dmin)/Math.max(dmax-dmin,1e-6),0,1), xr=clamp(rho/HH,0,1);
+  const fx=xmu*(NM-1), fy=xr*(NX-1), i0=Math.min(Math.floor(fx),NM-2), j0=Math.min(Math.floor(fy),NX-2);
+  const u=fx-i0, v=fy-j0, out=[0,0,0,0];
+  for(let c=0;c<4;c++){
+    const a=LUT[(j0*NM+i0)*4+c], b=LUT[(j0*NM+i0+1)*4+c], e=LUT[((j0+1)*NM+i0)*4+c], f=LUT[((j0+1)*NM+i0+1)*4+c];
+    out[c]=(a*(1-u)+b*u)*(1-v)+(e*(1-u)+f*u)*v;
+  }
+  return out;
+}
+
+// ---------------------------------------------------------------- nights
+// lat: degrees north; dec: the sun's declination; block: height (km) of the tallest weather where the
+// sunlight grazes; tau: vertical optical depth of the brightest cloud; cover: how much of the layer
+// holds ice; wind: speed (km/s) and the bearing it blows toward.
+const NIGHTS=[
+  { name:'the shore of a lake at 57°N, two nights after midsummer', lat:57, dec:23.3, block:7, tau:0.003, cover:0.62, ws:0.045, wb:245 },
+  { name:'a bright display at 55°N, early July', lat:55, dec:22.6, block:6, tau:0.0042, cover:0.75, ws:0.055, wb:235 },
+  { name:'59°N at midsummer, the sky barely dark', lat:59, dec:23.43, block:8, tau:0.0026, cover:0.55, ws:0.040, wb:255 },
+  { name:'53°N in the middle of June, a deep night for these clouds', lat:53, dec:23.2, block:6, tau:0.0034, cover:0.6, ws:0.05, wb:240 },
+  { name:'57°N with storms along the northern horizon', lat:57, dec:23.0, block:12, tau:0.0034, cover:0.7, ws:0.06, wb:250 },
+];
+let nI=QS.has('n')?(+QS.get('n'))%NIGHTS.length:0, NT=NIGHTS[nI], seed=20261212+nI*977;
+let ozone=1, weather=1;
+
+// the sun, from local solar time
+function sunAt(th){
+  const H=(th-12)*15*DEG, la=NT.lat*DEG, de=NT.dec*DEG;
+  const alt=Math.asin(Math.sin(la)*Math.sin(de)+Math.cos(la)*Math.cos(de)*Math.cos(H));
+  const az=Math.atan2(Math.sin(H),Math.cos(H)*Math.sin(la)-Math.tan(de)*Math.cos(la))+PI;
+  return {alt,az,v:[Math.sin(az)*Math.cos(alt),Math.sin(alt),Math.cos(az)*Math.cos(alt)]};
+}
+let T0,T1;
+function nightSpan(){
+  const la=NT.lat*DEG, de=NT.dec*DEG;
+  const c=(Math.sin(-4*DEG)-Math.sin(la)*Math.sin(de))/(Math.cos(la)*Math.cos(de));
+  const H=Math.acos(clamp(c,-1,1))/DEG;
+  T0=12+H/15; T1=36-H/15;
+  if(T1-T0<1.2){ T0=23.4; T1=24.6; }
+}
+nightSpan();
+let th=QS.has('t')?+QS.get('t'):T0+(T1-T0)*0.42;
+let speed=120, hold=false;
+
+// ---------------------------------------------------------------- GL
+function sh(type,src){ const s=gl.createShader(type); gl.shaderSource(s,src); gl.compileShader(s);
+  if(!gl.getShaderParameter(s,gl.COMPILE_STATUS)){ console.error(gl.getShaderInfoLog(s)); throw new Error('shader'); } return s; }
+const VS=`#version 300 es
+in vec2 a; void main(){ gl_Position=vec4(a,0.,1.); }`;
+const FS=`#version 300 es
+precision highp float;
+const float PI=3.14159265, R=6371., RT=6471., RC=6454., EYE=0.003, HR=8., HM=1.2;
+uniform vec2 uRes; uniform vec3 uCF, uCR, uCU; uniform float uTan;
+uniform vec3 uSun; uniform float uOz, uBlock, uTau, uCover, uTime, uExp, uSid, uLat, uSeed;
+uniform vec2 uWind;
+uniform sampler2D uLut;
+out vec4 fc;
+const vec3 BR=vec3(5.802e-3,13.558e-3,33.1e-3), BO=vec3(0.650e-3,1.881e-3,0.085e-3);
+const float BM=0.004, G=0.76, E_SUN=20.;
+const vec3 AMB=vec3(0.42,0.62,1.0);
+const float HH=sqrt(RT*RT-R*R);
+
+float h12(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float h13(vec3 p){ p=fract(p*vec3(.1031,.1030,.0973)); p+=dot(p,p.yxz+33.33); return fract((p.x+p.y)*p.z); }
+vec3 h33(vec3 p){ p=fract(p*vec3(.1031,.1030,.0973)); p+=dot(p,p.yxz+33.33); return fract((p.xxy+p.yxx)*p.zyx); }
+float vn(vec2 p){ vec2 i=floor(p), f=fract(p); vec2 u=f*f*(3.-2.*f);
+  return mix(mix(h12(i),h12(i+vec2(1,0)),u.x),mix(h12(i+vec2(0,1)),h12(i+vec2(1,1)),u.x),u.y); }
+// fbm whose octaves fade to their mean as they shrink below the pixel's footprint (fp, in the same units)
+float fbm(vec2 p, float fp){ float s=0., a=.5, w=1.; mat2 m=mat2(1.6,1.2,-1.2,1.6);
+  for(int i=0;i<5;i++){ float k=smoothstep(1.,.3,fp*w); s+=a*mix(.5,vn(p),k); p=m*p+3.7; a*=.5; w*=2.; } return s/.97; }
+float n1(float x){ float i=floor(x), f=fract(x); float u=f*f*(3.-2.*f); return mix(h12(vec2(i,7.1)),h12(vec2(i+1.,7.1)),u); }
+
+vec4 lut(float r, float mu){
+  float rho=sqrt(max(r*r-R*R,0.)), dis=r*r*(mu*mu-1.)+RT*RT;
+  float d=max(0.,-r*mu+sqrt(max(dis,0.)));
+  float dmin=RT-r, dmax=rho+HH;
+  float xmu=clamp((d-dmin)/max(dmax-dmin,1e-6),0.,1.), xr=clamp(rho/HH,0.,1.);
+  vec2 uv=vec2(.5/192.+xmu*(1.-1./192.), .5/48.+xr*(1.-1./48.));
+  return texture(uLut,uv);
+}
+// sunlight arriving at p: zero if the straight ray to the sun passes below the weather
+vec3 sunT(vec3 p){
+  float r=length(p), mu=dot(p,uSun)/r;
+  float ht = mu<0. ? r*sqrt(1.-mu*mu)-R : 1e4;
+  float vis=smoothstep(uBlock-4.,uBlock+4.,ht);
+  if(vis<=0.) return vec3(0.);
+  vec4 o=lut(r,mu);
+  return exp(-(o.rgb+BO*uOz*o.a))*vis;
+}
+float ozD(float h){ return max(0.,1.-abs(h-25.)/15.); }
+
+// the mesospheric ice, in km east/north of the eye on the layer, at sim time t
+float nlc(vec2 q, float fp){
+  float t=uTime;
+  vec2 qa=q-uWind*t;
+  vec2 sd=vec2(uSeed*.731, uSeed*.317);
+  // the ice lives poleward; how far south it reaches wanders
+  float zone=smoothstep(160., 900., q.y+260.*(fbm(qa/900.+sd,fp/900.)-.5));
+  float patchy=smoothstep(1.-uCover-.1, 1.-uCover+.28, fbm(qa/300.+sd+11.,fp/300.))*smoothstep(.2,.7,fbm(qa/95.+sd+23.,fp/95.));
+  vec2 wq=qa+70.*vec2(fbm(qa/160.+sd+3.1,fp/160.)-.5, fbm(qa/160.+sd+7.7,fp/160.)-.5)*2.;
+  wq+=14.*vec2(fbm(qa/45.+sd+5.,fp/45.)-.5, fbm(qa/45.+sd+9.,fp/45.)-.5);
+  float a1=uSeed*2.3, a2=a1+1.15, a3=a1+1.57;
+  vec2 d1=vec2(cos(a1),sin(a1)), d2=vec2(cos(a2),sin(a2)), d3=vec2(cos(a3),sin(a3));
+  float L1=52., L2=27., L3=7.5;
+  float f1=smoothstep(.5,.12,fp/L1), f2=smoothstep(.5,.12,fp/L2), f3=smoothstep(.5,.12,fp/L3);
+  float b1=mix(.5,.5+.5*sin(dot(wq,d1)*6.2832/L1+t*.00035),f1);
+  float b2=mix(.5,.5+.5*sin(dot(wq,d2)*6.2832/L2-t*.0006),f2);
+  float b3=mix(.5,.5+.5*sin(dot(wq,d3)*6.2832/L3+t*.0013),f3);
+  float bill=smoothstep(.6,.85,fbm(qa/70.+sd+t*.00002+19.,fp/70.));
+  float fib=fbm(vec2(dot(wq,d1),dot(wq,d3))/vec2(3.,14.)+sd,fp/3.);
+  float dn=zone*patchy;
+  dn*=(.12+.88*pow(b1,2.2))*mix(1.,b2*b2*1.6,.55)*mix(1.,.15+1.7*b3*b3,bill*.8);
+  dn*=smoothstep(.15,.85,fib)*1.4+.1;
+  return dn;
+}
+
+float treeTop(float az){ // degrees above the true horizon, along a far shore 2 km off
+  float a=az/0.0174533;
+  float hill=.25+.9*n1(a*.045+3.)+.35*n1(a*.13+9.);
+  float best=hill+.15*n1(a*1.7);
+  float w=.34;
+  float ci=floor(a/w);
+  for(int k=-2;k<=2;k++){
+    float c=ci+float(k);
+    float r=h12(vec2(c,uSeed));
+    if(r<.12) continue;
+    float cx=(c+.5+.6*(h12(vec2(c,2.7))-.5))*w;
+    float ht=hill+.35+1.4*h12(vec2(c,5.3))*(.45+.55*n1(a*.07));
+    float hw=ht*.17+.06;
+    float x=abs(a-cx);
+    float y=ht*(1.-x/hw);
+    float tier=fract((ht-y)*3.2+h12(vec2(c,1.9)));
+    y-=tier*.05*(x/hw)*ht;
+    best=max(best,y);
+  }
+  return best;
+}
+
+vec3 stars(vec3 d, float pxA){
+  // into the frame of the turning sky
+  float la=uLat;
+  vec3 p=vec3(0.,sin(la),cos(la)), e1=vec3(1.,0.,0.), e2=normalize(cross(p,e1));
+  vec3 q=vec3(dot(d,e1),dot(d,e2),dot(d,p));
+  float c=cos(uSid), s=sin(uSid); q.xy=mat2(c,s,-s,c)*q.xy;
+  const float K=170.;
+  vec3 g=q*K, cc=floor(g);
+  float h=h13(cc);
+  if(h>.07) return vec3(0.);
+  vec3 sp=normalize((cc+.5+.4*(h33(cc)-.5))/K);
+  float a=length(q-sp)/pxA;
+  float m=pow(h/.07,.6);
+  float b=.00025*exp(-m*6.5)*exp(-a*a*.9);
+  vec3 tint=mix(vec3(1.,.82,.62),vec3(.75,.85,1.),h33(cc+9.).x);
+  return tint*b;
+}
+
+// one line of sight, from the eye out to the ice layer
+vec3 sky(vec3 d, float pxA, out vec3 Tv){
+  vec3 o=vec3(0.,R+EYE,0.);
+  float b=dot(o,d), c=dot(o,o)-RC*RC;
+  float tc=-b+sqrt(b*b-c);
+  float mu=dot(d,uSun);
+  float pr=3./(16.*PI)*(1.+mu*mu);
+  float pm=1.5/(4.*PI)*(1.-G*G)*(1.+mu*mu)/((2.+G*G)*pow(1.+G*G-2.*G*mu,1.5));
+  vec3 L=vec3(0.), od=vec3(0.);
+  const int N=40;
+  for(int i=0;i<N;i++){
+    float f0=float(i)/float(N), f1=float(i+1)/float(N);
+    float t0=tc*f0*f0, t1=tc*f1*f1, tm=.5*(t0+t1), ds=t1-t0;
+    vec3 p=o+d*tm; float r=length(p), h=r-R;
+    float dr=exp(-h/HR), dm=exp(-h/HM);
+    vec3 ext=BR*dr+vec3(BM*1.11*dm)+BO*uOz*ozD(h);
+    vec3 tv=exp(-(od+ext*ds*.5)); od+=ext*ds;
+    vec3 sr=BR*dr; float sm=BM*dm;
+    float muS=dot(p,uSun)/r;
+    float am=smoothstep(-.2,.35,muS);
+    vec3 amb=.12*am*am/(4.*PI)*AMB;
+    L+=tv*(sunT(p)*(sr*pr+sm*pm)+(sr+sm)*amb)*ds;
+  }
+  Tv=exp(-od);
+  L*=E_SUN;
+  vec3 P=o+d*tc, n=P/RC;
+  float cz=max(dot(d,n),.05);
+  // the layer: thicker to the eye where it is seen edge-on
+  vec2 q=vec2(R*atan(P.x,P.y), R*atan(P.z,P.y));
+  float fp=tc*pxA/cz;
+  float dn=nlc(q,fp);
+  if(dn>0.){
+    vec3 lam=BR/BR.g;
+    vec3 tau=uTau*dn/cz*lam;
+    float ph=.75*pr+.25*(1.-.36)/(4.*PI*pow(1.36-1.2*mu,1.5));
+    L+=E_SUN*sunT(P)*tau*ph*Tv;
+  }
+  // the night sky's own faint light, airglow near 90 km
+  L+=vec3(.55,.7,.5)*3.e-7/max(cz,.12)*Tv;
+  L+=stars(d,pxA)*Tv;
+  return L;
+}
+
+vec3 tone(vec3 x){ x=1.-exp(-x); return pow(clamp(x,0.,1.),vec3(1./2.2)); }
+
+void main(){
+  vec2 s=(gl_FragCoord.xy-.5*uRes)/(.5*uRes.y);
+  vec3 d=normalize(uCF+(s.x*uCR+s.y*uCU)*uTan);
+  float pxA=2.*uTan/uRes.y;
+  float az=atan(d.x,d.z);
+  float el=asin(clamp(d.y,-1.,1.))/0.0174533;
+  float shore=-atan(EYE/2.)/0.0174533;     // the far shore's waterline, below the true horizon
+  vec3 col;
+  float tt=treeTop(az);
+  vec3 Tv;
+  if(el>shore){
+    if(el<tt){
+      vec3 ref=sky(normalize(vec3(d.x,.12,d.z)),pxA,Tv);
+      col=ref*.012+vec3(2e-7,2.5e-7,3e-7);
+    } else col=sky(d,pxA,Tv);
+  } else {
+    // a still lake: the sky mirrored, broken a little by catspaws
+    float dist=EYE/max(tan(-el*0.0174533),1e-6);
+    vec2 wp=vec2(d.x,d.z)/max(length(d.xz),1e-6)*dist;
+    float ripple=(vn(wp*vec2(9.,2.5)+uTime*.0015)-.5)*.9+(vn(wp*vec2(31.,8.)-uTime*.002)-.5)*.45;
+    float calm=smoothstep(.35,.75,vn(wp*.6+vec2(uTime*.0003,0.)));
+    float sl=ripple*(.004+.012*(1.-calm));
+    float elr=-el+sl*57.3;
+    float c2=sin(-el*0.0174533);
+    float F=.02+.98*pow(1.-c2,5.);
+    if(2.*shore-el+sl*57.3<tt){
+      col=vec3(2e-7,2.5e-7,3e-7)*F;
+    } else {
+      float er=max(elr,.02)*0.0174533;
+      vec3 dr=vec3(d.x/length(d.xz)*cos(er),sin(er),d.z/length(d.xz)*cos(er));
+      col=sky(dr,pxA*1.5,Tv)*F;
+    }
+    col+=vec3(1.5e-7,2e-7,2.5e-7);
+  }
+  // the eye's darkness: a little grain, so the deepest blacks are not flat
+  float gr=(h12(gl_FragCoord.xy+fract(uTime*.013)*91.)-.5)*1.4e-3;
+  fc=vec4(tone(col*uExp)+gr,1.);
+}`;
+let P;
+{
+  const p=gl.createProgram(); gl.attachShader(p,sh(gl.VERTEX_SHADER,VS)); gl.attachShader(p,sh(gl.FRAGMENT_SHADER,FS)); gl.linkProgram(p);
+  if(!gl.getProgramParameter(p,gl.LINK_STATUS)){ console.error(gl.getProgramInfoLog(p)); throw new Error('link'); }
+  const u={}; const n=gl.getProgramParameter(p,gl.ACTIVE_UNIFORMS); for(let i=0;i<n;i++){ const a=gl.getActiveUniform(p,i); u[a.name.replace('[0]','')]=gl.getUniformLocation(p,a.name); }
+  P={p,u};
+}
+const vb=gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER,vb); gl.bufferData(gl.ARRAY_BUFFER,new Float32Array([-1,-1,3,-1,-1,3]),gl.STATIC_DRAW);
+const al=gl.getAttribLocation(P.p,'a'); gl.enableVertexAttribArray(al); gl.vertexAttribPointer(al,2,gl.FLOAT,false,0,0);
+const tex=gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D,tex);
+gl.texImage2D(gl.TEXTURE_2D,0,gl.RGBA16F,NM,NX,0,gl.RGBA,gl.FLOAT,LUT);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MIN_FILTER,gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_MAG_FILTER,gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_S,gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D,gl.TEXTURE_WRAP_T,gl.CLAMP_TO_EDGE);
+
+// ---------------------------------------------------------------- CPU twins (exposure, probe, diagram)
+const dot=(a,b)=>a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const len=a=>Math.sqrt(dot(a,a));
+const dirAE=(az,el)=>[Math.sin(az)*Math.cos(el),Math.sin(el),Math.cos(az)*Math.cos(el)];
+function blockH(){ return NT.block*(weather?1:0.35); }
+function sunTCPU(p,s){
+  const r=len(p), mu=dot(p,s)/r, ht=mu<0?r*Math.sqrt(1-mu*mu)-R:1e4, b=blockH();
+  const vis=smooth(b-4,b+4,ht); if(vis<=0) return [0,0,0];
+  const o=lutCPU(r,mu);
+  return [0,1,2].map(i=>Math.exp(-(o[i]+BO[i]*ozone*o[3]))*vis);
+}
+function skyCPU(d,s){
+  const o=[0,R+EYE,0], b=dot(o,d), c=dot(o,o)-RC*RC, tc=-b+Math.sqrt(b*b-c);
+  const mu=dot(d,s), pr=3/(16*PI)*(1+mu*mu), pm=1.5/(4*PI)*(1-G*G)*(1+mu*mu)/((2+G*G)*Math.pow(1+G*G-2*G*mu,1.5));
+  const L=[0,0,0], od=[0,0,0], AMB=[0.42,0.62,1.0], N=40;
+  for(let i=0;i<N;i++){
+    const f0=i/N, f1=(i+1)/N, t0=tc*f0*f0, t1=tc*f1*f1, tm=(t0+t1)/2, ds=t1-t0;
+    const p=[d[0]*tm,o[1]+d[1]*tm,d[2]*tm], r=len(p), h=r-R;
+    const dr=Math.exp(-h/HR), dm=Math.exp(-h/HM), Ts=sunTCPU(p,s);
+    const am=smooth(-0.2,0.35,dot(p,s)/r), amb=0.12*am*am/(4*PI);
+    for(let k=0;k<3;k++){
+      const ext=BR[k]*dr+BM*1.11*dm+BO[k]*ozone*ozD(h), tv=Math.exp(-(od[k]+ext*ds*0.5)); od[k]+=ext*ds;
+      L[k]+=tv*(Ts[k]*(BR[k]*dr*pr+BM*dm*pm)+(BR[k]*dr+BM*dm)*amb*AMB[k])*ds;
+    }
+  }
+  return L.map(x=>x*E_SUN);
+}
+const lum=c=>0.2126*c[0]+0.7152*c[1]+0.0722*c[2];
+// where on the layer, along the sun's bearing, the sunlight gives out
+function litEdge(s){
+  const sa=Math.atan2(s[0],s[2]), hs=[Math.sin(sa),0,Math.cos(sa)];
+  const lit=g=>{ const P=[RC*Math.sin(g)*hs[0],RC*Math.cos(g),RC*Math.sin(g)*hs[2]]; const r=RC, mu=dot(P,s)/r;
+    const ht=mu<0?r*Math.sqrt(1-mu*mu)-R:1e4; return ht>blockH(); };
+  let a=-0.2, b=0.2;
+  if(lit(a)) return {all:true};
+  if(!lit(b)) return {none:true};
+  for(let k=0;k<40;k++){ const m=(a+b)/2; if(lit(m)) b=m; else a=m; }
+  const g=(a+b)/2, P=[RC*Math.sin(g)*hs[0],RC*Math.cos(g),RC*Math.sin(g)*hs[2]];
+  const o=[0,R+EYE,0], v=[P[0]-o[0],P[1]-o[1],P[2]-o[2]], el=Math.asin(v[1]/len(v));
+  return {g, el, dist:R*g};
+}
+
+// ---------------------------------------------------------------- view
+let W=0,H=0,DPR=1,scale=1;
+let view=QS.has('v')?+QS.get('v'):1;
+let camAz=QS.has('az')?+QS.get('az')*DEG:null, camEl=QS.has('el')?+QS.get('el')*DEG:9*DEG, fov=QS.has('fov')?+QS.get('fov')*DEG:58*DEG;
+function resize(){
+  DPR=Math.min(window.devicePixelRatio||1,2); W=innerWidth; H=innerHeight;
+  const px=W*H*DPR*DPR; scale=Math.min(1,Math.sqrt(1.1e6/px));
+  cv.width=Math.round(W*DPR*scale); cv.height=Math.round(H*DPR*scale);
+  ov.width=Math.round(W*DPR); ov.height=Math.round(H*DPR);
+}
+addEventListener('resize',resize); resize();
+function camBasis(){
+  const f=dirAE(camAz,camEl), up=[0,1,0];
+  let r=[up[1]*f[2]-up[2]*f[1],up[2]*f[0]-up[0]*f[2],up[0]*f[1]-up[1]*f[0]]; const lr=len(r); r=r.map(x=>x/lr);
+  const u=[f[1]*r[2]-f[2]*r[1],f[2]*r[0]-f[0]*r[2],f[0]*r[1]-f[1]*r[0]];
+  return {f,r,u};
+}
+function rayAt(mx,my){
+  const {f,r,u}=camBasis(), t=Math.tan(fov/2)*(H/Math.max(W,H))*(W>H?1:1);
+  const sx=(mx-W/2)/(H/2), sy=-(my-H/2)/(H/2), tn=vTan();
+  const d=[f[0]+(sx*r[0]+sy*u[0])*tn,f[1]+(sx*r[1]+sy*u[1])*tn,f[2]+(sx*r[2]+sy*u[2])*tn], l=len(d);
+  return d.map(x=>x/l);
+}
+function vTan(){ return Math.tan(fov/2)*Math.min(1,H/W*1.6); }
+
+// ---------------------------------------------------------------- input
+let drag=null, mouse=null;
+ov.addEventListener('pointerdown',e=>{ drag={x:e.clientX,y:e.clientY,az:camAz,el:camEl}; ov.setPointerCapture(e.pointerId); ov.style.cursor='grabbing'; });
+ov.addEventListener('pointermove',e=>{ mouse={x:e.clientX,y:e.clientY};
+  if(drag&&view===1){ const k=2*vTan()/H; camAz=drag.az-(e.clientX-drag.x)*k; camEl=clamp(drag.el+(e.clientY-drag.y)*k,-10*DEG,80*DEG); } });
+ov.addEventListener('pointerup',()=>{ drag=null; ov.style.cursor='grab'; });
+ov.addEventListener('pointerleave',()=>{ mouse=null; });
+ov.addEventListener('wheel',e=>{ e.preventDefault(); fov=clamp(fov*Math.exp(e.deltaY*0.001),8*DEG,110*DEG); },{passive:false});
+const SPEEDS=[0,15,30,60,120,240,480,960];
+addEventListener('keydown',e=>{
+  const k=e.key.toLowerCase();
+  if(k==='1') view=1; else if(k==='2') view=2;
+  else if(k===' '){ hold=!hold; e.preventDefault(); }
+  else if(k==='arrowright'){ const i=SPEEDS.indexOf(speed); speed=SPEEDS[Math.min(SPEEDS.length-1,i+1)]; e.preventDefault(); }
+  else if(k==='arrowleft'){ const i=SPEEDS.indexOf(speed); speed=SPEEDS[Math.max(1,i-1)]; e.preventDefault(); }
+  else if(k==='arrowup'){ th=Math.max(T0,th-0.25); e.preventDefault(); }
+  else if(k==='arrowdown'){ th=Math.min(T1,th+0.25); e.preventDefault(); }
+  else if(k==='o') ozone=ozone?0:1;
+  else if(k==='c') weather=weather?0:1;
+  else if(k==='h'){ const hd=hud.style.display==='none'; hud.style.display=hint.style.display=hd?'':'none'; }
+  else if(k==='r'){ nI=(nI+1)%NIGHTS.length; NT=NIGHTS[nI]; seed=(seed*16807+nI*131)%2147483647; nightSpan(); th=T0+(T1-T0)*0.25; simT=0; camAz=null; expo=null; }
+});
+
+// ---------------------------------------------------------------- loop
+let simT=QS.has('st')?+QS.get('st'):0, expo=null, last=performance.now(), lastExpo=0, expoTarget=1;
+const fmtT=h=>{ h=((h%24)+24)%24; const H2=Math.floor(h), M=Math.floor((h-H2)*60); return String(H2).padStart(2,'0')+':'+String(M).padStart(2,'0'); };
+const compass=a=>{ const n=['N','NNE','NE','ENE','E','ESE','SE','SSE','S','SSW','SW','WSW','W','WNW','NW','NNW']; return n[Math.round(((a/DEG)%360+360)%360/22.5)%16]; };
+const fmtK=x=>Math.round(x).toLocaleString('en-US');
+function frame(now){
+  const dt=Math.min(0.1,(now-last)/1000); last=now;
+  if(!hold){ th+=dt*speed/3600; simT+=dt*speed; if(th>T1){ th=T0; } }
+  const sun=sunAt(th), s=sun.v;
+  if(camAz===null) camAz=Math.atan2(Math.sin(sun.az),Math.cos(sun.az))*0.55;
+  // the eye adapts to the brightest of the northern sky, slowly
+  if(now-lastExpo>250||expo===null){
+    lastExpo=now;
+    const a=sun.az, l1=lum(skyCPU(dirAE(a,4*DEG),s)), l2=lum(skyCPU(dirAE(camAz,camEl),s)), l3=lum(skyCPU(dirAE(a,25*DEG),s));
+    // and to the brightest of the ice, where it is lit
+    let lc=0;
+    for(const ee of [3,6,10,16]){ const d=dirAE(a,ee*DEG), o=[0,R+EYE,0], b=dot(o,d), c=dot(o,o)-RC*RC, t=-b+Math.sqrt(b*b-c);
+      const Pc=[d[0]*t,o[1]+d[1]*t,d[2]*t], cz=Math.max(dot(d,Pc)/RC,0.05), ts=sunTCPU(Pc,s);
+      lc=Math.max(lc,E_SUN*NT.tau*lum(ts.map((x,i)=>x*BR[i]/BR[1]))/cz*0.12); }
+    const ref=Math.max(0.55*l1+0.3*l2+0.15*l3,0.035*lc,1.2e-6);
+    expoTarget=clamp(0.3/ref,0.5,1.8e5);
+    if(expo===null) expo=expoTarget;
+  }
+  expo*=Math.exp((Math.log(expoTarget)-Math.log(expo))*Math.min(1,dt*1.5));
+  if(view===1){
+    const {f,r,u}=camBasis();
+    gl.viewport(0,0,cv.width,cv.height);
+    gl.useProgram(P.p); const U=P.u;
+    gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D,tex); gl.uniform1i(U.uLut,0);
+    gl.uniform2f(U.uRes,cv.width,cv.height);
+    gl.uniform3fv(U.uCF,f); gl.uniform3fv(U.uCR,r); gl.uniform3fv(U.uCU,u);
+    gl.uniform1f(U.uTan,vTan());
+    gl.uniform3fv(U.uSun,s);
+    gl.uniform1f(U.uOz,ozone); gl.uniform1f(U.uBlock,blockH()); gl.uniform1f(U.uTau,NT.tau); gl.uniform1f(U.uCover,NT.cover);
+    gl.uniform1f(U.uTime,simT); gl.uniform1f(U.uExp,expo);
+    gl.uniform1f(U.uSid,(th-24)*15.041*DEG); gl.uniform1f(U.uLat,NT.lat*DEG); gl.uniform1f(U.uSeed,(seed%997)/997*7.3+1.);
+    const wb=NT.wb*DEG; gl.uniform2f(U.uWind,NT.ws*Math.sin(wb),NT.ws*Math.cos(wb));
+    gl.drawArrays(gl.TRIANGLES,0,3);
+    octx.setTransform(DPR,0,0,DPR,0,0); octx.clearRect(0,0,W,H);
+    drawCompass(f,r,u);
+  } else drawDiagram(s,sun);
+  updateHud(sun,s);
+  requestAnimationFrame(frame);
+}
+
+function project(d){
+  const {f,r,u}=camBasis(), z=dot(d,f); if(z<=0) return null;
+  const t=vTan(); return [W/2+dot(d,r)/z/t*(H/2), H/2-dot(d,u)/z/t*(H/2)];
+}
+function drawCompass(){
+  octx.font='11px "Courier New", monospace'; octx.textAlign='center'; octx.fillStyle='rgba(230,232,238,0.38)';
+  for(let k=0;k<16;k++){ const a=k*22.5*DEG, p=project(dirAE(a,-0.6*DEG)); if(p&&p[0]>20&&p[0]<W-20&&p[1]<H-40) octx.fillText(compass(a),p[0],Math.min(H-34,p[1]+26)); }
+}
+
+// side view: the plane holding the zenith and the sun
+const dg=document.createElement('canvas'); const GW=420, GH=110; dg.width=GW; dg.height=GH; const dgx=dg.getContext('2d'); const dimg=dgx.createImageData(GW,GH);
+const G0=-14*DEG, G1=24*DEG, HMAX=110;
+function drawDiagram(s,sun){
+  const dep=-sun.alt, sa=sun.az;
+  // in-plane: x toward the sun's bearing, y up. s = (cos dep, -sin dep)
+  const sx=Math.cos(dep), sy=-Math.sin(dep);
+  const b=blockH();
+  for(let j=0;j<GH;j++){
+    const h=HMAX*(1-(j+0.5)/GH);
+    for(let i=0;i<GW;i++){
+      const g=G0+(G1-G0)*(i+0.5)/GW, r=R+h;
+      const px=r*Math.sin(g), py=r*Math.cos(g), mu=(px*sx+py*sy)/r;
+      const ht=mu<0?r*Math.sqrt(1-mu*mu)-R:1e4, vis=smooth(b-4,b+4,ht);
+      let c=[0,0,0];
+      if(vis>0){ const o=lutCPU(r,mu); const den=Math.exp(-h/HR);
+        c=[0,1,2].map(k=>Math.exp(-(o[k]+BO[k]*ozone*o[3]))*vis*Math.pow(den,0.18)); }
+      const q=(j*GW+i)*4, isC=Math.abs(h-83)<0.9;
+      const k2=isC?1.6:0.85;
+      dimg.data[q]=255*Math.pow(clamp(c[0]*k2,0,1),0.6); dimg.data[q+1]=255*Math.pow(clamp(c[1]*k2,0,1),0.6); dimg.data[q+2]=255*Math.pow(clamp(c[2]*k2*(isC?1.2:1),0,1),0.6);
+      if(vis<=0){ dimg.data[q]=8+(isC?14:0); dimg.data[q+1]=10+(isC?16:0); dimg.data[q+2]=18+(isC?26:0); }
+      dimg.data[q+3]=255;
+    }
+  }
+  dgx.putImageData(dimg,0,0);
+  octx.setTransform(DPR,0,0,DPR,0,0);
+  octx.fillStyle='#04050a'; octx.fillRect(0,0,W,H);
+  const top=Math.max(150,H*0.22), bot=H-120, x0=30, x1=W-30;
+  const X=g=>x0+(g-G0)/(G1-G0)*(x1-x0), Y=h=>bot-(h/HMAX)*(bot-top);
+  octx.imageSmoothingEnabled=true; octx.drawImage(dg,x0,top,x1-x0,bot-top);
+  const toGH=(px,py)=>[Math.atan2(px,py),Math.hypot(px,py)-R];
+  octx.lineWidth=1;
+  // grazing rays: the edge of the shadow and the light above it
+  for(const ht of [b,20,40,60]){
+    const g=dep, nx=Math.sin(g), ny=Math.cos(g), r0=R+ht;
+    octx.strokeStyle=ht===b?'rgba(255,200,150,0.75)':'rgba(255,220,180,0.22)'; octx.setLineDash(ht===b?[]:[3,4]);
+    octx.beginPath(); let first=true;
+    for(let u=-4200;u<=300;u+=20){ const px=r0*nx+u*sx, py=r0*ny+u*sy; const [gg,hh]=toGH(px,py);
+      if(hh>HMAX||gg<G0||gg>G1){ first=true; continue; } if(first){ octx.moveTo(X(gg),Y(hh)); first=false; } else octx.lineTo(X(gg),Y(hh)); }
+    octx.stroke();
+  }
+  octx.setLineDash([]);
+  // lines of sight
+  octx.strokeStyle='rgba(200,215,255,0.32)';
+  for(const e of [1,4,8,14,24,45]){
+    const ee=e*DEG, dx=Math.cos(ee), dy=Math.sin(ee); octx.beginPath(); let first=true;
+    for(let t=0;t<4000;t+=5){ const px=t*dx, py=R+EYE+t*dy; const [gg,hh]=toGH(px,py); if(hh>83) break; if(gg>G1) break;
+      if(first){ octx.moveTo(X(gg),Y(hh)); first=false; } else octx.lineTo(X(gg),Y(hh)); }
+    octx.stroke();
+    const t=(-(R+EYE)*dy+Math.sqrt(((R+EYE)*dy)**2-((R+EYE)**2-RC*RC))); const [gg]=toGH(t*dx,R+EYE+t*dy);
+    if(gg<G1){ octx.fillStyle='rgba(200,215,255,0.5)'; octx.font='10px "Courier New", monospace'; octx.textAlign='center'; octx.fillText(e+'°',X(gg),Y(83)-6); }
+  }
+  // ground, observer, labels
+  octx.fillStyle='#0c0d10'; octx.fillRect(x0,bot,x1-x0,3);
+  octx.fillStyle='#fff'; octx.beginPath(); octx.arc(X(0),bot,3,0,TAU); octx.fill();
+  octx.font='11px "Courier New", monospace'; octx.fillStyle='rgba(230,232,238,0.6)'; octx.textAlign='left';
+  octx.fillText('83 km: the ice',x0+4,Y(83)-14);
+  octx.fillText('25 km: ozone',x0+4,Y(25)-4);
+  octx.fillText(b.toFixed(0)+' km: the tops of the weather',x0+4,Y(b)-4);
+  octx.textAlign='center'; octx.fillText('you',X(0),bot+16);
+  octx.textAlign='right'; octx.fillText('toward the sun, '+compass(sa)+'  →',x1,bot+16);
+  octx.textAlign='left'; octx.fillText('←  away from the sun',x0,bot+16);
+  for(let km=-1000;km<=2500;km+=500){ if(!km) continue; const g=km/R; if(g<G0||g>G1) continue; octx.fillStyle='rgba(230,232,238,0.3)'; octx.textAlign='center'; octx.fillText(fmtK(km)+' km',X(g),bot+32); }
+  octx.textAlign='left'; octx.fillStyle='rgba(230,232,238,0.45)';
+  octx.fillText('heights stretched ×'+Math.round(((bot-top)/HMAX)/((x1-x0)/((G1-G0)*R)))+'; the earth unrolled flat; colour is the sunlight that reaches each point',x0,bot+52);
+}
+
+function updateHud(sun,s){
+  const dep=-sun.alt/DEG;
+  const shadowOver=R*(1/Math.cos(sun.alt)-1);
+  document.getElementById('cap').textContent=NT.name;
+  document.getElementById('l1').textContent='local solar time '+fmtT(th)+'   the sun '+dep.toFixed(1)+'° below the '+compass(sun.az)+' horizon   time ×'+speed+(hold?'  (held)':'')+(ozone?'':'   no ozone')+(weather?'':'   no weather');
+  const e=litEdge(s); let l2;
+  if(dep<0) l2='the sun is up; the ice is invisible in daylight';
+  else if(e.none) l2='the sun is too deep: the ice is in the earth’s shadow everywhere you can see';
+  else if(e.all) l2='the sky is still too bright: everything up to the ice is in sunlight';
+  else l2='overhead, the shadow reaches '+fmtK(Math.min(shadowOver+blockH()/Math.cos(sun.alt),9999))+' km up; the 83 km layer is lit only beyond '+fmtK(e.dist)+' km to the '+compass(sun.az)+', '+(e.el/DEG).toFixed(1)+'° above the horizon and below';
+  document.getElementById('l2').textContent=l2;
+  document.getElementById('l3').textContent=dep<6?'noctilucent clouds show when the sun is 6–16° down; it is still too light':(dep>16?'the sun is too deep for them':'');
+  let pr='';
+  if(mouse&&view===1){
+    const d=rayAt(mouse.x,mouse.y), el=Math.asin(d[1]);
+    if(el>0){
+      const o=[0,R+EYE,0], b=dot(o,d), c=dot(o,o)-RC*RC, t=-b+Math.sqrt(b*b-c), Pc=[d[0]*t,o[1]+d[1]*t,d[2]*t];
+      const g=Math.acos(Pc[1]/RC), mu=dot(Pc,s)/RC, ht=mu<0?RC*Math.sqrt(1-mu*mu)-R:null;
+      const latN=NT.lat+Math.asin(clamp(Pc[2]/RC/Math.max(Math.sin(g),1e-9),-1,1))*Math.sin(g)/DEG;
+      let w='';
+      if(ht===null) w='the sun is above its horizon';
+      else { const tg=-dot(Pc,s); w=(ht>blockH()?'in sunlight that grazed the earth '+ht.toFixed(0)+' km up, '+fmtK(tg)+' km nearer the sun':'in shadow: the ray to the sun dips to '+ht.toFixed(0)+' km'); }
+      pr=(el/DEG).toFixed(1)+'° up, '+compass(Math.atan2(d[0],d[2]))+': the ice layer is '+fmtK(t)+' km away, over '+latN.toFixed(1)+'°N, '+w;
+    } else pr='the lake';
+  }
+  document.getElementById('probe').textContent=pr;
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
