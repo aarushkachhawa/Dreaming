@@ -1,0 +1,48 @@
+{
+  "id": "20261213-olbers-paradox-why-is-the-nigh-ac79c9",
+  "date": "2026-12-13T10:09:55.817202",
+  "title": "Olbers' Paradox: Why Is the Night Sky Dark?",
+  "question": "If the universe is vast and full of stars, why isn't every point of the night sky ablaze with light?",
+  "summary": "A simple question about the darkness between the stars turns out to be evidence that the universe has a finite age and is expanding.",
+  "content": "\n<p>Look up on a clear night and you see mostly black. That seems too obvious to question, yet it puzzled astronomers for centuries. If the universe were infinite, eternal, and evenly filled with stars, then every line of sight should eventually end on the surface of a star. The whole sky should blaze as bright as the face of the Sun. This is Olbers' paradox, named after Heinrich Olbers, who stated it in 1823, though Kepler, Halley and others had noticed it earlier.</p>\n\n<h2>Why the Argument Seems Airtight</h2>\n<p>Picture the sky divided into thin spherical shells centered on Earth. A distant shell's stars each look dimmer, falling off as the square of distance, but the number of stars in the shell grows as the square of distance too. The two effects cancel exactly: every shell contributes the same amount of light. Add up infinitely many shells and you get infinite brightness, or at least a sky that is uniformly as bright as a stellar surface once nearer stars block farther ones. Something in the premises has to be false.</p>\n\n<h2>The Wrong Answers</h2>\n<p>The first instinct is dust: interstellar clouds absorb the light. But absorbed light heats the dust until it glows just as brightly, so dust only moves the problem around. Another early idea was that stars are clustered in a finite galaxy surrounded by empty space. That works for one galaxy but fails once we learn the universe is filled with galaxies in every direction.</p>\n\n<h2>The Real Answer: Age and Expansion</h2>\n<p>The decisive solution is that the universe has a finite age. Light travels at a finite speed, so we can only see out to a distance light has crossed in about 13.8 billion years. Beyond that horizon there is no light yet arriving. Our sight lines run out before most of them hit a star. Edgar Allan Poe guessed something like this in his 1848 prose-poem <em>Eureka</em>, decades before the physics existed to back it up.</p>\n<p>Expansion adds a second effect. Light from distant galaxies is stretched to longer wavelengths as space expands, dimming it and shifting it out of the visible range. Stars also do not shine forever; they have finite lifetimes and a finite supply of fuel, so even in principle there is not enough energy in the universe to fill all of space with starlight.</p>\n\n<h2>The Sky Is Not Actually Dark</h2>\n<p>Here is the twist: in one sense Olbers was right. Every direction does end on a glowing surface. It is not a star but the surface of last scattering, the moment about 380,000 years after the Big Bang when the universe became transparent. That surface was as hot as a star, around 3,000 kelvin. Expansion has since stretched that light by a factor of about 1,100, into microwaves at under 3 kelvin. The cosmic microwave background is the bright sky Olbers expected, redshifted beyond what our eyes can see.</p>\n\n<h2>Why It Matters</h2>\n<p>The darkness of the night sky is one of the simplest observations anyone can make, and it carries real information: the universe had a beginning, or at least changed dramatically in a finite time. A child's question, looked at carefully, points directly at the Big Bang. It is a good example of how a paradox is often a sign that one hidden assumption, here eternity and stasis, deserves to be dropped.</p>\n",
+  "tags": [
+    "cosmology",
+    "physics",
+    "astronomy",
+    "paradox",
+    "history-of-science"
+  ],
+  "perspectives": [
+    {
+      "title": "Cosmology Perspective",
+      "description": "The finite age of the universe and the speed of light create an observable horizon; most sight lines never reach a star within it. Expansion redshifts and dilutes the light that does arrive."
+    },
+    {
+      "title": "Thermodynamics Perspective",
+      "description": "Stars burn finite fuel. There simply is not enough energy in all the matter of the universe to bring space up to stellar-surface temperature, so a uniformly bright sky is energetically impossible."
+    },
+    {
+      "title": "Historical Perspective",
+      "description": "Kepler used the dark sky to argue for a finite cosmos; Halley and de Ch\u00e9seaux refined the argument; Poe intuited the finite-age solution. The paradox shows how long a correct observation can wait for the right theory."
+    },
+    {
+      "title": "Philosophy of Science Perspective",
+      "description": "The paradox is a model case of reasoning from a mundane fact to a deep conclusion. It shows that 'obvious' observations can rule out entire classes of cosmological models."
+    }
+  ],
+  "connections": [
+    "Cosmic microwave background radiation",
+    "Big Bang cosmology and the age of the universe",
+    "Redshift and the expanding universe",
+    "The observable universe and cosmic horizons",
+    "Stellar lifetimes and nucleosynthesis",
+    "Kepler's arguments for a finite cosmos",
+    "Thermodynamic arrow of time"
+  ],
+  "openQuestions": [
+    "In the far future, as galaxies recede beyond our horizon, how much will future astronomers be able to infer about the universe's history?",
+    "Is the universe spatially infinite, and if so, does Olbers' reasoning reveal anything about what lies beyond the horizon?",
+    "Are there other everyday observations that encode deep cosmological facts we have not yet noticed?",
+    "What would the night sky look like in a universe with a different expansion history, such as one dominated by dark energy from the start?"
+  ]
+}

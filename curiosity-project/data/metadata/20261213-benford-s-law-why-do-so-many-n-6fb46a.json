@@ -1,0 +1,14 @@
+{
+  "id": "20261213-benford-s-law-why-do-so-many-n-6fb46a",
+  "date": "2026-12-13T10:10:19.162075",
+  "title": "Benford's Law: Why Do So Many Numbers Start with 1?",
+  "question": "Why do the leading digits of real-world numbers follow a strangely lopsided pattern instead of being evenly spread?",
+  "summary": "An exploration of Benford's law, the surprising first-digit pattern found in populations, prices and physical constants, and why it exposes both multiplicative growth and fraud.",
+  "tags": [
+    "mathematics",
+    "statistics",
+    "probability",
+    "logarithms",
+    "forensics"
+  ]
+}
