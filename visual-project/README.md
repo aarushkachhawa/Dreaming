@@ -24,6 +24,47 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-13** — `2026-12-13-hundred-eyes.html`: a
+  hundred-and-thirtieth technique, and the archive's first structural
+  colour in a living thing: a peacock's tail. After three nights of
+  sunlight bent and scattered by air and ice, light sorted by a crystal
+  inside a feather. The only pigment in a peacock feather is melanin, which
+  is brown; every blue, green, copper and gold in the eye is interference.
+  Inside each barbule, rows of melanin rods about a tenth of a micrometre
+  thick lie in keratin with air between them, stacked four to a dozen rows
+  deep in a lattice about a quarter of a wavelength apart (after Zi et al.,
+  PNAS 2003), and the colour of a ring is the lattice spacing of the
+  barbules there. Nothing is painted. Each lattice is reduced along its
+  depth to a one-dimensional stack (a keratin skin, then rows of rods as an
+  effective medium, melanin n = 2.0 - 0.06i filling pi d / 4a of the row,
+  alternating with keratin and air, over an absorbing melanin core) and its
+  reflectance is computed exactly by the characteristic-matrix method for s
+  and p light, at 41 wavelengths and 48 angles, for six kinds of barbule
+  (navy heart, blue ring, copper ring, green ring, gold band, loose barbs)
+  each at six spacings; the spectra are folded through the CIE 1931
+  observer and the spectrum of the light, and those tables are the only
+  colour on the feather. Tip a barbule and the path between rows shortens:
+  the peak slides toward blue, the gold goes green, the green goes blue.
+  The feather is a rachis and barbs that leave it ever more steeply toward
+  the tip, curving, each with its barbules in a shallow V, its own twist
+  and undulation; which barbule a barb carries depends on its distance from
+  the heart of the eye, barb by barb, so the rings step from barb to barb
+  as they do on a real feather. Below the eye the barbs are unhooked and
+  loose, lying every which way, so they are dimmer and the dark shows
+  between them. Each barbule is a curved mirror: it shows the room in its
+  mirror direction (a window, the evening sun or a candle, and a dim room)
+  blurred by its curvature, times the lattice's reflectance at that angle.
+  Under candlelight (1900 K, the eye adapting a third of the way) the navy
+  heart all but goes out. 1 for one feather, 2 for the train (86 eyes in a
+  dish-shaped fan, each at its own angle to the light), 3 for the inside of
+  a barbule: the rod lattice, its reflectance spectrum against straight-on,
+  and every kind of barbule's colour from 0 to 80 degrees. Drag to tilt,
+  shift-drag to move the light, wheel to zoom, L for the light, S to
+  shiver the train as a peacock rattles it (the loose barbs swing more
+  than the eyes), R for another bird, H to hide the text, space to hold.
+  Hover to ask a barbule its lattice, the angle the light meets it and the
+  wavelength it returns most. Open the file directly in a browser.
+
 - **2026-12-12** — `2026-12-12-night-shining.html`: a
   hundred-and-twenty-ninth technique, and the archive's first noctilucent
   clouds. After last night's eclipse, sunlight that comes round the curve

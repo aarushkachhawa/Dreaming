@@ -1,0 +1,740 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hundred Eyes</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; height:100%; width:100%; }
+  canvas { display:block; position:fixed; inset:0; width:100%; height:100%; }
+  canvas#o { cursor:grab; touch-action:none; }
+  #hud { position:fixed; top:14px; left:16px; color:#e8e6e0; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.85);
+    pointer-events:none; user-select:none; max-width:min(700px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #probe { opacity:.86; }
+  #cap { opacity:.7; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#e8e6e0; opacity:.6; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #nogl { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#ccd; font-family:'Courier New', monospace; }
+  @media (max-width:640px){ #hud{ font-size:11px; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="o"></canvas>
+<div id="nogl">this piece needs WebGL 2</div>
+<div id="hud"><b>Hundred Eyes</b><br><span id="cap"></span><br><span id="l1"></span><br><span id="l2"></span><br><span id="probe"></span></div>
+<div id="hint">1 &mdash; one feather&nbsp;&nbsp;|&nbsp;&nbsp;2 &mdash; the train&nbsp;&nbsp;|&nbsp;&nbsp;3 &mdash; inside a barbule&nbsp;&nbsp;|&nbsp;&nbsp;drag &mdash; tilt&nbsp;&nbsp;|&nbsp;&nbsp;shift-drag &mdash; move the light&nbsp;&nbsp;|&nbsp;&nbsp;wheel &mdash; zoom&nbsp;&nbsp;|&nbsp;&nbsp;L &mdash; daylight / evening / candle&nbsp;&nbsp;|&nbsp;&nbsp;S &mdash; shiver&nbsp;&nbsp;|&nbsp;&nbsp;R &mdash; another bird&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; hold</div>
+<script>
+(function(){
+"use strict";
+// Hundred eyes. Hera set the hundred eyes of Argus in the peacock's tail. There is no pigment in
+// them that is blue, green or gold: the only pigment in a peacock feather is melanin, which is brown.
+// Every colour in the eye is structural. Inside the cortex of each barbule (the tiny flattened
+// ribbons that hang off every barb, a few hundredths of a millimetre wide) melanin rods about a
+// tenth of a micrometre thick lie side by side in rows, bound by keratin, with air between them,
+// stacked a few to a dozen rows deep in a lattice whose spacing is about a quarter of a wavelength
+// of light. Light reflected from each row arrives back in step for one band of wavelengths and out
+// of step for the rest; the melanin beneath soaks up what gets through. Zi et al. (PNAS 2003)
+// measured the lattices: blue barbules have a spacing near 140 nm and nine to twelve rows, green
+// about 150, yellow about 165 with six rows, brown about 185 with four. The colours of the eye are
+// the lattice spacing changing from barbule to barbule across the vane.
+//
+// Here nothing is painted. Each lattice is reduced along its depth to a one-dimensional stack: a
+// keratin skin, then N pairs of layers, a row of rods (an effective medium: rods of melanin, n = 2.0
+// - 0.06i, filling pi d / 4a of the row, the rest keratin, n = 1.54, mixed with air) and a gap of
+// keratin and air, over an absorbing melanin core. Its reflectance is computed exactly by the
+// characteristic-matrix method for s and p light at 41 wavelengths and 48 angles of incidence, for
+// six kinds of barbule each at six spacings (about 5% either way, as barbules vary), and the spectra
+// are folded through the CIE 1931 observer and the spectrum of the light, daylight (6500 K), evening
+// sun (3500 K) or candlelight (1900 K). Those tables are the only source of colour on the feather.
+// Look at a barbule more obliquely and the path difference between rows shortens: the peak moves to
+// shorter wavelengths, the green ring turns blue, the gold turns green. That is the iridescence.
+//
+// The feather is a rachis, and barbs leaving it at an angle that steepens toward the tip, curving,
+// each with its barbules in a shallow V either side of the barb's own shaft. Each barb has its own
+// small twist, and undulates; the vane is curved. In the eye the barbs are hooked into a closed
+// vane; below it they are loose, straggling, with the dark showing between. Which kind of barbule a
+// barb carries at each point depends on the distance from the heart of the eye, measured barb by
+// barb, so the rings step from barb to barb as they do on a real feather. Each barbule reflects like
+// a curved mirror: what it sends the eye is the room in its mirror direction (a window or lamp, and
+// a dim room) blurred by its curvature, times the lattice's reflectance at that angle. From behind,
+// the barbules are dull brown, as they are.
+
+const cv = document.getElementById('c'), ov = document.getElementById('o');
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false, preserveDrawingBuffer:true });
+if (!gl) { document.getElementById('nogl').style.display = 'flex'; return; }
+const ctx = ov.getContext('2d');
+const QS = new URLSearchParams(location.search);
+const hasCBF = !!gl.getExtension('EXT_color_buffer_float');
+
+// ---------- the physics: thin-film stacks ----------
+const LAMS = []; for (let l = 380; l <= 780; l += 10) LAMS.push(l);
+const NL = LAMS.length;
+const KER = 1.54, MELR = 2.0, MELI = -0.06, SUBR = 1.6, SUBI = -0.25;
+// six kinds of barbule: the lattice spacing a, rod diameter d, rows N, keratin skin c, air in the keratin fa
+const ZONES = [
+  { name:'heart',      a:132, d:101, N:12, c:15,  fa:0.50, say:'the heart, navy' },
+  { name:'turquoise',  a:143, d:106, N:10, c:15,  fa:0.50, say:'the blue ring' },
+  { name:'copper',     a:215, d:135, N:4,  c:120, fa:0.50, say:'the copper ring' },
+  { name:'green',      a:160, d:114, N:9,  c:15,  fa:0.50, say:'the green ring' },
+  { name:'gold',       a:176, d:121, N:6,  c:15,  fa:0.50, say:'the gold band' },
+  { name:'fringe',     a:162, d:115, N:6,  c:40,  fa:0.45, say:'the loose barbs' },
+];
+const ZN = ZONES.length, ZJ = 6, WM = 48;  // texture: WM angles x (ZN*ZJ) rows
+const JIT = j => 0.95 + 0.10 * j / (ZJ - 1);
+
+let _r = 0, _i = 0;
+function csq(ar, ai) { const m = Math.hypot(ar, ai); let r = Math.sqrt(Math.max(0,(m + ar) / 2)), i = Math.sqrt(Math.max(0,(m - ar) / 2)); if (ai < 0) i = -i; _r = r; _i = i; }
+function buildStack(z, scale) {
+  const a = z.a * scale, d = z.d * scale, f = Math.PI * d / (4 * a);
+  const eK = (1 - z.fa) * KER * KER + z.fa;                  // keratin with air (eps, real)
+  const eMr = MELR * MELR - MELI * MELI, eMi = 2 * MELR * MELI;
+  csq(f * eMr + (1 - f) * eK, f * eMi); const rowR = _r, rowI = -Math.abs(_i);
+  const nk = Math.sqrt(eK);
+  const nr = [KER], ni = [0], dd = [z.c];
+  for (let k = 0; k < z.N; k++) { nr.push(rowR); ni.push(rowI); dd.push(d); nr.push(nk); ni.push(0); dd.push(a - d); }
+  return { nr, ni, dd, a, d, f, nk, rowR, rowI };
+}
+// reflectance spectrum (unpolarised) of a stack at sin(theta0) = s0, into out[NL]
+function spectrum(st, s0, out) {
+  const L = st.nr.length;
+  for (let k = 0; k < NL; k++) out[k] = 0;
+  const er = new Float64Array(L), ei = new Float64Array(L), kr = new Float64Array(L), ki = new Float64Array(L);
+  for (let pol = 0; pol < 2; pol++) {
+    const etaOf = (nr, ni) => {
+      // cos theta = sqrt(1 - (s0/n)^2)
+      const m2 = nr * nr + ni * ni, qr = s0 * nr / m2, qi = -s0 * ni / m2;
+      csq(1 - (qr * qr - qi * qi), -(2 * qr * qi)); let cr = _r, ci = _i;
+      let ncr = nr * cr - ni * ci, nci = nr * ci + ni * cr;
+      if (ncr < 0) { cr = -cr; ci = -ci; ncr = -ncr; nci = -nci; }
+      let e_r, e_i;
+      if (pol === 0) { e_r = ncr; e_i = nci; }
+      else { const cm = cr * cr + ci * ci; e_r = (nr * cr + ni * ci) / cm; e_i = (ni * cr - nr * ci) / cm; }
+      return [e_r, e_i, ncr, nci];
+    };
+    for (let j = 0; j < L; j++) { const q = etaOf(st.nr[j], st.ni[j]); er[j] = q[0]; ei[j] = q[1]; kr[j] = 2 * Math.PI * st.dd[j] * q[2]; ki[j] = 2 * Math.PI * st.dd[j] * q[3]; }
+    const qs = etaOf(SUBR, SUBI), q0 = etaOf(1, 0);
+    for (let k = 0; k < NL; k++) {
+      const lam = LAMS[k];
+      let m00r = 1, m00i = 0, m01r = 0, m01i = 0, m10r = 0, m10i = 0, m11r = 1, m11i = 0;
+      for (let j = 0; j < L; j++) {
+        const dr = kr[j] / lam, di = ki[j] / lam;
+        const ch = Math.cosh(di), sh = Math.sinh(di), c = Math.cos(dr), s = Math.sin(dr);
+        const cdr = c * ch, cdi = -s * sh, sdr = s * ch, sdi = c * sh;
+        const em = er[j] * er[j] + ei[j] * ei[j];
+        const qr = (sdr * er[j] + sdi * ei[j]) / em, qi = (sdi * er[j] - sdr * ei[j]) / em;
+        const a01r = -qi, a01i = qr;
+        const pr = er[j] * sdr - ei[j] * sdi, pi = er[j] * sdi + ei[j] * sdr;
+        const a10r = -pi, a10i = pr;
+        const n00r = m00r * cdr - m00i * cdi + m01r * a10r - m01i * a10i, n00i = m00r * cdi + m00i * cdr + m01r * a10i + m01i * a10r;
+        const n01r = m00r * a01r - m00i * a01i + m01r * cdr - m01i * cdi, n01i = m00r * a01i + m00i * a01r + m01r * cdi + m01i * cdr;
+        const n10r = m10r * cdr - m10i * cdi + m11r * a10r - m11i * a10i, n10i = m10r * cdi + m10i * cdr + m11r * a10i + m11i * a10r;
+        const n11r = m10r * a01r - m10i * a01i + m11r * cdr - m11i * cdi, n11i = m10r * a01i + m10i * a01r + m11r * cdi + m11i * cdr;
+        m00r = n00r; m00i = n00i; m01r = n01r; m01i = n01i; m10r = n10r; m10i = n10i; m11r = n11r; m11i = n11i;
+      }
+      const Br = m00r + m01r * qs[0] - m01i * qs[1], Bi = m00i + m01r * qs[1] + m01i * qs[0];
+      const Cr = m10r + m11r * qs[0] - m11i * qs[1], Ci = m10i + m11r * qs[1] + m11i * qs[0];
+      const eBr = q0[0] * Br - q0[1] * Bi, eBi = q0[0] * Bi + q0[1] * Br;
+      const nr_ = eBr - Cr, ni_ = eBi - Ci, dr_ = eBr + Cr, di_ = eBi + Ci;
+      out[k] += 0.5 * (nr_ * nr_ + ni_ * ni_) / (dr_ * dr_ + di_ * di_);
+    }
+  }
+  return out;
+}
+// CIE 1931 (multi-lobe fit, Wyman, Sloan & Shirley 2013)
+const gg = (x, m, s1, s2) => { const t = (x - m) / (x < m ? s1 : s2); return Math.exp(-0.5 * t * t); };
+const xbar = l => 1.056 * gg(l, 599.8, 37.9, 31) + 0.362 * gg(l, 442, 16, 26.7) - 0.065 * gg(l, 501.1, 20.4, 26.2);
+const ybar = l => 0.821 * gg(l, 568.8, 46.9, 40.5) + 0.286 * gg(l, 530.9, 16.3, 31.1);
+const zbar = l => 1.217 * gg(l, 437, 11.8, 36) + 0.681 * gg(l, 459, 26, 13.8);
+const planck = (l, T) => { const x = l * 1e-9; return 1 / (Math.pow(x, 5) * (Math.exp(1.4388e-2 / (x * T)) - 1)); };
+const XYZ2RGB = v => [3.2406 * v[0] - 1.5372 * v[1] - 0.4986 * v[2], -0.9689 * v[0] + 1.8758 * v[1] + 0.0415 * v[2], 0.0557 * v[0] - 0.2040 * v[1] + 1.0570 * v[2]];
+const LIGHTS = [
+  { name:'daylight from a window', T:6500, key:[1,1,1] },
+  { name:'evening sun', T:3500 },
+  { name:'a candle', T:1900 },
+];
+// colour-matching weights for each light, normalised so its white has Y = 1 and white balanced to daylight
+function lightWeights(T) {
+  const w = []; let Yw = 0;
+  for (const l of LAMS) Yw += planck(l, T) * ybar(l);
+  let D = [0, 0, 0]; let Yd = 0;
+  for (const l of LAMS) { const S = planck(l, 6500); D[0] += S * xbar(l); D[1] += S * ybar(l); D[2] += S * zbar(l); Yd += S * ybar(l); }
+  const dW = XYZ2RGB(D.map(v => v / Yd));
+  for (const l of LAMS) { const S = planck(l, T) / Yw; const rgb = XYZ2RGB([S * xbar(l), S * ybar(l), S * zbar(l)]); w.push(rgb.map((v, i) => v / dW[i])); }
+  let white = [0, 0, 0]; for (const q of w) for (let i = 0; i < 3; i++) white[i] += q[i];
+  // the eye adapts to a warm light, but only partly: von Kries in RGB, about a third of the way
+  const Yl = 0.2126 * white[0] + 0.7152 * white[1] + 0.0722 * white[2];
+  const ad = white.map(v => Math.pow(Math.max(1e-4, v / Yl), -0.35));
+  for (const q of w) for (let i = 0; i < 3; i++) q[i] *= ad[i];
+  white = white.map((v, i) => v * ad[i]);
+  return { w, white };
+}
+function foldRGB(spec, W) {
+  let r = 0, g = 0, b = 0;
+  for (let k = 0; k < NL; k++) { r += spec[k] * W.w[k][0]; g += spec[k] * W.w[k][1]; b += spec[k] * W.w[k][2]; }
+  // out of gamut: pull toward the luminance until nothing is negative
+  const Y = 0.2126 * r + 0.7152 * g + 0.0722 * b, mn = Math.min(r, g, b);
+  if (mn < 0 && Y > 0) { const k = Y / (Y - mn); r = Y + (r - Y) * k; g = Y + (g - Y) * k; b = Y + (b - Y) * k; }
+  return [Math.max(0, r), Math.max(0, g), Math.max(0, b)];
+}
+// all reflectance spectra, once
+const SPEC = new Float32Array(WM * ZN * ZJ * NL);
+const STACKS = [];
+(function () {
+  const tmp = new Float64Array(NL);
+  for (let z = 0; z < ZN; z++) for (let j = 0; j < ZJ; j++) {
+    const st = buildStack(ZONES[z], JIT(j)); STACKS.push(st);
+    for (let m = 0; m < WM; m++) {
+      const mu = Math.max(0.02, m / (WM - 1)), s0 = Math.sqrt(1 - mu * mu);
+      spectrum(st, s0, tmp);
+      const o = ((z * ZJ + j) * WM + m) * NL;
+      for (let k = 0; k < NL; k++) SPEC[o + k] = tmp[k];
+    }
+  }
+})();
+let LW = [];
+const TEXDATA = [];
+for (let li = 0; li < LIGHTS.length; li++) {
+  const W = lightWeights(LIGHTS[li].T); LW.push(W);
+  const data = new Float32Array(WM * ZN * ZJ * 4);
+  for (let row = 0; row < ZN * ZJ; row++) for (let m = 0; m < WM; m++) {
+    const o = (row * WM + m) * NL; const rgb = foldRGB(SPEC.subarray(o, o + NL), W);
+    const t = (row * WM + m) * 4; data[t] = rgb[0]; data[t + 1] = rgb[1]; data[t + 2] = rgb[2]; data[t + 3] = 1;
+  }
+  TEXDATA.push(data);
+}
+
+// ---------- GL ----------
+const VS = `#version 300 es
+in vec2 p; void main(){ gl_Position = vec4(p,0.,1.); }`;
+const FS = `#version 300 es
+precision highp float;
+uniform vec2 uRes; uniform float uTime; uniform int uView;
+uniform mat3 uRot; uniform float uFov; uniform vec2 uPan; uniform float uZoom;
+uniform vec3 uKey; uniform vec3 uWhite; uniform float uExpo; uniform float uShiver; uniform float uSeed;
+uniform vec3 uProbe; uniform sampler2D uSpec;
+uniform vec4 uFA[96]; uniform vec4 uFB[96]; uniform int uNF;
+out vec4 frag;
+const float YT = 1.7;    // the tip of the rachis, cm above the eye's centre
+const float DY = 0.055;  // barbs along the rachis, cm apart (each side)
+const float ZN = ${ZN}.0, ZJ = ${ZJ}.0, WM = ${WM}.0;
+float h11(float x){ return fract(sin(x*127.1+uSeed*3.17)*43758.5453); }
+float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1,311.7))+uSeed*1.37)*43758.5453); }
+float vnoise(float x){ float i=floor(x), f=fract(x); f=f*f*(3.-2.*f); return mix(h11(i),h11(i+1.),f); }
+const float YA = -7.0;  // below here barbs leave the rachis at their shallowest
+float alphaOf(float y0){ return mix(0.62, 1.52, smoothstep(YA, YT, y0)); }
+float dAlpha(float y0){ float t=clamp((y0-YA)/(YT-YA),0.,1.); return 0.90*6.*t*(1.-t)/(YT-YA); }
+float kapOf(float y0){ return 0.020*(1.-smoothstep(-6.0, YT, y0)); }
+float barbY(float y0, float t){ return y0 + t*tan(alphaOf(y0)) + kapOf(y0)*t*t; }
+// distance-like coordinate of the eye pattern (1 = edge of the heart)
+float ringR(vec2 p){
+  vec2 q = p - vec2(0.0, -0.35);
+  float sy = q.y > 0.0 ? 1.95 : 1.55;
+  float r = length(vec2(q.x/1.50, q.y/sy));
+  r += 0.30*exp(-q.x*q.x/0.22)*smoothstep(0.3,-1.4,q.y);
+  return r;
+}
+float zoneOf(float r, float w){
+  float z = 0.0;
+  z += smoothstep(1.00-w, 1.00+w, r);
+  z += smoothstep(1.27-w, 1.27+w, r);
+  z += smoothstep(1.70-w, 1.70+w, r);
+  z += smoothstep(2.30-w, 2.30+w, r);
+  z += smoothstep(2.56-w, 2.56+w, r);
+  return z;
+}
+struct Hit { float a; float zone; float jit; vec3 n; float sig; float kind; float ram; vec3 base; float y0; };
+// p: feather-local cm (x across, y along the rachis toward the tip; eye centre at 0,0)
+// pix: cm per pixel here; sh: shiver amount; ph: phase
+Hit feather(vec2 p, float fs, float pix, float sh, float ph){
+  Hit h; h.a=0.; h.zone=0.; h.jit=0.5; h.n=vec3(0,0,1); h.sig=0.2; h.kind=-1.; h.ram=0.; h.base=vec3(0); h.y0=0.;
+  // shiver: loose barbs swing more than the closed vane
+  float loose = smoothstep(-3.0, -14.0, p.y);
+  p.x += sh*0.35*loose*sin(uTime*58.0 + ph + p.y*0.3);
+  float ax = abs(p.x);
+  // rachis
+  float rw = mix(0.17, 0.035, smoothstep(-42.0, YT, p.y));
+  float rc = 0.0;
+  if (p.y < YT) rc = clamp((rw - ax)/pix + 0.5, 0., 1.);
+  // which barb passes through p: solve barbY(y0, |x|) = y by bisection
+  float lo = -48.0, hi = YT, y0;
+  bool above = barbY(hi, ax) < p.y;
+  if (above) y0 = hi;
+  else if (barbY(lo, ax) > p.y) { y0 = lo - 1.0; }
+  else { for (int i=0;i<18;i++){ float m=0.5*(lo+hi); if (barbY(m,ax) > p.y) hi=m; else lo=m; } y0 = 0.5*(lo+hi); }
+  float al = alphaOf(y0);
+  float ca = cos(al);
+  float fp = 1.0 + ax*dAlpha(y0)/(ca*ca);
+  float gy0 = 1.0/(ca*fp);                // |grad y0|
+  float cyc = pix*gy0/DY;                 // barb cycles per pixel
+  float side = sign(p.x + 1e-5);
+  float bi = floor(y0/DY)*side + (side>0.?0.:0.5);
+  float w = fract(y0/DY) - 0.5;
+  float hb = h11(bi*1.731 + fs*17.0), hb2 = h11(bi*0.913 + fs*5.3 + 3.0);
+  float r = ringR(p);
+  float vaneEdge = 2.92 + 0.10*(hb-0.5) + 0.06*sin(atan(p.y,p.x)*7.0 + fs*9.0);
+  bool vane = r < vaneEdge && y0 > -9.0 && !(above && ax > 0.6);
+  // loose barbs below the eye
+  float t = ax;
+  float Lf = 3.0 + 0.30*clamp(-y0-2.5, 0., 14.) + 1.8*(hb2-0.5);
+  bool fringe = !vane && y0 < -4.6 && y0 > -46.0 && t < Lf && !above;
+  float cov = 0.0, ramF = 0.0, kind = -1.;
+  float un = smoothstep(0.25, 0.9, cyc);   // how unresolved the barbs are
+  if (vane) {
+    float eAA = clamp((vaneEdge - r)/(pix*0.7) + 0.5, 0., 1.);
+    cov = eAA; kind = 0.;
+    ramF = mix(clamp((0.055 - abs(w))/max(cyc,1e-4) + 0.5, 0., 1.), 0.11, un);
+  } else if (fringe) {
+    float hw = 0.21*(1.0 - 0.6*smoothstep(Lf*0.5, Lf, t));
+    float ex = clamp((hw - abs(w))/max(cyc,1e-4) + 0.5, 0., 1.);
+    cov = mix(ex, 2.0*hw, un) * clamp((Lf - t)/pix + 0.5, 0., 1.);
+    kind = 1.;
+    ramF = mix(clamp((0.05 - abs(w))/max(cyc,1e-4) + 0.5, 0., 1.)/max(ex,1e-3), 0.16, un);
+    ramF = clamp(ramF, 0., 1.);
+  }
+  // normals of the barbules
+  vec2 dir = normalize(vec2(side, tan(al) + 2.0*kapOf(y0)*t));
+  vec2 prp = vec2(-dir.y, dir.x);
+  float vt = 0.13;                                 // the shallow V either side of each barb
+  float vs = sign(w);
+  vec2 tilt = prp * vt * vs * (1.0 - un) ;
+  tilt += prp * (hb - 0.5) * 0.20 + dir * (hb2 - 0.5) * 0.16;
+  tilt += prp * 0.07 * sin(t*2.1 + 6.283*hb2) + dir*0.05*sin(t*1.3 + 6.283*hb);
+  float st = h21(vec2(floor(dot(p, prp)*90.0), bi));  // barbules: fine streaks
+  tilt += dir * (st - 0.5) * 0.10 * (1.0 - smoothstep(0.004, 0.02, pix));
+  tilt += vec2(-0.040*p.x, -0.018*p.y);            // the vane is curved
+  tilt += prp * sh * 0.22 * (0.4 + loose) * sin(uTime*58.0 + ph + hb*2.0);
+  if (fringe) tilt += prp*(hb - 0.5)*0.55 + dir*(hb2 - 0.5)*0.35;   // unhooked barbs lie every which way
+  vec3 n = normalize(vec3(tilt, 1.0));
+  float sig = sqrt(0.21*0.21 + un*vt*vt + 0.02*un);
+  // the eye: which barbule each barb carries, barb by barb
+  float rj = r + 0.035*(hb - 0.5) + 0.02*(hb2-0.5);
+  float z = zoneOf(rj, 0.012 + 0.5*pix);
+  if (fringe) z = mix(5.0, 2.0, step(0.72, hb)*smoothstep(1.0, 3.0, t)) ;
+  h.zone = z; h.jit = fract(hb*7.13 + hb2);
+  h.n = n; h.sig = fringe ? sqrt(sig*sig + 0.12) : sig; h.kind = kind; h.ram = ramF; h.y0 = y0;
+  // the rachis lies on top
+  if (rc > 0.0) {
+    float s = clamp(p.x/rw, -1., 1.);
+    vec3 rn = normalize(vec3(s*0.9, -0.04, sqrt(max(0.,1.-s*s*0.81))));
+    vec3 rcol = mix(vec3(0.26,0.21,0.14), vec3(0.09,0.05,0.025), smoothstep(-8.0, 0.0, p.y));
+    float a = max(cov, rc);
+    h.base = rcol; h.n = mix(n, rn, rc/a); h.kind = (rc > cov) ? 2.0 : kind; h.ram = max(ramF, rc/a);
+    h.a = a; return h;
+  }
+  h.base = vec3(0.10, 0.055, 0.025);  // melanin brown of barb shafts and the backs of barbules
+  h.a = cov;
+  return h;
+}
+vec3 specRGB(float zone, float jit, float mu){
+  float zi = clamp(floor(zone), 0.0, ZN-1.0), zf = zone - zi;
+  float u = (clamp(mu,0.,1.)*(WM-1.0)+0.5)/WM;
+  float r0 = (zi*ZJ + 0.5 + jit*(ZJ-1.0))/(ZN*ZJ);
+  float r1 = (min(zi+1.0, ZN-1.0)*ZJ + 0.5 + jit*(ZJ-1.0))/(ZN*ZJ);
+  return mix(texture(uSpec, vec2(u, r0)).rgb, texture(uSpec, vec2(u, r1)).rgb, zf);
+}
+// the room: a window or lamp, and the dim room around it, as seen by a mirror blurred by sig
+vec3 env(vec3 r, float sig){
+  float c = clamp(dot(r, uKey), -1., 1.);
+  float th = acos(c);
+  float rho = 0.30, S = rho*rho + sig*sig;
+  float key = 5.2 * exp(-th*th/(2.0*S)) * (rho*rho/S);
+  float room = 0.10 + 0.07*r.y + 0.04*max(0., r.z);
+  return uWhite * (key + room);
+}
+vec3 shade(Hit h, mat3 R, vec3 v){
+  vec3 n = R*h.n;
+  vec3 nf = R*vec3(0,0,1);
+  float face = dot(nf, v);
+  float sig = h.sig;
+  if (face < 0.0) { n = -n; }
+  float mu = max(dot(n, v), 0.02);
+  vec3 r = reflect(-v, n);
+  vec3 E = env(r, sig);
+  float dif = max(dot(n, uKey), 0.0)*1.2 + 0.25;
+  vec3 col;
+  vec3 brown = h.base * uWhite * dif;
+  vec3 gloss = vec3(0.035) * E;                 // the keratin skin of a shaft
+  if (h.kind == 2.0) {
+    col = brown*1.4 + vec3(0.05)*env(r, 0.12);
+  } else if (face < 0.0) {
+    col = brown*0.9 + vec3(0.02)*E;            // the backs of barbules are dull brown
+  } else {
+    vec3 R = specRGB(h.zone, h.jit, mu);
+    vec3 bar = R * E + brown*0.15;
+    vec3 ram = brown + gloss;
+    col = mix(bar, ram, h.ram);
+  }
+  return col;
+}
+vec3 tone(vec3 c){
+  c *= uExpo;
+  c = (c*(2.51*c+0.03))/(c*(2.43*c+0.59)+0.14);
+  return pow(clamp(c,0.,1.), vec3(1.0/2.2));
+}
+void main(){
+  vec2 fc = uProbe.z > 0.5 ? uProbe.xy : gl_FragCoord.xy;
+  vec3 col = vec3(0);
+  vec4 probe = vec4(-1., 0., -1., 0.);
+  if (uView == 0) {
+    vec2 q = (fc - 0.5*uRes - uPan)/uRes.y;
+    float tf = tan(0.5*uFov);
+    vec3 cam = vec3(0., 0., 42.0);
+    vec3 rd = normalize(vec3(q*2.0*tf, -1.0));
+    vec3 N = uRot*vec3(0,0,1);
+    float dn = dot(rd, N);
+    // background: a dark room, a little warmer where the light is
+    vec2 sq = fc/uRes - 0.5;
+    col = uWhite*(0.0045 + 0.004*exp(-dot(sq,sq)*3.0)) + uWhite*0.006*max(0., dot(rd, -uKey*vec3(-1,-1,1)));
+    if (abs(dn) > 1e-3) {
+      float t = -dot(cam, N)/dn;
+      if (t > 0.0) {
+        vec3 hp = cam + rd*t;
+        vec3 lp = transpose(uRot)*hp;
+        vec2 p = lp.xy + vec2(0.0, -2.6);
+        float pix = (2.0*tf/uRes.y) * t / max(abs(dn), 0.12);
+        Hit h = feather(p, 0.0, pix, uShiver*0.5, 0.0);
+        if (h.a > 0.0) {
+          vec3 c = shade(h, uRot, -rd);
+          col = mix(col, c, h.a);
+          float mu = max(abs(dot(uRot*h.n, -rd)), 0.02);
+          probe = vec4(h.zone + 0.001, mu, h.kind, h.jit);
+        }
+      }
+    }
+  } else {
+    // the train, seen square on: a fan of feathers, front rows first
+    float vh = 78.0/uZoom;
+    vec2 P = (fc - 0.5*uRes - uPan)/uRes.y * vh + vec2(0.0, 50.0);
+    vec3 v = vec3(0,0,1);
+    vec2 sq = fc/uRes - 0.5;
+    vec3 bg = uWhite*(0.004 + 0.006*smoothstep(0.6,-0.5,sq.y))*vec3(0.8,1.0,0.8);
+    vec3 acc = vec3(0); float A = 0.0;
+    float pixW = vh/uRes.y;
+    for (int i=0;i<96;i++){
+      if (i >= uNF) break;
+      vec4 fa = uFA[i], fb = uFB[i];
+      vec2 d = P - fa.xy;
+      float ang = fa.z, sc = fa.w;
+      vec2 ux = vec2(cos(ang), -sin(ang)), uy = vec2(sin(ang), cos(ang));
+      vec2 p = vec2(dot(d, ux), dot(d, uy))/sc;
+      if (p.y > 7.0 || p.y < -44.0 || abs(p.x) > 11.5) continue;
+      if (p.y > -3.0 && abs(p.x) > 5.0 && length(vec2(p.x/4.7, (p.y+0.3)/6.0)) > 1.05) continue;
+      float sh = uShiver*(0.6 + 0.4*fb.w);
+      Hit h = feather(p, fb.z, pixW/sc, sh, fb.z*40.0);
+      if (h.a <= 0.0) continue;
+      // each feather: turned in the fan, tipped by the dish of the train, by its own lie, and by the drag
+      float ca = cos(ang), sa = sin(ang);
+      mat3 Rz = mat3(ca, -sa, 0.,  sa, ca, 0.,  0., 0., 1.);
+      vec2 tl = fb.xy + sh*0.10*vec2(sin(uTime*58.0 + fb.z*31.0), cos(uTime*53.0 + fb.z*17.0));
+      vec3 tz = normalize(vec3(tl, 1.0));
+      vec3 tx = normalize(cross(vec3(0,1,0), tz)); vec3 ty = cross(tz, tx);
+      mat3 Rt = mat3(tx, ty, tz);
+      mat3 R = uRot*Rt*Rz;
+      vec3 c = shade(h, R, v);
+      if (A < 0.01) probe = vec4(h.zone + 0.001, max(abs(dot(R*h.n, v)), 0.02), h.kind, h.jit);
+      acc += (1.0 - A)*h.a*c;
+      A += (1.0 - A)*h.a;
+      if (A > 0.995) break;
+    }
+    col = acc + (1.0 - A)*bg;
+  }
+  if (uProbe.z > 0.5) { frag = probe; return; }
+  vec2 sq = gl_FragCoord.xy/uRes - 0.5;
+  col *= 1.0 - 0.35*dot(sq,sq);
+  vec3 o = tone(col);
+  o += (h21(gl_FragCoord.xy + fract(uTime)*91.0) - 0.5)/255.0;
+  frag = vec4(o, 1.0);
+}`;
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { console.error(gl.getShaderInfoLog(s)); throw new Error(gl.getShaderInfoLog(s)); } return s; }
+const prog = gl.createProgram();
+gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+gl.bindAttribLocation(prog, 0, 'p'); gl.linkProgram(prog);
+if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) { console.error(gl.getProgramInfoLog(prog)); return; }
+gl.useProgram(prog);
+const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const U = {}; ['uRes','uTime','uView','uRot','uFov','uPan','uZoom','uKey','uWhite','uExpo','uShiver','uSeed','uProbe','uSpec','uFA','uFB','uNF'].forEach(n => U[n] = gl.getUniformLocation(prog, n));
+const texs = TEXDATA.map(d => {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, WM, ZN * ZJ, 0, gl.RGBA, gl.FLOAT, d);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  return t;
+});
+// a 1x1 float target to ask the shader what is under the cursor
+let pfb = null;
+if (hasCBF) {
+  const pt = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, pt);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, 1, 1, 0, gl.RGBA, gl.FLOAT, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  pfb = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, pfb);
+  gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, pt, 0);
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) pfb = null;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+}
+
+// ---------- state ----------
+let view = Math.max(0, Math.min(2, (parseInt(QS.get('view') || '1', 10) || 1) - 1));
+let lightI = Math.max(0, Math.min(2, parseInt(QS.get('light') || '0', 10) || 0));
+let seed = parseFloat(QS.get('seed') || (Math.random() * 100).toFixed(2));
+let yaw = -0.22, pitch = 0.20;            // the drag
+let kAz = 1.95, kEl = 0.40;                // the light: azimuth (from +x toward +z) and elevation
+let zoom = [1, 1], pan = [[0, 0], [0, 0]];
+let shiver = 0, shiverT = 0, hold = false, hide = false, time = 0;
+let mouse = null, probeV = null, lastZone = 1, angle3 = null;
+let feathers = [];
+const rnd = (() => { let s = 1; return { seed(v) { s = Math.floor(v * 1000) + 7; }, next() { s = (s * 16807) % 2147483647; return (s - 1) / 2147483646; } }; })();
+function layout() {
+  rnd.seed(seed); feathers = [];
+  const rings = [[25, 7, 0.78], [36, 10, 0.86], [47, 13, 0.93], [58, 16, 1.0], [69, 19, 1.05], [80, 21, 1.1]];
+  rings.forEach(([R, n, sc], ri) => {
+    const spread = 1.40 - ri * 0.02;
+    for (let k = 0; k < n; k++) {
+      const ph = (k + 0.5) / n * 2 - 1;
+      const a = ph * spread + (rnd.next() - 0.5) * 0.06 + (ri % 2 ? 0.5 / n : 0);
+      const rr = R + (rnd.next() - 0.5) * 3.0;
+      const x = rr * Math.sin(a), y = rr * Math.cos(a);
+      const tilt = [-0.28 * Math.sin(a) * rr / 80 + (rnd.next() - 0.5) * 0.22, -0.18 * Math.cos(a) * rr / 80 + 0.10 + (rnd.next() - 0.5) * 0.18];
+      feathers.push({ x, y, ang: a + (rnd.next() - 0.5) * 0.10, sc: sc * (0.95 + rnd.next() * 0.1), tx: tilt[0], ty: tilt[1], fs: rnd.next(), w: rnd.next() });
+    }
+  });
+  const FA = new Float32Array(96 * 4), FB = new Float32Array(96 * 4);
+  feathers.slice(0, 96).forEach((f, i) => { FA.set([f.x, f.y, f.ang, f.sc], i * 4); FB.set([f.tx, f.ty, f.fs, f.w], i * 4); });
+  gl.uniform4fv(U.uFA, FA); gl.uniform4fv(U.uFB, FB); gl.uniform1i(U.uNF, Math.min(96, feathers.length));
+}
+layout();
+
+function rotM(yw, pt) {
+  const cy = Math.cos(yw), sy = Math.sin(yw), cp = Math.cos(pt), sp = Math.sin(pt);
+  // R = Ry(yaw) * Rx(pitch), column-major
+  return new Float32Array([cy, 0, -sy, sy * sp, cp, cy * sp, sy * cp, -sp, cy * cp]);
+}
+function keyDir() { return [Math.cos(kEl) * Math.cos(kAz), Math.sin(kEl), Math.cos(kEl) * Math.sin(kAz)]; }
+
+let DPR = 1, W = 0, H = 0;
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 2);
+  const scale = view === 1 ? 0.85 : 1.0;
+  W = Math.floor(innerWidth * DPR * scale); H = Math.floor(innerHeight * DPR * scale);
+  cv.width = W; cv.height = H;
+  ov.width = Math.floor(innerWidth * DPR); ov.height = Math.floor(innerHeight * DPR);
+}
+addEventListener('resize', resize); resize();
+
+// ---------- input ----------
+let drag = null;
+ov.addEventListener('pointerdown', e => {
+  ov.setPointerCapture(e.pointerId); ov.style.cursor = 'grabbing';
+  drag = { x: e.clientX, y: e.clientY, shift: e.shiftKey || e.button === 2, moved: 0 };
+  if (view === 2) click3(e.clientX * DPR, e.clientY * DPR);
+});
+ov.addEventListener('pointermove', e => {
+  mouse = [e.clientX, e.clientY];
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.moved += Math.abs(dx) + Math.abs(dy);
+  if (view === 2) { if (e.buttons) click3(e.clientX * DPR, e.clientY * DPR); return; }
+  if (drag.shift) { kAz -= dx * 0.006; kEl = Math.max(0.05, Math.min(1.5, kEl - dy * 0.006)); }
+  else { yaw = Math.max(-1.3, Math.min(1.3, yaw + dx * 0.004)); pitch = Math.max(-1.3, Math.min(1.3, pitch + dy * 0.004)); }
+});
+ov.addEventListener('pointerup', () => { drag = null; ov.style.cursor = 'grab'; });
+ov.addEventListener('pointerleave', () => { mouse = null; });
+ov.addEventListener('contextmenu', e => e.preventDefault());
+ov.addEventListener('wheel', e => {
+  e.preventDefault(); if (view === 2) return;
+  const f = Math.exp(-e.deltaY * 0.0015), z0 = zoom[view], z1 = Math.max(0.6, Math.min(view === 0 ? 14 : 8, z0 * f));
+  // zoom about the cursor
+  const s = W / innerWidth, cx = e.clientX * s - W / 2, cy = (innerHeight - e.clientY) * s - H / 2;
+  const pn = pan[view], k = z1 / z0;
+  pn[0] = cx - (cx - pn[0]) * k; pn[1] = cy - (cy - pn[1]) * k;
+  zoom[view] = z1;
+}, { passive: false });
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === '1' || k === '2' || k === '3') { view = +k - 1; resize(); }
+  else if (k === 'l') lightI = (lightI + 1) % LIGHTS.length;
+  else if (k === 's') { shiver = shiver > 0 ? 0 : 1; shiverT = 0; }
+  else if (k === 'r') { seed = Math.random() * 100; yaw = (Math.random() - 0.5) * 0.7; pitch = (Math.random() - 0.3) * 0.6; kAz = 1.6 + Math.random() * 0.8; kEl = 0.25 + Math.random() * 0.45; layout(); }
+  else if (k === 'h') { hide = !hide; document.getElementById('hud').style.display = hide ? 'none' : ''; document.getElementById('hint').style.display = hide ? 'none' : ''; }
+  else if (k === ' ') { hold = !hold; e.preventDefault(); }
+  else if (k === 'arrowup' && view === 2) lastZone = (lastZone + ZN - 1) % ZN;
+  else if (k === 'arrowdown' && view === 2) lastZone = (lastZone + 1) % ZN;
+});
+
+// ---------- view 3: inside a barbule ----------
+const tone1 = v => { v = Math.max(0, v); const c = (v * (2.51 * v + 0.03)) / (v * (2.43 * v + 0.59) + 0.14); return Math.round(255 * Math.pow(Math.min(1, c), 1 / 2.2)); };
+const rgbCss = (c, e = 1) => `rgb(${tone1(c[0] * e)},${tone1(c[1] * e)},${tone1(c[2] * e)})`;
+function lamCss(l, a) {
+  const c = XYZ2RGB([xbar(l), ybar(l), zbar(l)]); const m = Math.max(c[0], c[1], c[2], 1e-3);
+  const q = c.map(v => Math.round(255 * Math.pow(Math.max(0, v / m), 1 / 2.2)));
+  return `rgba(${q[0]},${q[1]},${q[2]},${a})`;
+}
+let L3 = null;
+function click3(x, y) { if (!L3) return; const { sx, sw, rows } = L3; rows.forEach((r, z) => { if (y >= r[0] && y < r[1]) lastZone = z; }); if (x >= sx && x <= sx + sw) angle3 = Math.max(0, Math.min(80, (x - sx) / sw * 80)); }
+function specAt(z, j, mu) {
+  // interpolate tabulated spectra in angle
+  const m = Math.max(0, Math.min(WM - 1, mu * (WM - 1))), m0 = Math.floor(m), m1 = Math.min(WM - 1, m0 + 1), f = m - m0;
+  const o0 = ((z * ZJ + j) * WM + m0) * NL, o1 = ((z * ZJ + j) * WM + m1) * NL, out = new Float32Array(NL);
+  for (let k = 0; k < NL; k++) out[k] = SPEC[o0 + k] * (1 - f) + SPEC[o1 + k] * f;
+  return out;
+}
+function draw3() {
+  const w = ov.width, h = ov.height, s = DPR;
+  ctx.clearRect(0, 0, w, h);
+  ctx.fillStyle = '#07070a'; ctx.fillRect(0, 0, w, h);
+  const th = angle3 !== null ? angle3 : 35 + 33 * Math.sin(time * 0.35);
+  const mu = Math.cos(th * Math.PI / 180), z = lastZone, Z = ZONES[z], st = STACKS[z * ZJ + 2];
+  const Wt = LW[lightI];
+  const spec = specAt(z, 2, mu), spec0 = specAt(z, 2, 1);
+  const col = foldRGB(spec, Wt);
+  const top = Math.max(165 * s, h * 0.22), bot = h * 0.60, mid = w * 0.47;
+  // --- cross-section
+  const x0 = 40 * s, x1 = mid - 30 * s, depthMax = 15 + 12 * 130 + 60;
+  const sy = top + 75 * s;
+  const ppn = Math.min((bot - sy - 60 * s) / depthMax, (x1 - x0) / 900);
+  ctx.fillStyle = '#3b3326'; ctx.fillRect(x0, sy, x1 - x0, (Z.c + Z.N * Z.a) * ppn); // keratin
+  ctx.fillStyle = '#170d07'; ctx.fillRect(x0, sy + (Z.c + Z.N * Z.a) * ppn, x1 - x0, 14 * s);  // melanin core
+  ctx.save(); ctx.beginPath(); ctx.rect(x0, sy - 2, x1 - x0, bot - sy); ctx.clip();
+  for (let r = 0; r < Z.N; r++) {
+    const cy = sy + (Z.c + r * Z.a + Z.d / 2) * ppn;
+    for (let cx = x0 + (Z.a / 2) * ppn; cx < x1 + Z.a * ppn; cx += Z.a * ppn) {
+      ctx.fillStyle = '#5a3a20'; ctx.beginPath(); ctx.arc(cx, cy, Z.d / 2 * ppn, 0, 7); ctx.fill();
+      ctx.fillStyle = '#0c0c10'; ctx.beginPath(); ctx.ellipse(cx + Z.a / 2 * ppn, cy + Z.a / 2 * ppn, (Z.a - Z.d) * 0.55 * ppn + 1, (Z.a - Z.d) * 0.55 * ppn + 1, 0, 0, 7); ctx.fill();
+    }
+  }
+  ctx.restore();
+  // rays
+  const hx = (x0 + x1) / 2, L = 70 * s, tr = th * Math.PI / 180;
+  ctx.lineWidth = 2 * s; ctx.strokeStyle = 'rgba(255,250,235,0.85)';
+  ctx.beginPath(); ctx.moveTo(hx - L * Math.sin(tr), sy - L * Math.cos(tr)); ctx.lineTo(hx, sy); ctx.stroke();
+  ctx.strokeStyle = rgbCss(col, 1.8); ctx.lineWidth = 4 * s;
+  ctx.beginPath(); ctx.moveTo(hx, sy); ctx.lineTo(hx + L * Math.sin(tr), sy - L * Math.cos(tr)); ctx.stroke();
+  ctx.font = `${11 * s}px Courier New, monospace`; ctx.fillStyle = 'rgba(232,230,224,0.75)';
+  ctx.fillText(`${Z.say}: ${Z.N} rows of melanin rods ${Z.d} nm across,`, x0, bot - 24 * s);
+  ctx.fillText(`${Z.a} nm apart, under ${Z.c} nm of keratin; light at ${th.toFixed(0)}°`, x0, bot - 8 * s);
+  // --- spectrum
+  const px0 = mid + 30 * s, px1 = w - 40 * s, py0 = top + 20 * s, py1 = bot - 20 * s;
+  const X = l => px0 + (l - 380) / 400 * (px1 - px0), Y = r => py1 - r / 0.6 * (py1 - py0);
+  for (let k = 0; k < NL - 1; k++) {
+    const r = (spec[k] + spec[k + 1]) / 2;
+    ctx.fillStyle = lamCss(LAMS[k] + 5, Math.min(1, 0.25 + r * 2));
+    ctx.fillRect(X(LAMS[k]), Y(r), X(LAMS[k + 1]) - X(LAMS[k]) + 1, py1 - Y(r));
+  }
+  ctx.strokeStyle = 'rgba(232,230,224,0.35)'; ctx.lineWidth = 1 * s; ctx.setLineDash([4 * s, 4 * s]);
+  ctx.beginPath(); for (let k = 0; k < NL; k++) { const x = X(LAMS[k]), y = Y(spec0[k]); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke(); ctx.setLineDash([]);
+  ctx.strokeStyle = 'rgba(255,255,255,0.9)'; ctx.lineWidth = 1.5 * s;
+  ctx.beginPath(); for (let k = 0; k < NL; k++) { const x = X(LAMS[k]), y = Y(spec[k]); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); } ctx.stroke();
+  ctx.strokeStyle = 'rgba(232,230,224,0.4)'; ctx.beginPath(); ctx.moveTo(px0, py0); ctx.lineTo(px0, py1); ctx.lineTo(px1, py1); ctx.stroke();
+  ctx.fillStyle = 'rgba(232,230,224,0.7)';
+  for (let l = 400; l <= 750; l += 50) ctx.fillText(String(l), X(l) - 10 * s, py1 + 14 * s);
+  for (let r = 0; r <= 0.6; r += 0.2) ctx.fillText(r.toFixed(1), px0 - 28 * s, Y(r) + 4 * s);
+  ctx.fillText('reflectance, by wavelength (nm); dashed: straight on', px0, py0 - 6 * s);
+  ctx.fillStyle = rgbCss(col, 1.8); ctx.fillRect(px1 - 46 * s, py0 + 4 * s, 40 * s, 40 * s);
+  // --- every barbule at every angle
+  const sx = 150 * s, sw = w - sx - 40 * s, ry0 = bot + 26 * s, rh = Math.min(30 * s, (h - ry0 - 60 * s) / ZN);
+  const rows = [];
+  ctx.fillStyle = 'rgba(232,230,224,0.7)';
+  ctx.fillText('0°', sx, ry0 - 6 * s); ctx.fillText('80° from the perpendicular', sx + sw - 200 * s, ry0 - 6 * s);
+  for (let zz = 0; zz < ZN; zz++) {
+    const y = ry0 + zz * (rh + 4 * s); rows.push([y, y + rh + 4 * s]);
+    const steps = 80;
+    for (let q = 0; q < steps; q++) {
+      const a = q / steps * 80, m = Math.cos(a * Math.PI / 180);
+      ctx.fillStyle = rgbCss(foldRGB(specAt(zz, 2, m), Wt), 1.8);
+      ctx.fillRect(sx + q / steps * sw, y, sw / steps + 1, rh);
+    }
+    ctx.fillStyle = zz === z ? '#fff' : 'rgba(232,230,224,0.6)';
+    ctx.fillText((zz === z ? '> ' : '  ') + ZONES[zz].name, 30 * s, y + rh * 0.65);
+  }
+  const mx = sx + th / 80 * sw; ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5 * s;
+  ctx.strokeRect(mx - 1, ry0 - 2, 2, ZN * (rh + 4 * s));
+  L3 = { sx, sw, rows };
+  let pk = 0, pl = 0; for (let k = 0; k < NL; k++) if (spec[k] > pk) { pk = spec[k]; pl = LAMS[k]; }
+  return { th, pk, pl };
+}
+
+// ---------- loop ----------
+const capEl = document.getElementById('cap'), l1 = document.getElementById('l1'), l2 = document.getElementById('l2'), prEl = document.getElementById('probe');
+const CAPS = [
+  'one tail feather; every colour is light reflected inside the barbules, none of it pigment',
+  'the train: dozens of eyes, each at its own angle to the light',
+  'inside a barbule: rows of melanin rods a quarter of a wavelength apart',
+];
+let last = performance.now(), frames = 0, fpsT = 0, slow = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!hold) time += dt;
+  if (shiver > 0) { shiverT += dt; }
+  gl.useProgram(prog);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, texs[lightI]); gl.uniform1i(U.uSpec, 0);
+  const sway = view === 0 ? 0.035 : 0.02;
+  const R = rotM(yaw + sway * Math.sin(time * 0.31), pitch + sway * 0.8 * Math.sin(time * 0.23 + 1.3));
+  const kd = keyDir();
+  const white = LW[lightI].white;
+  const shv = shiver > 0 ? Math.min(1, shiverT * 3) * (hold ? 0 : 1) : 0;
+  const scale = W / innerWidth;
+  const setCommon = () => {
+    gl.uniform2f(U.uRes, W, H); gl.uniform1f(U.uTime, time); gl.uniform1i(U.uView, view === 1 ? 1 : 0);
+    gl.uniformMatrix3fv(U.uRot, false, R); gl.uniform1f(U.uFov, 0.45 / zoom[0]);
+    const pn = view === 1 ? pan[1] : pan[0]; gl.uniform2f(U.uPan, pn[0], pn[1]); gl.uniform1f(U.uZoom, zoom[1]);
+    gl.uniform3f(U.uKey, kd[0], kd[1], kd[2]); gl.uniform3f(U.uWhite, white[0], white[1], white[2]);
+    gl.uniform1f(U.uExpo, 0.72); gl.uniform1f(U.uShiver, shv); gl.uniform1f(U.uSeed, seed);
+  };
+  if (view !== 2) {
+    setCommon();
+    gl.uniform3f(U.uProbe, 0, 0, 0);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
+    gl.drawArrays(gl.TRIANGLES, 0, 3);
+    probeV = null;
+    if (mouse && pfb && !drag) {
+      gl.bindFramebuffer(gl.FRAMEBUFFER, pfb); gl.viewport(0, 0, 1, 1);
+      gl.uniform3f(U.uProbe, mouse[0] * scale + 0.5 * scale, (innerHeight - mouse[1]) * scale, 1);
+      gl.drawArrays(gl.TRIANGLES, 0, 3);
+      const px = new Float32Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.FLOAT, px);
+      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
+      if (px[0] >= 0) probeV = px;
+    }
+    ctx.clearRect(0, 0, ov.width, ov.height);
+  } else {
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
+    gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+  }
+  // HUD
+  if (!hide) {
+    capEl.textContent = CAPS[view];
+    const az = ((kd[0] < 0 ? 'left' : 'right')), el = (kEl * 180 / Math.PI).toFixed(0);
+    if (view === 2) {
+      const r = draw3();
+      l1.textContent = `${ZONES[lastZone].say}: light at ${r.th.toFixed(0)}°, reflecting most at ${r.pl} nm (${(r.pk * 100).toFixed(0)}% there), under ${LIGHTS[lightI].name}`;
+      l2.textContent = 'tilt it further and the path between rows shortens: the peak slides toward blue';
+      prEl.textContent = 'click a row to choose a barbule; move along the swatches to choose an angle';
+    } else {
+      l1.textContent = `lit by ${LIGHTS[lightI].name}, from the ${az}, ${el}° up` + (shv > 0 ? '; shivering, as a peacock rattles its train' : '');
+      l2.textContent = view === 0 ? `tilted ${(yaw * 57.3).toFixed(0)}° and ${(pitch * 57.3).toFixed(0)}°; zoom ${zoom[0].toFixed(1)}x` : `${feathers.length} eyes; tilted ${(yaw * 57.3).toFixed(0)}° and ${(pitch * 57.3).toFixed(0)}°`;
+      if (probeV) {
+        const zf = probeV[0], kind = probeV[2], mu = probeV[1];
+        const zi = Math.min(ZN - 1, Math.round(zf - 0.001)), ang = Math.acos(Math.min(1, mu)) * 180 / Math.PI;
+        if (kind === 2) prEl.textContent = 'the rachis: keratin and melanin, brown, no lattice';
+        else {
+          lastZone = zi;
+          const j = Math.max(0, Math.min(ZJ - 1, Math.round(probeV[3] * (ZJ - 1))));
+          const sp = specAt(zi, j, mu); let pk = 0, pl = 0; for (let k = 0; k < NL; k++) if (sp[k] > pk) { pk = sp[k]; pl = LAMS[k]; }
+          const st = STACKS[zi * ZJ + j];
+          prEl.textContent = `${ZONES[zi].say}: ${ZONES[zi].N} rows of rods ${st.a.toFixed(0)} nm apart; light meets it at ${ang.toFixed(0)}°; strongest at ${pl} nm`;
+        }
+      } else prEl.textContent = 'hover to ask a barbule what it is';
+    }
+  } else if (view === 2) draw3();
+  // keep it smooth on slow machines
+  frames++; fpsT += dt;
+  if (fpsT > 2) { const fps = frames / fpsT; frames = 0; fpsT = 0; if (fps < 24 && slow < 2 && view !== 2) { slow++; DPR = Math.max(0.6, DPR * 0.75); W = Math.floor(innerWidth * DPR); H = Math.floor(innerHeight * DPR); cv.width = W; cv.height = H; } }
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
