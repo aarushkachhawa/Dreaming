@@ -1,0 +1,780 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Parallel Rain</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; height:100%; width:100%; }
+  canvas { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
+  #hud { position:fixed; top:14px; left:16px; color:#e8e6e0; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.85);
+    pointer-events:none; user-select:none; max-width:min(720px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #probe { opacity:.86; }
+  #cap { opacity:.7; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#e8e6e0; opacity:.6; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  @media (max-width:640px){ #hud{ font-size:11px; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Parallel Rain</b><br><span id="cap"></span><br><span id="l1"></span><br><span id="l2"></span><br><span id="probe"></span></div>
+<div id="hint">1 &mdash; toward the radiant&nbsp;&nbsp;|&nbsp;&nbsp;2 &mdash; the whole sky&nbsp;&nbsp;|&nbsp;&nbsp;3 &mdash; the stream from outside&nbsp;&nbsp;|&nbsp;&nbsp;drag &mdash; look around&nbsp;&nbsp;|&nbsp;&nbsp;wheel &mdash; zoom&nbsp;&nbsp;|&nbsp;&nbsp;B &mdash; trace back&nbsp;&nbsp;|&nbsp;&nbsp;C &mdash; constellations&nbsp;&nbsp;|&nbsp;&nbsp;T &mdash; clock &times;1 / &times;60 / &times;300&nbsp;&nbsp;|&nbsp;&nbsp;F &mdash; follow the radiant&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; hold</div>
+<script>
+(function(){
+"use strict";
+// Parallel rain. Tonight, 13-14 December 2026, the Geminids peak: the earth runs through the dust
+// that 3200 Phaethon, a rock that grazes the sun at a seventh of the earth's distance, has shed along
+// its orbit. The grains all arrive moving the same way, at 35 km/s, on parallel lines. Parallel lines
+// seen in perspective meet at a vanishing point, and so every Geminid, wherever it appears in the
+// sky, traces back to one place in Gemini near Castor: the radiant. Nothing in this file draws that
+// convergence. Each meteoroid is given a place in the air and the stream's direction; the picture is
+// perspective.
+//
+// The sky is the sky over a hilltop in the Sierra de Javalambre, 40.05 N, 1.02 W, from dusk on the
+// 13th to dawn on the 14th, computed: sidereal time from the date, the sun from its mean elements,
+// 95 bright stars from their catalogue places and some thousands of fainter ones scattered with the
+// galaxy's density, the Milky Way from galactic latitude, each dimmed by the airmass of its
+// altitude (0.2 mag per airmass) and twinkling more toward the horizon; airglow by the van Rhijn
+// law; the glow of Valencia low in the east-southeast; twilight from the sun's depression.
+//
+// A meteor: a grain enters on a straight line from the radiant through a point in the air above
+// the site (on a curved earth, so a grain may skim the top of the atmosphere and leave). The number
+// entering each square kilometre goes as the sine of the radiant's height there. Along the line the
+// column of air it has crossed is integrated, rho = exp(-h / 6 km), and its light follows the
+// classical single-body ablation curve, I / Imax = 9/4 x (1 - x/3)^2, x the column crossed over
+// the column at peak, which grows with the cube root of the mass; the grain is gone at x = 3. So
+// heavy grains and steep ones burn deeper, a grain from a low radiant burns high, long and slow, and
+// a meteor's length, height and duration are not chosen. Absolute magnitudes follow the shower's
+// population index (2.6: each magnitude brighter is 2.6 times rarer); the apparent magnitude adds
+// distance (+5 log10 of range over 100 km) and the airmass. Geminids are poor in sodium (Phaethon
+// bakes it out at perihelion), so they burn white, Mg-green and Fe-blue more than yellow. The
+// brightest leave a train of the air's own green oxygen line that the winds at 90 km shear apart.
+// Sporadic meteors come from everywhere, more from the apex of the earth's motion, and do not trace
+// back to Gemini. The clock runs at sixty times (an hour a minute) by default; the meteors
+// themselves always fly at their own speed.
+
+const cv = document.getElementById('c'), ctx = cv.getContext('2d');
+const DEG = Math.PI / 180, RE = 6371, HSC = 6.0;
+const LAT = 40.05 * DEG, LON = -1.02 * DEG, SPH = Math.sin(LAT), CPH = Math.cos(LAT);
+const KEXT = 0.2, LIM = 6.3;
+
+// ---------- seeded random ----------
+let seed = 20261214;
+function rnd() { seed = (seed + 0x6D2B79F5) | 0; let t = seed; t = Math.imul(t ^ (t >>> 15), t | 1); t ^= t + Math.imul(t ^ (t >>> 7), t | 61); return ((t ^ (t >>> 14)) >>> 0) / 4294967296; }
+const R = Math.random;
+function gauss() { return Math.sqrt(-2 * Math.log(1 - R())) * Math.cos(2 * Math.PI * R()); }
+
+// ---------- time ----------
+function jdOf(y, m, d, h) { if (m <= 2) { y--; m += 12; } const A = Math.floor(y / 100), B = 2 - A + Math.floor(A / 4); return Math.floor(365.25 * (y + 4716)) + Math.floor(30.6001 * (m + 1)) + d + B - 1524.5 + h / 24; }
+const JD0 = jdOf(2026, 12, 13, 17.25);          // 18:15 CET, nautical twilight
+let simSec = 0, clockSpeed = 60;
+const SPEEDS = [1, 60, 300];
+
+// ---------- vectors ----------
+const dot = (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+const norm = a => { const l = Math.hypot(a[0], a[1], a[2]); return [a[0] / l, a[1] / l, a[2] / l]; };
+const cross = (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
+const eqVec = (ra, de) => [Math.cos(de) * Math.cos(ra), Math.cos(de) * Math.sin(ra), Math.sin(de)];
+const enuOfAzAlt = (az, alt) => [Math.cos(alt) * Math.sin(az), Math.cos(alt) * Math.cos(az), Math.sin(alt)];
+const heightOf = P => Math.hypot(P[0], P[1], P[2] + RE) - RE;
+function airmass(altRad) { const a = Math.max(altRad / DEG, -1); return 1 / (Math.sin(Math.max(a, -1) * DEG) + 0.50572 * Math.pow(a + 6.07995, -1.6364)); }
+
+// astro state, refreshed every frame
+const A = { lst: 0, sL: 0, cL: 1, sun: [0, 0, -1], sunAlt: -1, rad: [0, 0, 1], radAlt: 0, radAz: 0, apex: [0, 0, 1], lam: 262, zhr: 150, hourUT: 17 };
+function eqToEnu(x) {
+  const { sL, cL } = A;
+  return [-sL * x[0] + cL * x[1],
+          -cL * SPH * x[0] - sL * SPH * x[1] + CPH * x[2],
+           cL * CPH * x[0] + sL * CPH * x[1] + SPH * x[2]];
+}
+function enuToEq(d) {
+  const { sL, cL } = A;
+  return [-sL * d[0] - cL * SPH * d[1] + cL * CPH * d[2],
+           cL * d[0] - sL * SPH * d[1] + sL * CPH * d[2],
+           CPH * d[1] + SPH * d[2]];
+}
+const GAL = [[-0.0548755604, -0.8734370902, -0.4838350155], [0.4941094279, -0.4448296300, 0.7469822445], [-0.8676661490, -0.1980763734, 0.4559837762]];
+const MG = new Float64Array(9); // ENU -> galactic
+function updateAstro() {
+  const jd = JD0 + simSec / 86400, n = jd - 2451545.0, T = n / 36525;
+  A.hourUT = ((jd + 0.5) % 1) * 24;
+  const gmst = (280.46061837 + 360.98564736629 * n + 0.000387933 * T * T) * DEG;
+  A.lst = gmst + LON; A.sL = Math.sin(A.lst); A.cL = Math.cos(A.lst);
+  const L = (280.460 + 0.9856474 * n) * DEG, g = (357.528 + 0.9856003 * n) * DEG;
+  const lam = L + (1.915 * Math.sin(g) + 0.020 * Math.sin(2 * g)) * DEG, eps = (23.439 - 4e-7 * n) * DEG;
+  const ecl = (lo, la) => [Math.cos(la) * Math.cos(lo), Math.cos(eps) * Math.cos(la) * Math.sin(lo) - Math.sin(eps) * Math.sin(la), Math.sin(eps) * Math.cos(la) * Math.sin(lo) + Math.cos(eps) * Math.sin(la)];
+  A.sun = eqToEnu(ecl(lam, 0)); A.sunAlt = Math.asin(A.sun[2]);
+  A.apex = eqToEnu(ecl(lam - Math.PI / 2, 0));
+  let ld = (lam / DEG) % 360; if (ld < 0) ld += 360; A.lam = ld;
+  const dl = ld - 262.2;                          // IMO: peak at solar longitude 262.2, ZHR 150
+  A.zhr = 150 * Math.pow(10, -(dl < 0 ? 0.39 : 0.81) * Math.abs(dl));
+  const rra = (112.3 + 1.0 * dl) * DEG, rde = (32.5 - 0.15 * dl) * DEG;
+  A.rad = eqToEnu(eqVec(rra, rde)); A.radAlt = Math.asin(A.rad[2]); A.radAz = Math.atan2(A.rad[0], A.rad[1]);
+  // ENU -> galactic matrix: GAL * (ENU -> EQ)
+  const E = [[-A.sL, -A.cL * SPH, A.cL * CPH], [A.cL, -A.sL * SPH, A.sL * CPH], [0, CPH, SPH]];
+  for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) MG[i * 3 + j] = GAL[i][0] * E[0][j] + GAL[i][1] * E[1][j] + GAL[i][2] * E[2][j];
+}
+
+// ---------- stars ----------
+// name, RA h m, Dec deg min, V, B-V
+const CAT = `Castor 7 34.6 31 53 1.58 .03|Pollux 7 45.3 28 2 1.14 1.00|Alhena 6 37.7 16 24 1.93 0|Mebsuta 6 43.9 25 8 3.06 1.38|Tejat 6 22.9 22 31 2.88 1.64|Propus 6 14.9 22 30 3.3 1.6|Wasat 7 20.1 21 59 3.53 .34|Mekbuda 7 4.1 20 34 3.9 .8|kGem 7 44.4 24 24 3.57 .93|Alzirr 6 45.3 12 54 3.35 .43|tGem 7 11.1 30 15 4.4 1.1|iGem 7 25.7 27 48 3.8 1.0|Procyon 7 39.3 5 14 .34 .42|Gomeisa 7 27.2 8 17 2.89 -.1|Sirius 6 45.1 -16 43 -1.46 0|Mirzam 6 22.7 -17 57 1.98 -.23|Adhara 6 58.6 -28 58 1.5 -.21|Wezen 7 8.4 -26 24 1.84 .68|Aludra 7 24.1 -29 18 2.45 -.08|Betelgeuse 5 55.2 7 24 .5 1.85|Rigel 5 14.5 -8 12 .13 -.03|Bellatrix 5 25.1 6 21 1.64 -.22|Saiph 5 47.8 -9 40 2.06 -.18|Mintaka 5 32.0 0 -18 2.23 -.22|Alnilam 5 36.2 -1 12 1.69 -.18|Alnitak 5 40.8 -1 57 1.77 -.21|Meissa 5 35.1 9 56 3.39 -.16|Aldebaran 4 35.9 16 31 .85 1.54|Elnath 5 26.3 28 36 1.65 -.13|zTau 5 37.6 21 9 3.0 -.19|Ain 4 28.6 19 11 3.53 1.01|gTau 4 19.8 15 38 3.65 .99|th2Tau 4 28.7 15 52 3.4 .18|Alcyone 3 47.5 24 6 2.87 -.09|Atlas 3 49.2 24 3 3.62 -.08|Electra 3 44.9 24 7 3.7 -.11|Maia 3 45.8 24 22 3.87 -.07|Merope 3 46.3 23 57 4.18 -.06|Taygeta 3 45.2 24 28 4.3 -.11|Capella 5 16.7 46 0 .08 .8|Menkalinan 5 59.5 44 57 1.9 .08|thAur 5 59.7 37 13 2.65 -.08|iAur 4 57.0 33 10 2.69 1.53|eAur 5 2.0 43 49 3.0 .54|hAur 5 6.5 41 14 3.17 -.18|zAur 5 2.5 41 5 3.75 1.2|Mirfak 3 24.3 49 52 1.79 .48|Algol 3 8.2 40 57 2.1 -.05|dPer 3 42.9 47 47 3.0 -.13|ePer 3 57.9 40 1 2.9 -.18|zPer 3 54.1 31 53 2.85 .27|gPer 3 4.8 53 30 2.9 .7|Hamal 2 7.2 23 28 2.0 1.15|Sheratan 1 54.6 20 48 2.64 .13|Almach 2 3.9 42 20 2.1 1.37|Mirach 1 9.7 35 37 2.05 1.58|Alpheratz 0 8.4 29 5 2.06 -.11|Scheat 23 3.8 28 5 2.42 1.67|Markab 23 4.8 15 12 2.49 -.04|Algenib 0 13.2 15 11 2.83 -.23|Enif 21 44.2 9 52 2.4 1.52|Schedar 0 40.5 56 32 2.24 1.17|Caph 0 9.2 59 9 2.28 .34|gCas 0 56.7 60 43 2.15 -.15|Ruchbah 1 25.8 60 14 2.68 .13|Segin 1 54.4 63 40 3.35 -.15|Polaris 2 31.8 89 16 1.98 .6|Kochab 14 50.7 74 9 2.08 1.47|Dubhe 11 3.7 61 45 1.79 1.07|Merak 11 1.8 56 23 2.37 -.02|Phecda 11 53.8 53 42 2.44 0|Megrez 12 15.4 57 2 3.31 .08|Alioth 12 54.0 55 58 1.77 -.02|Mizar 13 23.9 54 56 2.27 .02|Alkaid 13 47.5 49 19 1.86 -.19|Regulus 10 8.4 11 58 1.35 -.11|Algieba 10 20.0 19 50 2.0 1.13|Denebola 11 49.1 14 34 2.14 .09|Zosma 11 14.1 20 31 2.56 .12|RasElased 9 45.9 23 46 2.98 .8|Adhafera 10 16.7 23 25 3.43 .31|Chertan 11 14.2 15 26 3.33 0|Alphard 9 27.6 -8 40 1.98 1.44|Arcturus 14 15.7 19 11 -.05 1.23|Spica 13 25.2 -11 10 .97 -.23|Vega 18 36.9 38 47 .03 0|Deneb 20 41.4 45 17 1.25 .09|Altair 19 50.8 8 52 .77 .22|Sadr 20 22.2 40 15 2.23 .67|Fomalhaut 22 57.6 -29 37 1.16 .09|Diphda 0 43.6 -17 59 2.04 1.02|Menkar 3 2.3 4 5 2.54 1.64|Eltanin 17 56.6 51 29 2.23 1.52|Alderamin 21 18.6 62 35 2.45 .22|CorCaroli 12 56.0 38 19 2.9 -.12|Acubens 8 58.5 11 51 4.25 .19|AlTarf 8 16.5 9 11 3.52 1.48|Muscida 8 30.3 60 43 3.35 .85`;
+const STARS = [], BYNAME = {};
+for (const row of CAT.split('|')) {
+  const p = row.trim().split(/\s+/);
+  const ra = (+p[1] + +p[2] / 60) * 15 * DEG, dsg = (p[3] + p[4]).includes('-') ? -1 : 1;
+  const de = dsg * (Math.abs(+p[3]) + Math.abs(+p[4]) / 60) * DEG;
+  const s = { name: p[0], x: eqVec(ra, de), m: +p[5], bv: +p[6], ph: R() * 50, f: 2 + R() * 4 };
+  STARS.push(s); BYNAME[s.name] = s;
+}
+const NAMED = STARS.length;
+// fainter stars: N(<m) ~ 10^(0.5 m) from 3.6 to 6.6, concentrated toward the galactic plane
+(function () {
+  const GT = [[GAL[0][0], GAL[1][0], GAL[2][0]], [GAL[0][1], GAL[1][1], GAL[2][1]], [GAL[0][2], GAL[1][2], GAL[2][2]]];
+  let n = 0;
+  while (n < 5200) {
+    const z = 2 * rnd() - 1, ph = 2 * Math.PI * rnd(), q = Math.sqrt(1 - z * z);
+    const g = [q * Math.cos(ph), q * Math.sin(ph), z];
+    if (rnd() > 0.35 + 0.65 * Math.exp(-((z / 0.28) ** 2))) continue;
+    const x = [GT[0][0] * g[0] + GT[0][1] * g[1] + GT[0][2] * g[2], GT[1][0] * g[0] + GT[1][1] * g[1] + GT[1][2] * g[2], GT[2][0] * g[0] + GT[2][1] * g[1] + GT[2][2] * g[2]];
+    const u = rnd(), m = 2 * Math.log10(Math.pow(10, 0.5 * 3.6) + u * (Math.pow(10, 0.5 * 6.6) - Math.pow(10, 0.5 * 3.6)));
+    const bv = Math.min(1.8, Math.max(-0.3, 0.55 + 0.45 * Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(6.283 * rnd())));
+    STARS.push({ x, m, bv, ph: rnd() * 50, f: 2 + rnd() * 4 }); n++;
+  }
+})();
+function bvRGB(bv) {
+  const T = [[-0.3, .62, .72, 1], [0, .80, .86, 1], [.3, .95, .95, 1], [.6, 1, .96, .88], [.9, 1, .90, .75], [1.2, 1, .83, .60], [1.7, 1, .72, .45]];
+  if (bv <= T[0][0]) return T[0].slice(1);
+  for (let i = 1; i < T.length; i++) if (bv <= T[i][0]) { const t = (bv - T[i - 1][0]) / (T[i][0] - T[i - 1][0]); return [1, 2, 3].map(k => T[i - 1][k] + t * (T[i][k] - T[i - 1][k])); }
+  return T[T.length - 1].slice(1);
+}
+for (const s of STARS) { const c = bvRGB(s.bv); s.col = `rgb(${c.map(v => Math.round(v * 255)).join(',')})`; s.ci = Math.max(0, Math.min(6, Math.round((s.bv + 0.3) / 0.33))); }
+const LINES = {
+  Gemini: [['Castor', 'Pollux'], ['Castor', 'tGem'], ['tGem', 'Mebsuta'], ['Mebsuta', 'Tejat'], ['Tejat', 'Propus'], ['Pollux', 'kGem'], ['Pollux', 'iGem'], ['iGem', 'Wasat'], ['Wasat', 'Mekbuda'], ['Mekbuda', 'Alhena'], ['Wasat', 'Alzirr']],
+  Orion: [['Betelgeuse', 'Meissa'], ['Meissa', 'Bellatrix'], ['Betelgeuse', 'Alnitak'], ['Bellatrix', 'Mintaka'], ['Mintaka', 'Alnilam'], ['Alnilam', 'Alnitak'], ['Alnitak', 'Saiph'], ['Mintaka', 'Rigel']],
+  Taurus: [['Aldebaran', 'gTau'], ['gTau', 'Ain'], ['Ain', 'Elnath'], ['Aldebaran', 'zTau'], ['gTau', 'th2Tau']],
+  Auriga: [['Capella', 'Menkalinan'], ['Menkalinan', 'thAur'], ['thAur', 'Elnath'], ['Elnath', 'iAur'], ['iAur', 'hAur'], ['hAur', 'Capella'], ['Capella', 'eAur']],
+  'Canis Major': [['Sirius', 'Mirzam'], ['Sirius', 'Wezen'], ['Wezen', 'Adhara'], ['Wezen', 'Aludra']],
+  'Canis Minor': [['Procyon', 'Gomeisa']],
+  Perseus: [['Mirfak', 'gPer'], ['Mirfak', 'dPer'], ['dPer', 'ePer'], ['ePer', 'zPer'], ['Mirfak', 'Algol']],
+  Cassiopeia: [['Caph', 'Schedar'], ['Schedar', 'gCas'], ['gCas', 'Ruchbah'], ['Ruchbah', 'Segin']],
+  'Ursa Major': [['Dubhe', 'Merak'], ['Merak', 'Phecda'], ['Phecda', 'Megrez'], ['Megrez', 'Dubhe'], ['Megrez', 'Alioth'], ['Alioth', 'Mizar'], ['Mizar', 'Alkaid']],
+  Leo: [['Regulus', 'Algieba'], ['Algieba', 'Adhafera'], ['Adhafera', 'RasElased'], ['Algieba', 'Zosma'], ['Zosma', 'Denebola'], ['Denebola', 'Chertan'], ['Chertan', 'Regulus']],
+  Pegasus: [['Markab', 'Scheat'], ['Scheat', 'Alpheratz'], ['Alpheratz', 'Algenib'], ['Algenib', 'Markab']],
+  Cancer: [['AlTarf', 'Acubens']],
+};
+const LABEL_AT = { Gemini: 'Castor', Orion: 'Alnilam', Taurus: 'Aldebaran', Auriga: 'Capella', 'Canis Major': 'Sirius', 'Canis Minor': 'Procyon', Perseus: 'Mirfak', Cassiopeia: 'gCas', 'Ursa Major': 'Megrez', Leo: 'Regulus', Pegasus: 'Markab', Cancer: 'Acubens' };
+
+// ---------- the horizon: hills and pines, altitude in degrees by azimuth ----------
+const PROF = new Float32Array(3600);
+(function () {
+  seed = 707;
+  const hp = [[1, 0.35, rnd() * 6.28], [2, 0.5, rnd() * 6.28], [3, 0.3, rnd() * 6.28], [5, 0.18, rnd() * 6.28], [9, 0.09, rnd() * 6.28], [17, 0.05, rnd() * 6.28]];
+  for (let i = 0; i < 3600; i++) {
+    const a = i / 10 * DEG; let h = 1.0;
+    for (const [k, amp, ph] of hp) h += amp * Math.sin(k * a + ph);
+    // the plain falls away to the east toward the sea, and the radiant rises there
+    h -= 0.8 * Math.exp(-((((i / 10) - 85) / 40) ** 2));
+    PROF[i] = Math.max(0.15, h);
+  }
+  // pines, in stands
+  for (let st = 0; st < 20; st++) {
+    let c = rnd() * 360; if (c > 40 && c < 120 && rnd() < 0.7) c += 90;
+    const n = 2 + Math.floor(rnd() * 9), sp = 1 + rnd() * 5;
+    for (let k = 0; k < n; k++) {
+      const az = c + (rnd() - 0.5) * sp * 2, ht = 1.0 + rnd() * 2.6, w = ht * (0.24 + rnd() * 0.08);
+      const i0 = Math.round((az - w) * 10), i1 = Math.round((az + w) * 10);
+      for (let i = i0; i <= i1; i++) {
+        const ii = ((i % 3600) + 3600) % 3600, u = Math.abs(i / 10 - az) / w;
+        const base = PROF[ii];
+        // a pine: a cone whose outline steps in tiers of drooping branches
+        const tiers = 5 + (k % 3), q = u * tiers, fr = q - Math.floor(q);
+        const edge = (1 - u) * (0.86 + 0.14 * fr) * (u < 0.06 ? 1 : 1);
+        PROF[ii] = Math.max(PROF[ii], base + ht * edge);
+      }
+    }
+  }
+})();
+const profAt = azDeg => { let i = Math.round(azDeg * 10) % 3600; if (i < 0) i += 3600; return PROF[i]; };
+
+// ---------- noise for the Milky Way ----------
+const PERM = new Uint8Array(512);
+(function () { seed = 31; const p = [...Array(256).keys()]; for (let i = 255; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [p[i], p[j]] = [p[j], p[i]]; } for (let i = 0; i < 512; i++) PERM[i] = p[i & 255]; })();
+function vnoise(x, y, z) {
+  const xi = Math.floor(x), yi = Math.floor(y), zi = Math.floor(z);
+  const xf = x - xi, yf = y - yi, zf = z - zi;
+  const u = xf * xf * (3 - 2 * xf), v = yf * yf * (3 - 2 * yf), w = zf * zf * (3 - 2 * zf);
+  const X = xi & 255, Y = yi & 255, Z = zi & 255;
+  const h = (a, b, c) => PERM[PERM[PERM[X + a] + Y + b] + Z + c];
+  const l = (a, b, t) => a + (b - a) * t;
+  return l(l(l(h(0, 0, 0), h(1, 0, 0), u), l(h(0, 1, 0), h(1, 1, 0), u), v), l(l(h(0, 0, 1), h(1, 0, 1), u), l(h(0, 1, 1), h(1, 1, 1), u), v), w) / 255;
+}
+
+// ---------- view ----------
+let W = 0, H = 0, dpr = 1;
+let mode = 1, follow = true, showTrace = false, showCon = false, hold = false, hide = false;
+let view = { az: 60 * DEG, alt: 30 * DEG, fov: 110 * DEG };
+let skyAz = 0;                                 // all-sky rotation
+let orb = { yaw: -40 * DEG, pitch: 16 * DEG, dist: 1150 };
+let cam = null;
+function camera() {
+  if (mode === 2) {
+    const f = [0, 0, 1], r = [-Math.cos(skyAz), Math.sin(skyAz), 0], u = cross(r, f);
+    const rad = 0.47 * Math.min(W, H);
+    return { f, r, u, scale: rad / 2, cx: W / 2, cy: H / 2 + 6 };
+  }
+  const f = enuOfAzAlt(view.az, view.alt), r = norm(cross(f, [0, 0, 1])), u = cross(r, f);
+  return { f, r, u, scale: (W / 2) / (2 * Math.tan(view.fov / 4)), cx: W / 2, cy: H / 2 };
+}
+// stereographic projection about cam.f
+function proj(d, out) {
+  const c = dot(d, cam.f); if (c < -0.985) return false;
+  const k = 2 / (1 + c);
+  out[0] = cam.cx + k * dot(d, cam.r) * cam.scale; out[1] = cam.cy - k * dot(d, cam.u) * cam.scale;
+  return true;
+}
+function unproj(sx, sy) {
+  const X = (sx - cam.cx) / cam.scale, Y = -(sy - cam.cy) / cam.scale, r2 = X * X + Y * Y, q = 4 + r2;
+  const f = cam.f, r = cam.r, u = cam.u;
+  return [((4 - r2) * f[0] + 4 * (X * r[0] + Y * u[0])) / q, ((4 - r2) * f[1] + 4 * (X * r[1] + Y * u[1])) / q, ((4 - r2) * f[2] + 4 * (X * r[2] + Y * u[2])) / q];
+}
+
+// ---------- the sky's own light, per pixel at a third of the resolution ----------
+const BG = document.createElement('canvas'), bgx = BG.getContext('2d');
+let bgImg = null, bgFrame = 0, bgKey = '';
+const LPAZ = 112 * DEG; // Valencia
+function renderSky() {
+  const s = 3, bw = Math.ceil(W / s), bh = Math.ceil(H / s);
+  if (BG.width !== bw || BG.height !== bh) { BG.width = bw; BG.height = bh; bgImg = bgx.createImageData(bw, bh); }
+  const D = bgImg.data, sun = A.sun, sa = A.sunAlt / DEG;
+  const tw = sa > -19 ? Math.pow(Math.min(1, (sa + 19) / 15), 3.2) : 0;
+  const cLP = Math.cos(LPAZ), sLP = Math.sin(LPAZ);
+  let o = 0;
+  for (let py = 0; py < bh; py++) {
+    for (let px = 0; px < bw; px++, o += 4) {
+      const d = unproj((px + 0.5) * s, (py + 0.5) * s);
+      const up = d[2];
+      if (up < -0.02) { D[o] = 3; D[o + 1] = 4; D[o + 2] = 6; D[o + 3] = 255; continue; }
+      const alt = Math.max(up, 0), X = airmass(Math.asin(alt)), ext = Math.pow(10, -0.4 * KEXT * X);
+      let r = 0.0006, g = 0.0008, b = 0.0018;
+      // airglow, van Rhijn
+      const ca = Math.sqrt(1 - alt * alt) * 0.986, vr = 1 / Math.sqrt(1 - ca * ca);
+      r += 0.0005 * vr; g += 0.00065 * vr; b += 0.00045 * vr;
+      // a city 110 km off
+      const hz = Math.hypot(d[0], d[1]) || 1, cdaz = (d[0] * sLP + d[1] * cLP) / hz;
+      const lp = 0.010 * Math.exp(-Math.asin(alt) / (9 * DEG)) * Math.exp(-(1 - cdaz) * 5.5);
+      r += lp * 1.0; g += lp * 0.62; b += lp * 0.32;
+      // the galaxy
+      const gx = MG[0] * d[0] + MG[1] * d[1] + MG[2] * d[2], gy = MG[3] * d[0] + MG[4] * d[1] + MG[5] * d[2], gz = MG[6] * d[0] + MG[7] * d[1] + MG[8] * d[2];
+      const band = Math.exp(-((gz / 0.12) ** 2)), halo = Math.exp(-((gz / 0.32) ** 2));
+      if (halo > 0.02) {
+        const core = 0.38 + 0.62 * Math.exp(-(1 - gx) * 2.6);
+        const n1 = vnoise(gx * 5 + 10, gy * 5 + 10, gz * 5 + 10), n2 = vnoise(gx * 14 + 3, gy * 14 + 7, gz * 14 + 1), n3 = vnoise(gx * 34, gy * 34, gz * 34);
+        let mw = band * core * (0.45 + 0.9 * n1 * (0.6 + 0.6 * n2)) + 0.18 * halo * core;
+        const lane = Math.exp(-(((gz - 0.012) / 0.03) ** 2)) * Math.max(0, gx) * (0.4 + 0.8 * n2);
+        mw *= Math.max(0, 1 - 0.75 * lane) * (0.85 + 0.3 * n3);
+        mw *= ext;
+        r += mw * 0.0175; g += mw * 0.0170; b += mw * 0.0190;
+      }
+      // twilight
+      if (tw > 0) {
+        const cg = dot(d, sun), hzf = Math.exp(-Math.asin(alt) / (14 * DEG));
+        const near = Math.exp(-(1 - cg) * 2.2);
+        const amt = tw * (0.08 + 0.55 * near) * (0.35 + 0.65 * hzf);
+        const warm = near * Math.exp(-Math.asin(alt) / (7 * DEG));
+        r += amt * (0.22 + 0.95 * warm); g += amt * (0.32 + 0.45 * warm); b += amt * (0.62 + 0.05 * warm);
+      }
+      const dither = (R() - 0.5) * 1.2;
+      D[o] = Math.min(255, Math.pow(r, 0.4545) * 255 + dither);
+      D[o + 1] = Math.min(255, Math.pow(g, 0.4545) * 255 + dither);
+      D[o + 2] = Math.min(255, Math.pow(b, 0.4545) * 255 + dither);
+      D[o + 3] = 255;
+    }
+  }
+  bgx.putImageData(bgImg, 0, 0);
+}
+
+// ---------- glow sprites ----------
+function sprite(rgb, core) {
+  const c = document.createElement('canvas'); c.width = c.height = 64; const x = c.getContext('2d');
+  const g = x.createRadialGradient(32, 32, 0, 32, 32, 32);
+  const [r, gg, b] = rgb.map(v => Math.round(v * 255));
+  g.addColorStop(0, `rgba(255,255,255,1)`); g.addColorStop(core, `rgba(${r},${gg},${b},0.75)`);
+  g.addColorStop(Math.min(1, core * 2.6), `rgba(${r},${gg},${b},0.16)`); g.addColorStop(1, `rgba(${r},${gg},${b},0)`);
+  x.fillStyle = g; x.fillRect(0, 0, 64, 64); return c;
+}
+const STAR_SPR = [-0.3, 0, 0.33, 0.66, 1.0, 1.33, 1.7].map(bv => sprite(bvRGB(bv), 0.12));
+
+// ---------- meteors ----------
+const meteors = [], trains = [], ghosts = [];
+let count = { gem: 0, spo: 0 }, flash = 0;
+const POP_GEM = 2.6, POP_SPO = 3.0, MLO = -6, MHI = 7.5, SMAX = 850;
+function sampleM(r) { const a = Math.pow(r, MLO), b = Math.pow(r, MHI); return Math.log(a + R() * (b - a)) / Math.log(r); }
+function tintOf(kind) {
+  // Geminids: sodium-poor, Mg and Fe; sporadics: more sodium, a few fast green ones
+  const na = kind === 'gem' ? R() * 0.22 : 0.15 + R() * 0.5, mg = 0.25 + R() * 0.45, fe = 0.3 + R() * 0.4;
+  let c = [fe * 0.75 + mg * 0.35 + na * 1.0, fe * 0.82 + mg * 1.0 + na * 0.72, fe * 1.0 + mg * 0.55 + na * 0.12];
+  const m = Math.max(...c); return c.map(v => 0.25 + 0.75 * v / m);
+}
+// column crossed at peak light: grows as the cube root of the mass; faster grains peak higher
+function sigmaPk(M, V) { return HSC * Math.pow(10, -0.4 * (M - 2) / 3) * Math.exp(-(V - 35) * 0.22 / HSC); }
+// one attempt: a grain from direction dr (toward its radiant) at V km/s through a random point in the air
+function spawn(kind, dr, V, M) {
+  const th = R() * 2 * Math.PI, sd = SMAX * Math.sqrt(R()), ang = sd / RE;
+  const P100 = [(RE + 100) * Math.sin(ang) * Math.sin(th), (RE + 100) * Math.sin(ang) * Math.cos(th), (RE + 100) * Math.cos(ang) - RE];
+  const up = norm([P100[0], P100[1], P100[2] + RE]), sinA = dot(dr, up);
+  if (sinA <= 0 || R() > sinA) return null;               // flux per unit area of air ~ sin(radiant height)
+  // quick hopelessness test: the brightest it could look from here
+  const rng = Math.hypot(P100[0], P100[1], P100[2]), alt0 = Math.asin(P100[2] / rng);
+  if (alt0 < -1 * DEG) return null;
+  if (M + 5 * Math.log10(rng / 100) + KEXT * airmass(alt0) > LIM + 0.3) return null;
+  // back up along the line to the top of the air, then integrate forward until it starts to glow
+  const back = Math.min(1600, 45 / Math.max(sinA, 0.03));
+  let P = [P100[0] + dr[0] * back, P100[1] + dr[1] * back, P100[2] + dr[2] * back];
+  const v = [-dr[0] * V, -dr[1] * V, -dr[2] * V], spk = sigmaPk(M, V);
+  let sig = 0, steps = 0;
+  const step = 0.02;
+  while (steps++ < 4000) {
+    const h = heightOf(P);
+    sig += Math.exp(-(h - 88) / HSC) * V * step;
+    P = [P[0] + v[0] * step, P[1] + v[1] * step, P[2] + v[2] * step];
+    if (sig / spk >= 0.012) break;
+    if (h < 30) return null;
+  }
+  if (steps >= 4000) return null;
+  const flares = [];
+  const fp = kind === 'gem' ? 0.12 : 0.3;
+  if (M < 2 && R() < fp) flares.push({ x: 0.7 + R() * 1.9, a: 0.8 + R() * 1.6, w: 0.05 + R() * 0.08 });
+  if (M < -2 && R() < 0.5) flares.push({ x: 2.3 + R() * 0.5, a: 1.2 + R() * 1.5, w: 0.08 });
+  return { kind, dr, V, M, v, P, sig, spk, t: 0, alive: true, samples: [], tint: tintOf(kind), flares,
+    hBegin: heightOf(P), hEnd: 0, mPeak: 99, mAbsPeak: 99, path: 0, born: performance.now() };
+}
+function lightOf(m) {
+  const x = m.sig / m.spk; if (x >= 3) return 0;
+  let I = 2.25 * x * (1 - x / 3) * (1 - x / 3);
+  for (const f of m.flares) I *= 1 + f.a * Math.exp(-(((x - f.x) / f.w) ** 2));
+  return I;
+}
+function stepMeteor(m, dt) {
+  const sub = Math.max(1, Math.ceil(dt / 0.01)), h0 = dt / sub;
+  for (let i = 0; i < sub; i++) {
+    const h = heightOf(m.P);
+    m.sig += Math.exp(-(h - 88) / HSC) * m.V * h0;
+    m.P[0] += m.v[0] * h0; m.P[1] += m.v[1] * h0; m.P[2] += m.v[2] * h0;
+    m.t += h0; m.path += m.V * h0;
+  }
+  const h = heightOf(m.P), I = lightOf(m);
+  const mAbs = I > 1e-6 ? m.M - 2.5 * Math.log10(I) : 99;
+  const rng = Math.hypot(m.P[0], m.P[1], m.P[2]), d = [m.P[0] / rng, m.P[1] / rng, m.P[2] / rng], alt = Math.asin(d[2]);
+  const mApp = alt > -0.5 * DEG ? mAbs + 5 * Math.log10(rng / 100) + KEXT * airmass(alt) : 99;
+  m.samples.push({ P: m.P.slice(), d, mApp, mAbs, h, t: m.t, I });
+  if (mApp < m.mPeak) { m.mPeak = mApp; m.rangePk = rng; m.altPk = alt; }
+  if (mAbs < m.mAbsPeak) m.mAbsPeak = mAbs;
+  if (m.sig / m.spk >= 3 || h < 25 || m.t > 20 || (h > m.hBegin + 3)) {
+    m.alive = false; m.hEnd = h;
+    if (m.mPeak <= LIM && m.altPk > 0) { count[m.kind]++; ghosts.push(m); if (ghosts.length > 70) ghosts.shift(); }
+    if (m.mAbsPeak < -2.3) makeTrain(m);
+  }
+}
+function makeTrain(m) {
+  const pts = [];
+  for (let i = 0; i < m.samples.length; i += 2) { const s = m.samples[i]; if (s.I > 0.25) pts.push({ P: s.P.slice(), w: s.I }); }
+  if (pts.length < 2) return;
+  const tau = 1.6 * Math.pow(10, 0.4 * 0.9 * (-2.3 - m.mAbsPeak));
+  const ph = [R() * 6.28, R() * 6.28, R() * 6.28];
+  trains.push({ pts, age: 0, tau: Math.min(40, tau), ph, tint: m.tint });
+}
+function wind(h, ph, t) { // m/s-ish shear at 80-100 km, in km/s
+  return [0.055 * Math.sin(h / 4.2 + ph[0]) + 0.02 * Math.sin(h / 1.7 + ph[2]), 0.05 * Math.cos(h / 5.1 + ph[1]), 0.004 * Math.sin(h / 3 + ph[2] + t * 0.1)];
+}
+// calibration: how many grains must enter for a radiant at the zenith to give the shower's rate.
+// An observer counting for a ZHR notices perhaps 60% of what is up there.
+let ATT_PER_ZHR = 1;
+(function calibrate() {
+  const saveRad = A.rad; let vis = 0, N = 6000;
+  for (let i = 0; i < N; i++) {
+    const th = R() * 2 * Math.PI, sd = SMAX * Math.sqrt(R()), ang = sd / RE;
+    const M = sampleM(POP_GEM);
+    const hpk = 88 + 1.84 * (M - 2);
+    const P = [(RE + hpk) * Math.sin(ang) * Math.sin(th), (RE + hpk) * Math.sin(ang) * Math.cos(th), (RE + hpk) * Math.cos(ang) - RE];
+    const rng = Math.hypot(...P), alt = Math.asin(P[2] / rng);
+    if (alt > 0 && M + 5 * Math.log10(rng / 100) + KEXT * airmass(alt) <= LIM) vis++;
+  }
+  ATT_PER_ZHR = 1.6 / Math.max(1e-4, vis / N);
+})();
+function spawnFor(dt) {
+  if (A.sunAlt > -4 * DEG) return;
+  const hrs = dt * clockSpeed / 3600;
+  // Geminids
+  let n = A.zhr * ATT_PER_ZHR * hrs; n = Math.floor(n) + (R() < n % 1 ? 1 : 0);
+  for (let i = 0; i < n; i++) { const m = spawn('gem', A.rad, 35, sampleM(POP_GEM)); if (m) meteors.push(m); }
+  // sporadics, more from the apex
+  let ns = 11 * ATT_PER_ZHR * 9 * hrs; ns = Math.floor(ns) + (R() < ns % 1 ? 1 : 0);
+  for (let i = 0; i < ns; i++) {
+    let d;
+    for (let k = 0; k < 20; k++) { const z = 2 * R() - 1, p = 2 * Math.PI * R(), q = Math.sqrt(1 - z * z); d = [q * Math.cos(p), q * Math.sin(p), z]; if (R() < 0.35 + 0.65 * (0.5 + 0.5 * dot(d, A.apex))) break; }
+    const V = 18 + 50 * (0.5 + 0.5 * dot(d, A.apex)) * (0.7 + 0.3 * R());
+    const m = spawn('spo', d, V, sampleM(POP_SPO)); if (m) meteors.push(m);
+  }
+}
+
+// ---------- drawing the sky views ----------
+const tmp = [0, 0], tmp2 = [0, 0];
+function magToL(m) { return Math.pow(10, -0.4 * (m - LIM)); }
+function drawStars(now) {
+  const t = now / 1000;
+  ctx.globalCompositeOperation = 'lighter';
+  const sa = A.sunAlt / DEG, skyLim = sa > -18 ? LIM - Math.min(5.5, (sa + 18) * 0.42) : LIM;
+  const zoomGain = mode === 1 ? Math.min(1.6, Math.max(0.8, 110 * DEG / view.fov)) : 0.9;
+  for (let i = 0; i < STARS.length; i++) {
+    const s = STARS[i], d = eqToEnu(s.x);
+    if (d[2] < -0.01) continue;
+    if (!proj(d, tmp)) continue;
+    if (tmp[0] < -20 || tmp[1] < -20 || tmp[0] > W + 20 || tmp[1] > H + 20) continue;
+    const alt = Math.asin(Math.max(0, d[2])), X = airmass(alt);
+    const tw = 1 + (0.08 + 0.05 * Math.min(X, 12)) * (Math.sin(t * s.f + s.ph) * 0.6 + Math.sin(t * s.f * 2.37 + s.ph * 1.7) * 0.4);
+    const m = s.m + KEXT * X;
+    if (m > skyLim) continue;
+    const L = Math.pow(10, -0.4 * (m - skyLim)) * tw * zoomGain;
+    if (m > 2.6) {
+      const a = Math.min(1, 0.16 * Math.pow(L, 0.7));
+      ctx.globalAlpha = a; ctx.fillStyle = s.col;
+      const sz = m > 4.5 ? 1.15 : 1.55;
+      ctx.fillRect(tmp[0] - sz / 2, tmp[1] - sz / 2, sz, sz);
+    } else {
+      const rad = 2.4 + 2.6 * Math.log10(1 + L / 60);
+      ctx.globalAlpha = Math.min(1, 0.35 + 0.1 * Math.log10(L));
+      ctx.drawImage(STAR_SPR[s.ci], tmp[0] - rad * 2, tmp[1] - rad * 2, rad * 4, rad * 4);
+    }
+  }
+  ctx.globalAlpha = 1; ctx.globalCompositeOperation = 'source-over';
+}
+function drawConstellations() {
+  ctx.save(); ctx.lineWidth = 1; ctx.font = '11px "Courier New", monospace';
+  for (const name in LINES) {
+    ctx.strokeStyle = name === 'Gemini' ? 'rgba(240,210,150,0.32)' : 'rgba(150,175,220,0.2)';
+    ctx.beginPath();
+    for (const [a, b] of LINES[name]) {
+      const da = eqToEnu(BYNAME[a].x), db = eqToEnu(BYNAME[b].x);
+      if (da[2] < 0 && db[2] < 0) continue;
+      if (!proj(da, tmp) || !proj(db, tmp2)) continue;
+      const dx = tmp2[0] - tmp[0], dy = tmp2[1] - tmp[1], L = Math.hypot(dx, dy); if (L < 12 || L > W) continue;
+      const g = 6 / L; ctx.moveTo(tmp[0] + dx * g, tmp[1] + dy * g); ctx.lineTo(tmp2[0] - dx * g, tmp2[1] - dy * g);
+    }
+    ctx.stroke();
+    const lab = eqToEnu(BYNAME[LABEL_AT[name]].x);
+    if (lab[2] > 0.03 && proj(lab, tmp)) { ctx.fillStyle = name === 'Gemini' ? 'rgba(240,215,160,0.55)' : 'rgba(170,190,225,0.38)'; ctx.fillText(name, tmp[0] + 10, tmp[1] + 16); }
+  }
+  ctx.restore();
+}
+// the meteor in flight: a head and the wake of the last tenth of a second or so
+const MSPR = [];
+function meteorSprite(t) { const k = Math.round(t[0] * 4) * 25 + Math.round(t[1] * 4) * 5 + Math.round(t[2] * 4); if (!MSPR[k]) MSPR[k] = sprite(t.map(v => Math.round(v * 4) / 4), 0.1); return MSPR[k]; }
+function drawMeteors() {
+  ctx.globalCompositeOperation = 'lighter'; ctx.lineCap = 'round';
+  const WAKE = 0.22;
+  for (const m of meteors) {
+    const S = m.samples; if (S.length < 2) continue;
+    const tNow = m.t, col = m.tint;
+    let prev = null;
+    for (let i = Math.max(0, S.length - 40); i < S.length; i++) {
+      const s = S[i]; const age = tNow - s.t; if (age > WAKE) { prev = null; continue; }
+      if (!proj(s.d, tmp)) { prev = null; continue; }
+      const pt = [tmp[0], tmp[1]];
+      if (prev && s.mApp < LIM + 0.5) {
+        const L = magToL(s.mApp), fade = (1 - age / WAKE) ** 2;
+        const a = Math.min(1, 0.09 * Math.pow(L, 0.75)) * fade;
+        const lw = 1.0 + 1.1 * Math.log10(1 + L / 20);
+        const wk = 1 - age / WAKE;   // the wake reddens and greens as it cools
+        ctx.strokeStyle = `rgba(${Math.round(255 * (col[0] * 0.8 + 0.2) * (0.75 + 0.25 * wk))},${Math.round(255 * Math.min(1, col[1] * (0.9 + 0.2 * (1 - wk))))},${Math.round(255 * col[2] * (0.6 + 0.4 * wk))},${a})`;
+        ctx.lineWidth = lw; ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(pt[0], pt[1]); ctx.stroke();
+      }
+      prev = pt;
+    }
+    if (!m.alive) continue;
+    const s = S[S.length - 1];
+    if (s.mApp < LIM + 0.5 && proj(s.d, tmp)) {
+      const L = magToL(s.mApp);
+      const rad = 2.0 + 3.0 * Math.log10(1 + L / 15);
+      ctx.globalAlpha = Math.min(1, 0.1 * Math.pow(L, 0.7));
+      ctx.drawImage(meteorSprite(col), tmp[0] - rad * 3, tmp[1] - rad * 3, rad * 6, rad * 6);
+      ctx.globalAlpha = 1;
+      if (s.mApp < -3) flash = Math.max(flash, Math.min(0.22, 0.02 * Math.pow(10, -0.4 * (s.mApp + 3))));
+    }
+  }
+  // trains: the green 557.7 nm line of the air, sheared by the wind
+  for (const tr of trains) {
+    const life = Math.exp(-tr.age / tr.tau); if (life < 0.01) continue;
+    ctx.lineWidth = 1.4 + tr.age * 0.12;
+    let prev = null;
+    for (const p of tr.pts) {
+      const h = heightOf(p.P), w = wind(h, tr.ph, tr.age);
+      const Q = [p.P[0] + w[0] * tr.age, p.P[1] + w[1] * tr.age, p.P[2] + w[2] * tr.age];
+      const rng = Math.hypot(...Q), d = [Q[0] / rng, Q[1] / rng, Q[2] / rng];
+      if (!proj(d, tmp)) { prev = null; continue; }
+      const pt = [tmp[0], tmp[1]];
+      if (prev) {
+        const a = Math.min(0.9, 0.55 * life * Math.sqrt(p.w) * (100 / rng) * (100 / rng) * 1.5 + 0.06 * life);
+        const early = Math.exp(-tr.age / 0.6);
+        ctx.strokeStyle = `rgba(${Math.round(120 + 135 * early)},${Math.round(255)},${Math.round(150 + 105 * early)},${a})`;
+        ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(pt[0], pt[1]); ctx.stroke();
+      }
+      prev = pt;
+    }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+}
+// trace back: extend each recent meteor's line behind it; parallel lines in space converge in the sky
+function drawTrace() {
+  ctx.save(); ctx.lineWidth = 1;
+  const now = performance.now();
+  for (const m of ghosts) {
+    const age = (now - m.born) / 1000; const fade = Math.max(0, 1 - age / 45); if (fade <= 0) continue;
+    const S = m.samples; if (!S.length) continue;
+    const gem = m.kind === 'gem';
+    // the luminous path itself
+    ctx.strokeStyle = gem ? `rgba(255,214,150,${0.45 * fade})` : `rgba(150,190,255,${0.45 * fade})`;
+    ctx.setLineDash([]); ctx.beginPath(); let started = false;
+    for (let i = 0; i < S.length; i += 2) { if (S[i].mApp > LIM + 1) continue; if (!proj(S[i].d, tmp)) { started = false; continue; } if (!started) { ctx.moveTo(tmp[0], tmp[1]); started = true; } else ctx.lineTo(tmp[0], tmp[1]); }
+    ctx.stroke();
+    // its line extended backward through space: P + dr * L, L to a million km
+    const P = S[0].P;
+    ctx.strokeStyle = gem ? `rgba(255,200,120,${0.17 * fade})` : `rgba(140,180,255,${0.14 * fade})`;
+    ctx.setLineDash([3, 5]); ctx.beginPath(); started = false;
+    for (let k = 0; k <= 60; k++) {
+      const L = Math.pow(10, k / 10) - 1, Q = [P[0] + m.dr[0] * L, P[1] + m.dr[1] * L, P[2] + m.dr[2] * L], r = Math.hypot(...Q);
+      if (!proj([Q[0] / r, Q[1] / r, Q[2] / r], tmp)) { started = false; continue; }
+      if (!started) { ctx.moveTo(tmp[0], tmp[1]); started = true; } else ctx.lineTo(tmp[0], tmp[1]);
+    }
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+  if (A.rad[2] > -0.05 && proj(A.rad, tmp)) {
+    ctx.strokeStyle = 'rgba(255,220,160,0.6)'; ctx.beginPath(); ctx.arc(tmp[0], tmp[1], 9, 0, 6.283); ctx.stroke();
+    ctx.fillStyle = 'rgba(255,225,170,0.75)'; ctx.font = '11px "Courier New", monospace'; ctx.fillText('radiant', tmp[0] + 13, tmp[1] - 9);
+  }
+  ctx.restore();
+}
+function drawGround() {
+  // the horizon profile projected; stereographic maps the sky (with the view centre) inside it
+  ctx.save();
+  ctx.beginPath(); ctx.rect(-10, -10, W + 20, H + 20);
+  let first = true;
+  for (let i = 0; i <= 3600; i += 1) {
+    const ii = i % 3600, az = ii / 10 * DEG, alt = PROF[ii] * DEG;
+    const d = enuOfAzAlt(az, alt), c = dot(d, cam.f), k = 2 / (1 + Math.max(c, -0.9999));
+    const x = cam.cx + k * dot(d, cam.r) * cam.scale, y = cam.cy - k * dot(d, cam.u) * cam.scale;
+    if (first) { ctx.moveTo(x, y); first = false; } else ctx.lineTo(x, y);
+  }
+  ctx.closePath();
+  const fl = Math.min(1, flash * 3);
+  const sa = A.sunAlt / DEG, tw = sa > -19 ? Math.pow(Math.min(1, (sa + 19) / 15), 3) : 0;
+  ctx.fillStyle = `rgb(${Math.round(3 + 14 * fl + 10 * tw)},${Math.round(4 + 14 * fl + 9 * tw)},${Math.round(7 + 16 * fl + 10 * tw)})`;
+  ctx.fill('evenodd');
+  // cardinal points
+  ctx.font = '11px "Courier New", monospace'; ctx.fillStyle = 'rgba(220,225,235,0.42)'; ctx.textAlign = 'center';
+  for (const [nm, a] of [['N', 0], ['NE', 45], ['E', 90], ['SE', 135], ['S', 180], ['SW', 225], ['W', 270], ['NW', 315]]) {
+    const d = enuOfAzAlt(a * DEG, -2.5 * DEG); if (dot(d, cam.f) < 0) continue;
+    if (proj(d, tmp) && tmp[0] > 10 && tmp[0] < W - 10 && tmp[1] > 10 && tmp[1] < H - 30) ctx.fillText(nm, tmp[0], tmp[1] + 4);
+  }
+  ctx.restore();
+}
+
+// ---------- the stream from outside ----------
+function c3(P) {
+  const cy = Math.cos(orb.yaw), sy = Math.sin(orb.yaw), cp = Math.cos(orb.pitch), sp = Math.sin(orb.pitch);
+  const fwd = [-cp * sy, -cp * cy, -sp];            // camera looks toward the target
+  const pos = [cp * sy * orb.dist, cp * cy * orb.dist, sp * orb.dist + 40];
+  const r = norm(cross(fwd, [0, 0, 1])), u = cross(r, fwd);
+  const q = [P[0] - pos[0], P[1] - pos[1], P[2] - pos[2]];
+  const z = dot(q, fwd); if (z < 5) return null;
+  const f = 0.95 * Math.min(W, H) * 1.1;
+  return [W / 2 + f * dot(q, r) / z, H / 2 + 40 - f * dot(q, u) / z, z];
+}
+const BACK3 = [];
+(function () { seed = 99; for (let i = 0; i < 260; i++) BACK3.push([rnd(), rnd(), rnd()]); })();
+function drawOutside() {
+  ctx.fillStyle = '#020306'; ctx.fillRect(0, 0, W, H);
+  for (const s of BACK3) { ctx.fillStyle = `rgba(200,210,230,${0.15 + 0.4 * s[2] * s[2]})`; ctx.fillRect(s[0] * W, s[1] * H, 1, 1); }
+  const surf = (x, y, h) => { const rr = Math.hypot(x, y), a = rr / RE; return [x * (RE + h) / RE * (rr > 0 ? Math.sin(a) / a : 1), y * (RE + h) / RE * (rr > 0 ? Math.sin(a) / a : 1), (RE + h) * Math.cos(a) - RE]; };
+  const poly = (pts, style, w, dash) => { ctx.strokeStyle = style; ctx.lineWidth = w || 1; ctx.setLineDash(dash || []); ctx.beginPath(); let st = false; for (const p of pts) { const q = c3(p); if (!q) { st = false; continue; } if (!st) { ctx.moveTo(q[0], q[1]); st = true; } else ctx.lineTo(q[0], q[1]); } ctx.stroke(); ctx.setLineDash([]); };
+  // the ground, curving away
+  for (let rr = 100; rr <= 900; rr += 100) { const pts = []; for (let k = 0; k <= 96; k++) { const a = k / 96 * 2 * Math.PI; pts.push(surf(rr * Math.sin(a), rr * Math.cos(a), 0)); } poly(pts, `rgba(110,130,160,${rr === 900 ? 0.4 : 0.16})`); }
+  for (let k = 0; k < 16; k++) { const a = k / 16 * 2 * Math.PI, pts = []; for (let rr = 0; rr <= 900; rr += 30) pts.push(surf(rr * Math.sin(a), rr * Math.cos(a), 0)); poly(pts, 'rgba(110,130,160,0.12)'); }
+  // where meteors burn
+  for (const hh of [80, 110]) { const pts = []; for (let k = 0; k <= 96; k++) { const a = k / 96 * 2 * Math.PI; pts.push(surf(900 * Math.sin(a), 900 * Math.cos(a), hh)); } poly(pts, 'rgba(120,220,200,0.22)', 1, [4, 6]); }
+  const lab = (P, txt, col) => { const q = c3(P); if (!q) return; ctx.fillStyle = col; ctx.font = '11px "Courier New", monospace'; ctx.fillText(txt, q[0] + 8, q[1] - 6); };
+  lab(surf(900, 0, 110), '80-110 km: where they burn', 'rgba(140,225,205,0.55)');
+  // the stream: parallel lines from the radiant
+  const dr = A.rad, e1 = norm(cross(dr, Math.abs(dr[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0])), e2 = cross(dr, e1);
+  if (A.radAlt > -0.15) {
+    for (let i = -3; i <= 3; i++) for (let j = -3; j <= 3; j++) {
+      const o = [e1[0] * i * 240 + e2[0] * j * 240, e1[1] * i * 240 + e2[1] * j * 240, e1[2] * i * 240 + e2[2] * j * 240 + 100];
+      poly([[o[0] + dr[0] * 1500, o[1] + dr[1] * 1500, o[2] + dr[2] * 1500], [o[0] - dr[0] * 150, o[1] - dr[1] * 150, o[2] - dr[2] * 150]], 'rgba(255,205,130,0.07)');
+    }
+    lab([dr[0] * 1300, dr[1] * 1300, dr[2] * 1300 + 100], 'from Gemini, 35 km/s, all parallel', 'rgba(255,215,160,0.6)');
+  }
+  // meteors: real paths in real air
+  ctx.globalCompositeOperation = 'lighter';
+  const drawPath = (m, a0) => {
+    const S = m.samples; let prev = null;
+    for (let i = 0; i < S.length; i++) {
+      const q = c3(S[i].P); if (!q) { prev = null; continue; }
+      if (prev && S[i].I > 0.003) {
+        const a = Math.min(1, a0 * (0.2 + 0.8 * Math.sqrt(S[i].I)) * (0.4 + 0.12 * (6 - Math.min(6, m.M))));
+        const c = m.kind === 'gem' ? [255, 222, 170] : [160, 195, 255];
+        ctx.strokeStyle = `rgba(${c[0]},${c[1]},${c[2]},${a})`; ctx.lineWidth = 1 + 1.2 * Math.sqrt(S[i].I) * Math.max(0.3, (3 - m.M) / 4);
+        ctx.beginPath(); ctx.moveTo(prev[0], prev[1]); ctx.lineTo(q[0], q[1]); ctx.stroke();
+      }
+      prev = q;
+    }
+    // the line it came in on
+    if (S.length) { const P = S[0].P; poly([[P[0] + m.dr[0] * 400, P[1] + m.dr[1] * 400, P[2] + m.dr[2] * 400], P], m.kind === 'gem' ? `rgba(255,205,130,${0.1 * a0})` : `rgba(140,180,255,${0.1 * a0})`, 1, [2, 4]); }
+  };
+  const now = performance.now();
+  for (const m of ghosts) { const f = Math.max(0, 1 - (now - m.born) / 1000 / 45); if (f > 0) drawPath(m, 0.55 * f); }
+  for (const m of meteors) {
+    if (m.mPeak > LIM + 1 && m.samples.length && m.samples[m.samples.length - 1].mApp > LIM) continue;
+    drawPath(m, 1);
+    const s = m.samples[m.samples.length - 1]; if (!s) continue;
+    const q = c3(s.P), o = c3([0, 0, 0]);
+    if (q && o) { ctx.strokeStyle = 'rgba(220,230,255,0.12)'; ctx.lineWidth = 1; ctx.beginPath(); ctx.moveTo(o[0], o[1]); ctx.lineTo(q[0], q[1]); ctx.stroke(); }
+    if (q) { const rad = 2 + 5 * Math.sqrt(s.I); ctx.drawImage(meteorSprite(m.tint), q[0] - rad * 3, q[1] - rad * 3, rad * 6, rad * 6); }
+  }
+  ctx.globalCompositeOperation = 'source-over';
+  const o = c3([0, 0, 0]);
+  if (o) { ctx.fillStyle = 'rgba(255,255,255,0.9)'; ctx.beginPath(); ctx.arc(o[0], o[1], 2.5, 0, 6.283); ctx.fill(); ctx.fillStyle = 'rgba(230,235,245,0.7)'; ctx.font = '11px "Courier New", monospace'; ctx.fillText('you, 40° N', o[0] + 8, o[1] + 14); }
+  lab(surf(500, 0, 0), '500 km', 'rgba(140,160,190,0.45)');
+}
+
+// ---------- hud and probe ----------
+const $ = id => document.getElementById(id);
+let mouse = null;
+function fmtTime() {
+  const h = (A.hourUT + 1 + 24) % 24, hh = Math.floor(h), mm = Math.floor((h - hh) * 60);
+  return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')} CET`;
+}
+const compass = a => ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(((a / DEG % 360) + 360) % 360 / 45) % 8];
+function probeText() {
+  if (!mouse || mode === 3) return '';
+  let best = null, bd = 16;
+  const now = performance.now();
+  const cands = meteors.concat(showTrace ? ghosts : ghosts.filter(g => now - g.born < 6000));
+  for (const m of cands) {
+    if (m.mPeak > LIM) continue;
+    const S = m.samples;
+    for (let i = 0; i < S.length; i += 2) { if (S[i].mApp > LIM + 1) continue; if (!proj(S[i].d, tmp)) continue; const dd = Math.hypot(tmp[0] - mouse[0], tmp[1] - mouse[1]); if (dd < bd) { bd = dd; best = m; } }
+  }
+  if (best) {
+    const m = best, vis = m.samples.filter(s => s.mApp <= LIM);
+    const hb = vis.length ? vis[0].h : m.hBegin, he = vis.length ? vis[vis.length - 1].h : m.hEnd;
+    const len = vis.length ? Math.hypot(vis[0].P[0] - vis[vis.length - 1].P[0], vis[0].P[1] - vis[vis.length - 1].P[1], vis[0].P[2] - vis[vis.length - 1].P[2]) : 0;
+    const dur = vis.length ? vis[vis.length - 1].t - vis[0].t : 0;
+    const d0 = vis.length ? vis[0].d : m.samples[0].d, sep = Math.acos(Math.max(-1, Math.min(1, dot(d0, m.dr)))) / DEG;
+    const who = m.kind === 'gem' ? 'Geminid' : 'sporadic';
+    return `${who}, ${m.V.toFixed(0)} km/s: seen from ${hb.toFixed(0)} km down to ${he.toFixed(0)} km, ${len.toFixed(0)} km of air in ${dur.toFixed(2)} s` +
+      `<br>peak magnitude ${m.mPeak >= 0 ? '+' : ''}${m.mPeak.toFixed(1)} (${m.mAbsPeak >= 0 ? '+' : ''}${m.mAbsPeak.toFixed(1)} at 100 km), ${m.rangePk.toFixed(0)} km away; its line runs back ${sep.toFixed(0)}° to ${m.kind === 'gem' ? 'the radiant in Gemini' : 'its own radiant, not Gemini'}`;
+  }
+  const d = unproj(mouse[0], mouse[1]); if (d[2] < 0) return '';
+  const eq = enuToEq(d), ra = ((Math.atan2(eq[1], eq[0]) / DEG + 360) % 360) / 15, de = Math.asin(eq[2]) / DEG;
+  const sep = Math.acos(Math.max(-1, Math.min(1, dot(d, A.rad)))) / DEG;
+  const rh = Math.floor(ra), rm = Math.floor((ra - rh) * 60);
+  return `altitude ${(Math.asin(d[2]) / DEG).toFixed(0)}°, azimuth ${((Math.atan2(d[0], d[1]) / DEG + 360) % 360).toFixed(0)}° · RA ${rh}h${String(rm).padStart(2, '0')}m, dec ${de >= 0 ? '+' : ''}${de.toFixed(0)}° · ${sep.toFixed(0)}° from the radiant`;
+}
+function updateHud() {
+  if (hide) return;
+  const views = { 1: 'looking toward the radiant', 2: 'the whole sky, north up, east left', 3: 'the stream from outside, to scale' };
+  $('cap').textContent = `Geminids at their peak, night of 13-14 December 2026, a hilltop in the Sierra de Javalambre, 40° N · ${views[mode]} · nothing is painted`;
+  const sa = A.sunAlt / DEG, ra = A.radAlt / DEG;
+  const lm = sa > -18 ? Math.max(0.5, LIM - (sa + 18) * 0.42) : LIM;
+  const hr = ra > 0 && sa < -12 ? A.zhr * Math.sin(A.radAlt) / Math.pow(POP_GEM, 6.5 - lm) : 0;
+  $('l1').textContent = `${fmtTime()} · sun ${sa.toFixed(0)}° · radiant ${ra.toFixed(0)}° up in the ${compass(A.radAz)} · ZHR ${A.zhr.toFixed(0)} · one observer would count about ${hr.toFixed(0)} this hour`;
+  $('l2').textContent = `seen so far: ${count.gem} Geminids, ${count.spo} sporadic · clock ×${clockSpeed}${hold ? ' (held)' : ''}${showTrace ? ' · tracing back' : ''}${mode === 1 && !follow ? ' · free look' : ''}`;
+  $('probe').innerHTML = probeText();
+}
+
+// ---------- loop ----------
+function resize() {
+  dpr = Math.min(2, window.devicePixelRatio || 1); W = innerWidth; H = innerHeight;
+  cv.width = Math.round(W * dpr); cv.height = Math.round(H * dpr); bgKey = '';
+}
+addEventListener('resize', resize); resize();
+let last = performance.now(), frameNo = 0;
+function frame(now) {
+  const dt = Math.min(0.05, (now - last) / 1000); last = now; frameNo++;
+  if (!hold) {
+    simSec += dt * clockSpeed;
+    updateAstro();
+    if (A.sunAlt > -3 * DEG && A.hourUT < 12) { simSec = 0; updateAstro(); count = { gem: 0, spo: 0 }; ghosts.length = 0; }
+    spawnFor(dt);
+    for (const m of meteors) if (m.alive) stepMeteor(m, dt); else m.dead = (m.dead || 0) + dt;
+    for (let i = meteors.length - 1; i >= 0; i--) if (!meteors[i].alive && meteors[i].dead > 0.3) meteors.splice(i, 1);
+    for (const t of trains) t.age += dt;
+    for (let i = trains.length - 1; i >= 0; i--) if (trains[i].age > trains[i].tau * 5) trains.splice(i, 1);
+    flash *= Math.exp(-dt * 9);
+  } else updateAstro();
+  if (mode === 1 && follow) {
+    view.az = A.radAz;
+    view.alt = Math.max(24 * DEG, Math.min(62 * DEG, A.radAlt - 6 * DEG));
+  }
+  cam = camera();
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  if (mode === 3) drawOutside();
+  else {
+    const key = `${mode}|${W}|${H}|${view.az.toFixed(4)}|${view.alt.toFixed(4)}|${view.fov.toFixed(4)}|${skyAz.toFixed(4)}`;
+    if (key !== bgKey || frameNo % 4 === 0) { renderSky(); bgKey = key; }
+    ctx.imageSmoothingEnabled = true; ctx.drawImage(BG, 0, 0, BG.width * 3, BG.height * 3);
+    if (showCon) drawConstellations();
+    drawStars(now);
+    if (showTrace) drawTrace();
+    drawMeteors();
+    if (flash > 0.003) { ctx.globalCompositeOperation = 'lighter'; ctx.fillStyle = `rgba(150,170,200,${flash * 0.35})`; ctx.fillRect(0, 0, W, H); ctx.globalCompositeOperation = 'source-over'; }
+    drawGround();
+  }
+  if (frameNo % 3 === 0) updateHud();
+  requestAnimationFrame(frame);
+}
+
+// ---------- input ----------
+let drag = null;
+cv.addEventListener('pointerdown', e => { drag = { x: e.clientX, y: e.clientY }; cv.setPointerCapture(e.pointerId); cv.style.cursor = 'grabbing'; });
+cv.addEventListener('pointermove', e => {
+  mouse = [e.clientX, e.clientY];
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY;
+  if (mode === 1) { follow = false; const k = view.fov / W; view.az -= dx * k; view.alt = Math.max(2 * DEG, Math.min(85 * DEG, view.alt + dy * k)); }
+  else if (mode === 2) skyAz += dx * 0.005;
+  else { orb.yaw -= dx * 0.005; orb.pitch = Math.max(-0.05, Math.min(1.45, orb.pitch + dy * 0.005)); }
+});
+cv.addEventListener('pointerup', () => { drag = null; cv.style.cursor = 'grab'; });
+cv.addEventListener('pointerleave', () => { mouse = null; });
+cv.addEventListener('wheel', e => {
+  e.preventDefault();
+  const k = Math.exp(e.deltaY * 0.001);
+  if (mode === 1) view.fov = Math.max(30 * DEG, Math.min(160 * DEG, view.fov * k));
+  else if (mode === 3) orb.dist = Math.max(250, Math.min(6000, orb.dist * k));
+}, { passive: false });
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === '1' || k === '2' || k === '3') mode = +k;
+  else if (k === 'b') showTrace = !showTrace;
+  else if (k === 'c') showCon = !showCon;
+  else if (k === 'f') { follow = true; mode = 1; }
+  else if (k === 't') clockSpeed = SPEEDS[(SPEEDS.indexOf(clockSpeed) + 1) % SPEEDS.length];
+  else if (k === 'h') { hide = !hide; $('hud').style.display = hide ? 'none' : ''; $('hint').style.display = hide ? 'none' : ''; }
+  else if (k === ' ') { hold = !hold; e.preventDefault(); }
+});
+const QS = new URLSearchParams(location.search);
+if (QS.has('t')) simSec = +QS.get('t') * 3600;
+if (QS.has('m')) mode = +QS.get('m');
+if (QS.has('s')) clockSpeed = +QS.get('s');
+if (QS.has('b')) showTrace = true;
+if (QS.has('c')) showCon = true;
+updateAstro(); cam = camera();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

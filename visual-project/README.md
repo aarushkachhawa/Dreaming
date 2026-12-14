@@ -24,6 +24,44 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-14** — `2026-12-14-parallel-rain.html`: a
+  hundred-and-thirty-first technique, and the archive's first meteor
+  shower, on the night it peaks. After a week of sunlight reworked by air,
+  ice and feathers, light the air makes itself: the Geminids, dust shed by
+  3200 Phaethon, a rock that passes the sun at a seventh of the earth's
+  distance. Every grain arrives moving the same way at 35 km/s, on
+  parallel lines, and parallel lines seen in perspective meet at a
+  vanishing point, so every Geminid, wherever it appears, traces back to
+  one place near Castor. Nothing draws that convergence. The sky over a
+  hilltop in the Sierra de Javalambre (40.05 N) runs from dusk on the 13th
+  to dawn on the 14th, computed: sidereal time from the date, the sun from
+  its mean elements, 95 catalogued bright stars and five thousand fainter
+  ones scattered with the galaxy's density, the Milky Way from galactic
+  latitude, all dimmed by airmass and twinkling more toward the horizon,
+  van Rhijn airglow, Valencia's glow low in the ESE, twilight from the
+  sun's depression, the radiant's place and the shower's ZHR from the
+  solar longitude (IMO peak 262.2, ZHR 150). Each meteoroid gets a random
+  point in the air over a curved earth, accepted in proportion to the sine
+  of the radiant's height there; the column of air it crosses is
+  integrated along its line (rho ~ exp(-h / 6 km)) and its light follows
+  the classical single-body ablation curve, I / Imax = 9/4 x (1 - x/3)^2,
+  with the column at peak growing as the cube root of the mass. So heavy
+  and steep grains burn deeper, grains from a low radiant burn high, long
+  and slow (the evening's earthgrazers), and no meteor's length, height or
+  duration is chosen. Magnitudes follow population index 2.6; apparent
+  magnitude adds range and airmass. Geminids burn white and green, poor in
+  sodium; the brightest leave a train in the air's green oxygen line,
+  sheared by the winds at 90 km. Sporadics come from everywhere, more from
+  the apex, and do not point back to Gemini. 1 looks toward the radiant,
+  2 shows the whole sky, 3 shows the stream from outside to scale: the
+  parallel lines, the 80-110 km layer where they burn, and you. B traces
+  every recent meteor back along its line through space, and the Geminid
+  lines meet. C for constellations, T for the clock (x1, x60, x300; the
+  meteors always fly at their own speed), drag to look, wheel to zoom,
+  F to follow the radiant again, H to hide the text, space to hold. Hover
+  a meteor to ask where it began and ended, how far it flew and how
+  bright it was. Open the file directly in a browser.
+
 - **2026-12-13** — `2026-12-13-hundred-eyes.html`: a
   hundred-and-thirtieth technique, and the archive's first structural
   colour in a living thing: a peacock's tail. After three nights of
