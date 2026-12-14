@@ -1,0 +1,47 @@
+{
+  "id": "20261214-the-brainless-genius-how-slime-46f728",
+  "date": "2026-12-14T10:10:04.490535",
+  "title": "The Brainless Genius: How Slime Molds Solve Mazes",
+  "question": "How can a single-celled organism with no brain solve mazes and design efficient networks?",
+  "summary": "Physarum polycephalum finds shortest paths, remembers where it has been, and designs rail-like networks without a single neuron, challenging what we mean by intelligence.",
+  "content": "\n<p>Physarum polycephalum is a bright yellow slime mold: a single cell, sometimes metres across, containing millions of nuclei and no neurons at all. Place it at the entrance of a maze with oat flakes at the exit and, within hours, it retracts from every dead end and leaves a single thick tube along the shortest path. Arrange oat flakes in the pattern of Tokyo-area cities and it grows a network strikingly similar in efficiency and resilience to the real rail system that engineers spent decades designing.</p>\n\n<h2>How Does a Blob Compute?</h2>\n<p>The mechanism is surprisingly mechanical. The cell's cytoplasm shuttles back and forth through a network of tubes in rhythmic pulses. Tubes that carry more flow get thicker; tubes that carry less flow shrink and eventually disappear. Food sources release signals that raise local flow. This positive feedback loop, \"use it or lose it\" applied to plumbing, is enough to approximate the shortest path between food sources. Mathematicians have turned it into a formal algorithm, the Physarum solver, and proved that its dynamics converge on shortest paths under broad conditions.</p>\n\n<p>The slime mold also leaves a trail of extracellular slime where it has already foraged and avoids re-entering it. This is a form of externalised memory: the organism writes its history into the environment and reads it back later, much as ants use pheromones.</p>\n\n<h2>Is This Intelligence?</h2>\n<p>It depends on what we mean. Physarum can anticipate periodic events: expose it to cold shocks every hour and it will slow down in advance of the next one, even after the shocks stop. It can make trade-offs between food quality and light exposure that resemble the \"irrational\" decoy effects seen in human choice. Yet nothing in it resembles a representation, a plan, or a self.</p>\n\n<p>The slime mold forces a choice. Either intelligence is a property of certain kinds of problem-solving behaviour, wherever it occurs, or it requires some particular internal architecture such as neurons, symbols, or models of the world. If the former, intelligence is far more common in nature than we assumed. If the latter, we must explain why a brainless cell so often gets the right answer.</p>\n\n<h2>Computation Without a Computer</h2>\n<p>Physarum illustrates \"morphological computation\": the body and its physical dynamics do the work that we would otherwise attribute to a controller. The answer to the maze is not stored anywhere. It is the shape the organism settles into. This is analogue, parallel, and embodied, the opposite of the serial digital computation that dominates our thinking about minds.</p>\n\n<p>That reframing matters for robotics, for distributed infrastructure design, and for the origins of cognition. Before nervous systems existed, single cells already had to sense, decide and remember. Neurons may not have invented intelligence so much as accelerated a set of tricks that were already there.</p>\n\n<h2>The Limits</h2>\n<p>Slime molds are slow, they can get trapped in local optima, and their success depends heavily on how a problem is physically posed to them. Much of the \"intelligence\" lies in the experimenter's choice of encoding. Recognising that is itself a lesson: every computing system, brains included, solves only the problems its physics makes natural.</p>\n",
+  "tags": [
+    "biology",
+    "intelligence",
+    "computation",
+    "emergence",
+    "cognition"
+  ],
+  "perspectives": [
+    {
+      "title": "Biology Perspective",
+      "description": "Physarum's behaviour comes from cytoplasmic streaming and tube reinforcement: flow-driven feedback that evolution tuned for foraging efficiency in patchy environments."
+    },
+    {
+      "title": "Computer Science Perspective",
+      "description": "The Physarum solver is a provably convergent shortest-path algorithm and a model of analogue, massively parallel computation that inspires network design heuristics."
+    },
+    {
+      "title": "Philosophy of Mind Perspective",
+      "description": "Basal cognition researchers argue that sensing, memory and decision-making predate neurons, making the line between 'mere mechanism' and 'mind' a matter of degree."
+    },
+    {
+      "title": "Engineering Perspective",
+      "description": "Slime-mold-inspired designs balance cost, efficiency and fault tolerance, a trade-off that human planners often struggle to optimise explicitly."
+    }
+  ],
+  "connections": [
+    "Ant colony optimisation and stigmergy",
+    "Basal cognition and minimal minds",
+    "Morphological and embodied computation",
+    "Self-organisation in biological networks",
+    "Analogue computing",
+    "Murmurations and collective behaviour"
+  ],
+  "openQuestions": [
+    "Is there a principled definition of intelligence that includes slime molds but excludes thermostats?",
+    "What is the earliest evolutionary origin of memory in single cells?",
+    "Could physical, flow-based computers outperform digital ones on certain network problems?",
+    "How much of an organism's apparent intelligence lies in how we frame the problem for it?"
+  ]
+}
