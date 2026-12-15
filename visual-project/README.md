@@ -24,6 +24,37 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-15** — `2026-12-15-fifty-seven.html`: a
+  hundred-and-thirty-second technique, and the archive's first cut
+  gemstone. After a week of light the sky makes, light a stone is shaped
+  to keep: a round brilliant, its fifty-seven facets (table, eight stars,
+  eight bezels, sixteen upper halves, eight pavilion mains, sixteen lower
+  halves) given not as a mesh but as planes, the stone being whatever lies
+  inside all of them and inside the round girdle; so where one facet gives
+  way to the next is decided by the angles and never drawn. Every pixel is
+  ray traced on the GPU at eight wavelengths jittered across 400-700 nm,
+  each with its own index (a Cauchy fit through diamond's 2.417 and its
+  0.044 dispersion), weighted back to colour by the CIE 1931 matching
+  functions. At each facet the ray splits by the unpolarized Fresnel
+  equations; inside, past 24.4 degrees, it is totally reflected. What
+  leaves goes into a room and takes what the room shows that way: small
+  lamps and soft panels in a dark ceiling, and, straight back toward the
+  eye, the viewer's own head and shoulders, which are dark. Nothing paints
+  the colours: fire is the wavelengths bending apart at the last facet and
+  finding different lamps, scintillation is which facets look at lamps and
+  which at the head, brilliance is how much Tolkowsky's 1919 angles (table
+  53%, crown 34.5, pavilion 40.75) send back up. A CPU tracer with the same
+  planes reports, for light falling straight down, how much leaves through
+  the crown (77%), how much is surface glare (17%) and how much leaks under
+  the pavilion. 1-4 change the cut (Tolkowsky, too deep, too shallow, old
+  European with its open culet), M the material (diamond, cubic zirconia,
+  moissanite, strontium titanate, rock crystal), L the light (showroom,
+  a candelabrum, an overcast window with no point sources and so no fire),
+  D turns dispersion off to show the fire is only that, X opens a
+  cross-section through two opposite mains with a beam split into its
+  colours; drag to turn the stone, wheel to come closer, H hides text,
+  space holds. Open the file directly in a browser (WebGL2).
+
 - **2026-12-14** — `2026-12-14-parallel-rain.html`: a
   hundred-and-thirty-first technique, and the archive's first meteor
   shower, on the night it peaks. After a week of sunlight reworked by air,
