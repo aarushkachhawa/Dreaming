@@ -24,6 +24,37 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-16** — `2026-12-16-bright-soot.html`: a
+  hundred-and-thirty-third technique, and the archive's first candle
+  flame. After a stone cut to keep light, the oldest light kept indoors:
+  a candle, given not as a sprite but as a diffusion flame. Wax vapour
+  leaves the wick and rises under buoyancy (v = sqrt(v0^2 + 2ah), so a
+  parcel reaches height h after t = 2h / (v + v0)), spreading by
+  diffusion to a Gaussian whose width grows with t; with the fuel flux
+  conserved, the flame is wherever the mixture fraction falls to 0.064,
+  paraffin's stoichiometric value (Burke and Schumann, 1928). Nothing
+  draws its outline. Temperature follows the mixture fraction, hottest on
+  that sheet; on the rich side, where gas has been hot for more than
+  50-100 ms, fuel cracks to soot (a few ppm), which glows as kappa B(T)
+  with kappa = 6 pi E(m) fv / lambda: the yellow. Where soot crosses the
+  sheet into oxygen it burns, closing the tip. At the base the gas is too
+  young for soot and what shows is chemiluminescence, CH at 431 nm and the
+  C2 Swan bands: the blue. Each pixel integrates both along its line of
+  sight, folded through the CIE 1931 functions and adapted the way an eye
+  adapts to candlelight (or not, as a daylight camera sees it). A CPU pass
+  integrates the same field in volume for the whole flame's spectrum, its
+  height and the time gas takes to reach the tip, the colour temperature
+  of the soot light (about 1900 K), and the luminous intensity, scaled so
+  the trimmed candle on Earth is one candela, the unit's origin. G lowers
+  gravity (Mars, the Moon, orbit, where the flame becomes a dim blue
+  sphere fed only by diffusion), W changes the wick (a long one smokes and
+  its curled end glows), F brings a draught that drives the 11 Hz puffing
+  instability so the tip pinches off, A toggles eye and camera; moving the
+  cursor near the flame breathes on it (each parcel displaced by the wind
+  times its age), a click blows it out into a smouldering wick and a
+  thread of smoke, and lights it again; S spectrum, H hides text, space
+  holds. Open the file directly in a browser (WebGL2).
+
 - **2026-12-15** — `2026-12-15-fifty-seven.html`: a
   hundred-and-thirty-second technique, and the archive's first cut
   gemstone. After a week of light the sky makes, light a stone is shaped

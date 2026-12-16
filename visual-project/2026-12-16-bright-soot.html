@@ -1,0 +1,579 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Bright Soot</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:none; }
+  canvas#spec { position:fixed; right:16px; bottom:40px; width:340px; height:150px; pointer-events:none;
+    border:1px solid rgba(232,230,224,0.10); background:rgba(0,0,0,0.5); }
+  #hud { position:fixed; top:14px; left:16px; color:#e8e6e0; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.85);
+    pointer-events:none; user-select:none; max-width:min(720px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #cap { opacity:.7; }
+  #l3 { opacity:.8; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#e8e6e0; opacity:.6; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#e8e6e0;
+    font-family:'Courier New', monospace; font-size:13px; padding:24px; text-align:center; }
+  @media (max-width:640px){ #hud{ font-size:11px; } #hint{ font-size:10px; } canvas#spec{ width:min(280px, calc(100% - 32px)); height:120px; bottom:64px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="spec"></canvas>
+<div id="hud"><b>Bright Soot</b><br><span id="cap"></span><br><span id="l1"></span><br><span id="l2"></span><br><span id="l3"></span></div>
+<div id="hint">move near the flame &mdash; breathe on it&nbsp;&nbsp;|&nbsp;&nbsp;click &mdash; blow out / relight&nbsp;&nbsp;|&nbsp;&nbsp;G &mdash; gravity&nbsp;&nbsp;|&nbsp;&nbsp;W &mdash; wick&nbsp;&nbsp;|&nbsp;&nbsp;F &mdash; draught&nbsp;&nbsp;|&nbsp;&nbsp;A &mdash; eye / camera&nbsp;&nbsp;|&nbsp;&nbsp;S &mdash; spectrum&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; hold</div>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+// Bright soot. A candle flame is not a thing; it is a place. Wax melts, climbs the wick, boils,
+// and the vapour leaves the wick into air that the flame itself has heated and made light, so
+// it rises. As it rises it spreads by diffusion, and somewhere the fuel thinned by spreading meets
+// oxygen coming in at exactly the proportion that burns it completely: the stoichiometric
+// surface, where the mixture fraction Z (the share of the local gas that came from the wick)
+// equals 0.064 for paraffin. That surface is the flame (Burke and Schumann, 1928). Inside it there
+// is fuel and no oxygen; outside, oxygen and no fuel.
+//
+// Here the gas leaves a source near the base of the wick at a few cm/s and accelerates upward
+// under buoyancy, v = sqrt(v0^2 + 2 a h), so a parcel reaches height h after t = 2h / (v + v0).
+// In that time it has spread by diffusion to a Gaussian of variance s0^2 + 4 D t, and because the
+// fuel flux is conserved, Z on the axis is Q / (v pi sigma^2). The flame is where Z falls to
+// 0.064: wide where the gas is slow, closing to a tip where acceleration and spreading have thinned
+// it. Temperature follows Z (piecewise linear, hottest on the sheet), cooled near the wick and wax.
+//
+// Nothing paints the colours. Inside the sheet, on the rich side, where the gas has been hot for
+// more than about 15-70 ms, the fuel cracks into soot: carbon particles a few tens of nanometres
+// across, a few parts per million by volume. Soot is nearly black, so it glows like a black body,
+// with an absorption coefficient 6 pi E(m) fv / lambda; that light is the yellow. Where the soot
+// crosses the sheet into oxygen it burns away, closing the tip. At the base the gas is too young
+// to have made soot, and what shows there is the faint light of excited molecules made by the
+// reaction itself: CH at 431 nm and C2 in its Swan bands at 474, 516 and 564 nm, the blue. Low
+// inside, where the gas is still cool vapour, nothing glows: the dark core.
+//
+// Each pixel integrates emission along its line of sight through the axisymmetric field, soot
+// as kappa(lambda) B(lambda, T) folded against the CIE 1931 matching functions (a table over T),
+// the bands as their own spectrum, then adapted to a white point: the eye adapts to candlelight
+// and sees the flame yellow-white; a camera balanced for daylight sees it orange. A CPU pass
+// integrates the same field in volume for the spectrum, the height, the colour temperature of the
+// soot light, and the luminous intensity, normalised so that this candle, trimmed, on Earth, is one
+// candela, which is where the unit came from.
+//
+// Gravity is what makes the flame long. Turn it down and the gas rises slower, spreads further,
+// and the flame grows round and cool; in orbit there is no rising at all, only diffusion from the
+// wick in every direction, and a candle burns as a dim blue sphere. Breath displaces each parcel by
+// the wind it met on the way up (the wind times its age). A draught drives the puffing instability
+// of buoyant flames, a wave of necking at about 10-12 Hz carried up at the gas speed: the tip
+// pinches off. Blow it out and the wick smoulders and gives off a white thread of condensed wax.
+
+const cv = document.getElementById('c');
+const spc = document.getElementById('spec'), sctx = spc.getContext('2d');
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false });
+if (!gl) { const e = document.getElementById('err'); e.style.display = 'flex'; e.textContent = 'This piece needs WebGL2.'; return; }
+
+// ---------------- colour science ----------------
+// CIE 1931 2-degree matching functions, multi-lobe fit of Wyman, Sloan & Shirley (2013)
+function gs(x, mu, s1, s2) { const t = (x - mu) / (x < mu ? s1 : s2); return Math.exp(-0.5 * t * t); }
+function cie(l) {
+  return [
+    1.056 * gs(l, 599.8, 37.9, 31.0) + 0.362 * gs(l, 442.0, 16.0, 26.7) - 0.065 * gs(l, 501.1, 20.4, 26.2),
+    0.821 * gs(l, 568.8, 46.9, 40.5) + 0.286 * gs(l, 530.9, 16.3, 31.1),
+    1.217 * gs(l, 437.0, 11.8, 36.0) + 0.681 * gs(l, 459.0, 26.0, 13.8)];
+}
+const L0 = 380, L1 = 720, DL = 2, NL = (L1 - L0) / DL + 1;
+const LAM = [], CMF = [];
+for (let i = 0; i < NL; i++) { LAM.push(L0 + i * DL); CMF.push(cie(L0 + i * DL)); }
+const C2 = 1.4388e7; // nm K
+// soot: kappa B ~ (1/lambda) * lambda^-5 / (exp(c2 / lambda T) - 1), arbitrary units
+function sootE(l, T) { if (T < 400) return 0; const x = C2 / (l * T); if (x > 80) return 0; return 1e30 / Math.pow(l, 6) / (Math.exp(x) - 1); }
+function bbE(l, T) { if (T < 300) return 0; const x = C2 / (l * T); if (x > 80) return 0; return 1e27 / Math.pow(l, 5) / (Math.exp(x) - 1); }
+// chemiluminescence: CH A-X 431.4, CH B-X 387, C2 Swan bands (heads at 563.5, 516.5, 473.7, 438),
+// degraded to the violet, and a weak broad CO2* continuum
+function chemE(l) {
+  let e = 0;
+  const band = (head, w, amp) => { if (l > head + 1.5) return 0; const d = head - l; return amp * (d < 0 ? Math.exp(-d * d / 0.8) : Math.exp(-d / w)); };
+  e += 1.00 * Math.exp(-((l - 431.4) * (l - 431.4)) / (2 * 1.6 * 1.6));
+  e += 0.18 * Math.exp(-((l - 388.9) * (l - 388.9)) / (2 * 1.4 * 1.4));
+  e += band(516.5, 5, 0.50) + band(473.7, 5, 0.40) + band(563.5, 5, 0.32) + band(438.3, 4, 0.12) + band(619.1, 5, 0.08);
+  e += 0.08 * Math.exp(-((l - 430) * (l - 430)) / (2 * 45 * 45));
+  return e;
+}
+function integXYZ(f) { const s = [0, 0, 0]; for (let i = 0; i < NL; i++) { const v = f(LAM[i]) * DL; s[0] += v * CMF[i][0]; s[1] += v * CMF[i][1]; s[2] += v * CMF[i][2]; } return s; }
+
+// soot XYZ table over temperature, normalised so Y(1900 K) = 1
+const LUTN = 512, TMAX = 2600;
+const sootNorm = integXYZ(l => sootE(l, 1900))[1];
+const LUT = new Float32Array(LUTN * 4);
+for (let i = 0; i < LUTN; i++) {
+  const T = i / (LUTN - 1) * TMAX, c = integXYZ(l => sootE(l, T));
+  LUT[i * 4] = c[0] / sootNorm; LUT[i * 4 + 1] = c[1] / sootNorm; LUT[i * 4 + 2] = c[2] / sootNorm; LUT[i * 4 + 3] = 1;
+}
+const chemNorm = integXYZ(chemE)[1];
+const CHEM = integXYZ(chemE).map(v => v / chemNorm);
+const bbNorm = integXYZ(l => bbE(l, 1900))[1];
+
+// adaptation: Bradford, then XYZ -> linear sRGB
+const BR = [[0.8951, 0.2664, -0.1614], [-0.7502, 1.7135, 0.0367], [0.0389, -0.0685, 1.0296]];
+const BRI = [[0.9869929, -0.1470543, 0.1599627], [0.4323053, 0.5183603, 0.0492912], [-0.0085287, 0.0400428, 0.9684867]];
+const X2R = [[3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570]];
+function mm(a, b) { const r = [[0, 0, 0], [0, 0, 0], [0, 0, 0]]; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) for (let k = 0; k < 3; k++) r[i][j] += a[i][k] * b[k][j]; return r; }
+function mv(a, v) { return [0, 1, 2].map(i => a[i][0] * v[0] + a[i][1] * v[1] + a[i][2] * v[2]); }
+function xyToXYZ(x, y) { return [x / y, 1, (1 - x - y) / y]; }
+const D65 = [0.3127, 0.3290];
+function adaptMatrix(srcxy) {
+  const s = mv(BR, xyToXYZ(srcxy[0], srcxy[1])), d = mv(BR, xyToXYZ(D65[0], D65[1]));
+  const D = [[d[0] / s[0], 0, 0], [0, d[1] / s[1], 0], [0, 0, d[2] / s[2]]];
+  return mm(X2R, mm(BRI, mm(D, BR)));
+}
+// black-body chromaticity, for the colour temperature of the soot light (nearest in CIE 1960 uv)
+function uv(X) { const d = X[0] + 15 * X[1] + 3 * X[2]; return [4 * X[0] / d, 6 * X[1] / d]; }
+const BBUV = []; for (let T = 1000; T <= 4000; T += 10) BBUV.push([T, uv(integXYZ(l => bbE(l, T)))]);
+function cctOf(X) { const p = uv(X); let best = 0, bd = 1e9; for (const [T, q] of BBUV) { const d = (q[0] - p[0]) ** 2 + (q[1] - p[1]) ** 2; if (d < bd) { bd = d; best = T; } } return best; }
+
+// ---------------- the flame model ----------------
+const ZST = 0.064;          // stoichiometric mixture fraction, paraffin in air
+const ZB = -0.72;           // where the vapour leaves the wick (cm; wick top ~0)
+const D_EFF = 0.9;          // effective diffusivity in hot gas, cm^2/s
+const S0 = 0.03;            // initial variance, cm^2
+const Q0 = 7.0;             // fuel-flux constant tuned to a 4-5 cm flame on Earth
+const GRAVS = [
+  { name:'Earth, 1 g', g:1.0, note:'buoyancy pulls the hot gas up at tens of cm/s; the flame is the long teardrop every candle has' },
+  { name:'Mars, 0.38 g', g:0.38, note:'slower rising: the gas spreads further before it thins, so the flame is wider and rounder' },
+  { name:'the Moon, 0.16 g', g:0.16, note:'the plume barely lifts; the flame swells, cools, and makes less soot' },
+  { name:'orbit, no weight', g:0.0, note:'nothing is lighter than anything else: fuel and oxygen meet only by diffusion, in a sphere; too cool for much soot, it burns blue' },
+];
+const WICKS = [
+  { name:'trimmed wick', top:0.0, curl:0.0, q:1.0, note:'a quarter inch of wick, the length that feeds the flame what it can burn' },
+  { name:'short wick', top:-0.28, curl:0.0, q:0.72, note:'too short: less fuel climbs, the flame is small and the pool may drown it' },
+  { name:'long, curled wick', top:0.62, curl:0.28, q:1.55, note:'too long: more fuel than the sheet can finish; soot leaves the tip unburnt as smoke, and the curled end glows in the air' },
+];
+let gIdx = 0, wIdx = 0, draught = false, camera = false, showSpec = true, hideText = false, paused = false;
+
+function flameParams(gv, qrel) {
+  const g = gv;
+  return {
+    a: 294 * g, v0: 1.0 + 3.0 * Math.sqrt(g), wP: g / (g + 0.06),
+    Q: Q0 * qrel, Qs: 0.65 * Math.pow(qrel, 0.8),
+    Ts: 1300 + 620 * g / (g + 0.12) - 160 * Math.max(0, qrel - 1),
+    sootK: 4.0 * Math.pow(qrel, 1.5),
+  };
+}
+// the same field the shader evaluates (steady: no wind, no draught)
+function fieldJS(P, x, s, z) {
+  const zeta = z - ZB, zp = Math.max(zeta, 0);
+  const v = Math.sqrt(P.v0 * P.v0 + 2 * P.a * zp), t = 2 * zp / (v + P.v0), s2 = S0 + 4 * D_EFF * t;
+  let Zc = P.Q / (v * Math.PI * s2); if (zeta < 0) Zc *= Math.exp(-zeta * zeta / 0.03);
+  const r2 = x * x + s * s, r = Math.sqrt(r2);
+  const Zp = Zc * Math.exp(-r2 / s2);
+  const dzs = z + 0.15, R2 = r2 + dzs * dzs + 0.02, R = Math.sqrt(R2);
+  const Zs = P.Qs / (4 * Math.PI * D_EFF * R);
+  let Z = Math.min(1, P.wP * Zp + (1 - P.wP) * Zs);
+  const Gr = P.wP * Zp * 2 * r / s2 + (1 - P.wP) * Zs * r / R2;
+  const Gz = P.wP * Zp / (zp + 0.3) + (1 - P.wP) * Zs * Math.abs(dzs) / R2;
+  const G = Math.sqrt(Gr * Gr + Gz * Gz) + 1e-4;
+  const d = (Z - ZST) / G;
+  const qT = smooth(ZB - 0.05, ZB + 0.55, z), qC = smooth(ZB - 0.18, ZB + 0.22, z);
+  let T = Z <= ZST ? 300 + (P.Ts - 300) * Z / ZST : 300 + (P.Ts - 300) * (1 - Z) / (1 - ZST);
+  T = 300 + (T - 300) * (0.25 + 0.75 * qT);
+  const growth = P.wP * smooth(0.045, 0.10, t) + (1 - P.wP);
+  const fv = P.sootK * growth * smooth(1250, 1650, T) * smooth(ZST * 1.05, ZST * 1.7, Z);
+  const ch = Math.exp(-(d / 0.04) * (d / 0.04)) * qC * smooth(900, 1300, P.Ts);
+  return { Z, T, fv, ch, t, Zc, v };
+}
+function smooth(a, b, x) { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t); }
+const K_SOOT = 1.0, K_CHEM = 0.085;
+
+let stats = null, specS = null, specC = null, flameXYZ = [1, 1, 1], flameXY = [0.5, 0.41], CD_NORM = null;
+function recompute() {
+  const G = GRAVS[gIdx], W = WICKS[wIdx], P = flameParams(G.g, W.q);
+  // volume integration: rings of radius r, height z
+  const dr = 0.05, dz = 0.06;
+  const sS = new Float64Array(NL), sC = new Float64Array(NL);
+  let top = -1e9, wmax = 0, Tmax = 0, fvmax = 0, tTip = 0;
+  const sootW = new Map();
+  for (let z = -1.6; z < 11; z += dz) {
+    let rowW = 0;
+    for (let r = dr / 2; r < 3.6; r += dr) {
+      const f = fieldJS(P, r, 0, z), dV = 2 * Math.PI * r * dr * dz;
+      if (f.Z >= ZST && f.T > 1000) { if (z > top) { top = z; tTip = f.t; } }
+      if (Math.abs(f.Z - ZST) < 0.01 && f.Z > 0.01) rowW = Math.max(rowW, r);
+      Tmax = Math.max(Tmax, f.T); fvmax = Math.max(fvmax, f.fv);
+      if (f.fv > 1e-5) { const k = Math.round(f.T / 10); sootW.set(k, (sootW.get(k) || 0) + f.fv * dV); }
+      if (f.ch > 1e-4) { for (let i = 0; i < NL; i++) sC[i] += f.ch * dV * K_CHEM * chemE(LAM[i]) / chemNorm; }
+    }
+    if (rowW > wmax) wmax = rowW;
+  }
+  for (const [k, w] of sootW) { const T = k * 10; for (let i = 0; i < NL; i++) sS[i] += w * K_SOOT * sootE(LAM[i], T) / sootNorm; }
+  let X = [0, 0, 0], Xs = [0, 0, 0];
+  for (let i = 0; i < NL; i++) for (let k = 0; k < 3; k++) { X[k] += (sS[i] + sC[i]) * DL * CMF[i][k]; Xs[k] += sS[i] * DL * CMF[i][k]; }
+  if (CD_NORM === null) CD_NORM = X[1];
+  flameXYZ = X;
+  const sootShare = Xs[1] / X[1], ssum = Xs[0] + Xs[1] + Xs[2] + 1e-30;
+  // the eye adapts to the yellow light it is given; a flame with no soot leaves it at daylight
+  flameXY = sootShare > 0.2 ? [D65[0] + (Xs[0] / ssum - D65[0]) * sootShare, D65[1] + (Xs[1] / ssum - D65[1]) * sootShare] : D65.slice();
+  const blue = [0, 0, 0]; for (let i = 0; i < NL; i++) for (let k = 0; k < 3; k++) blue[k] += sC[i] * DL * CMF[i][k];
+  stats = { height: top - ZB, width: 2 * wmax, Ts: P.Ts, Tmax, fvmax, tTip, cd: X[1] / CD_NORM,
+            cct: fvmax > 0.05 && Xs[1] > 0.05 * X[1] ? cctOf(Xs) : 0, blueShare: blue[1] / X[1], zTop: top };
+  specS = sS; specC = sC;
+  setAdapt();
+  updateHud();
+}
+let M = adaptMatrix(D65);
+function setAdapt() {
+  if (camera) M = adaptMatrix(D65);
+  else { const a = 0.62; M = adaptMatrix([D65[0] + (flameXY[0] - D65[0]) * a, D65[1] + (flameXY[1] - D65[1]) * a]); }
+}
+
+// ---------------- GL ----------------
+const VS = `#version 300 es
+in vec2 p; out vec2 uv; void main(){ uv = p * 0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }`;
+const FS = `#version 300 es
+precision highp float;
+in vec2 uv; out vec4 o;
+uniform vec2 uRes; uniform float uScale; uniform vec2 uCen;
+uniform float uTime, uA, uF, uG;
+uniform float uQ, uQs, uA0, uV0, uWP, uTs, uSoot, uLit;
+uniform float uW[32]; uniform float uWavg;
+uniform sampler2D uLut;
+uniform vec3 uChem; uniform mat3 uM; uniform float uExp;
+uniform vec3 uLf;          // flame light in linear rgb (already scaled)
+uniform float uWickTop, uWickCurl, uEmberT, uSmokeTb, uSmokeTr, uSootSmoke, uFlameTop;
+const float ZST = ${ZST.toFixed(4)}, ZB = ${ZB.toFixed(3)}, D = ${D_EFF.toFixed(3)}, S0 = ${S0.toFixed(3)}, PI = 3.14159265;
+const float K_SOOT = ${K_SOOT.toFixed(3)}, K_CHEM = ${K_CHEM.toFixed(3)};
+
+float hash(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash(i), hash(i + vec2(1, 0)), f.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), f.x), f.y); }
+vec3 lut(float T){ float u = clamp(T / ${TMAX.toFixed(1)}, 0.0, 1.0) * ${(LUTN - 1).toFixed(1)};
+  float i0 = floor(u); vec3 a = texelFetch(uLut, ivec2(int(i0), 0), 0).rgb, b = texelFetch(uLut, ivec2(min(int(i0) + 1, ${LUTN - 1}), 0), 0).rgb;
+  return mix(a, b, u - i0); }
+float windAt(float age){ float k = clamp(age / 0.01, 0.0, 30.99); int i = int(k); return mix(uW[i], uW[i + 1], k - float(i)); }
+
+// smoke thread: a source at src emitting with strength history given by sfun
+float smokeTube(vec2 p, vec2 src, float rise, float seed){
+  float h = p.y - src.y; if (h < 0.0) return 0.0;
+  float age = h / rise;
+  float a1 = 0.035 * h + 0.010 * h * h, a2 = 0.006 * h * h;
+  float xc = src.x + a1 * sin(2.3 * h - 3.0 * uTime + seed) + a2 * sin(1.1 * h - 1.4 * uTime + 2.0 * seed)
+           + 0.02 * h * h * (vnoise(vec2(h * 0.9 - uTime * 0.6, seed)) - 0.5) + uWavg * min(age, 1.5) * 0.6;
+  float w = 0.035 + 0.03 * h + 0.012 * h * h;
+  float q = (p.x - xc) / w;
+  // a second filament
+  float xc2 = xc + w * 1.4 * sin(3.1 * h - 2.2 * uTime + seed * 3.0);
+  float q2 = (p.x - xc2) / (w * 0.7);
+  return (exp(-q * q) + 0.45 * exp(-q2 * q2)) * 0.05 / w * smoothstep(9.0, 4.0, h);
+}
+
+void main(){
+  vec2 px = uv * uRes;
+  vec2 p = (px - uCen) / uScale;  // cm: x across, y = z up; wick top near 0
+  float x = p.x, z = p.y;
+  vec3 col = vec3(0.0);
+
+  // ----- room: a plaster wall a little way behind, lit by the flame and a faint cold window -----
+  float plaster = 0.82 + 0.18 * vnoise(p * 3.0) + 0.06 * vnoise(p * 17.0);
+  vec2 lc = vec2(0.0, 1.6);
+  float dw2 = dot(p - lc, p - lc) + 7.0 * 7.0;
+  vec3 wall = uLf * 0.20 * plaster * (7.0 * 7.0 * 7.0) / (dw2 * sqrt(dw2));
+  wall += vec3(0.0025, 0.0032, 0.0048) * plaster * (0.7 + 0.3 * uv.x);
+  col = wall;
+
+  // ----- the candle: wax, with a molten pool seen from a little above -----
+  float Rc = 1.25, zTop = -0.8, ey = 0.22;
+  float hf = sqrt(max(0.0, 1.0 - (x / Rc) * (x / Rc)));
+  bool inBody = abs(x) < Rc && z < zTop - ey * hf;
+  bool inTop = abs(x) < Rc && z >= zTop - ey * hf && z <= zTop + ey * hf;
+  if (inBody || inTop) {
+    vec2 fl = vec2(0.0, 1.0);
+    float d2 = dot(p - fl, p - fl);
+    vec3 albedo = vec3(0.93, 0.86, 0.74);
+    vec3 wax;
+    if (inBody) {
+      float depth = (zTop - ey * hf) - z;
+      float nx = x / Rc;
+      float sss = exp(-depth / 1.05) * (0.55 + 0.45 * hf);
+      float lamb = max(0.0, 0.35 * hf + 0.25) / (1.0 + depth * 0.25);
+      float rim = exp(-depth / 0.12) * 0.6;
+      wax = uLf * albedo * (sss * 2.2 + lamb * 0.8 + rim) * 9.0 / (d2 + 2.0);
+      wax += vec3(0.0025, 0.0032, 0.0048) * albedo * (0.5 + 0.5 * nx);
+      wax *= 0.9 + 0.1 * vnoise(vec2(x * 4.0, z * 0.7));
+    } else {
+      // pool: glossy molten wax; the flame's reflection lies on it near the wick
+      float v = (z - zTop) / (ey * max(hf, 0.05));
+      float poolR = 0.88;
+      float inPool = smoothstep(poolR + 0.04, poolR - 0.04, length(vec2(x / Rc, v)));
+      vec3 solid = uLf * albedo * 1.6 * 9.0 / (d2 + 2.0);
+      vec3 liquid = uLf * vec3(0.55, 0.45, 0.32) * 4.0 / (d2 + 2.0);
+      float refl = exp(-x * x / 0.05) * exp(-pow((v + 0.2) / 0.5, 2.0)) * 0.9;
+      liquid += uLf * refl * 6.0;
+      wax = mix(solid, liquid, inPool) + vec3(0.002, 0.0026, 0.004);
+    }
+    col = wax;
+  }
+
+  // ----- the wick -----
+  float wickBase = zTop - 0.05;
+  if (z > wickBase && z < uWickTop + 0.04) {
+    float hw = (z - wickBase) / max(0.01, uWickTop - wickBase);
+    float xw = uWickCurl * hw * hw * hw;
+    float wd = 0.05 * (1.0 - 0.3 * hw);
+    float dx = abs(x - xw);
+    if (dx < wd && z < uWickTop + 0.04 * (1.0 - dx / wd)) {
+      float tipd = uWickTop - z;
+      col = vec3(0.012, 0.010, 0.009) + uLf * 0.08;
+      // a smouldering or glowing end: a solid surface, so it shines as a black body
+      float Te = uEmberT * smoothstep(0.22, 0.0, tipd) * (0.85 + 0.15 * vnoise(vec2(z * 40.0, uTime * 3.0)));
+      vec3 e = lut(Te) * 6.5;
+      col += max(uM * e, 0.0) * uExp;
+    }
+  }
+
+  // ----- the flame: emission integrated through the axisymmetric field -----
+  if (uLit > 0.001 && z > ZB - 0.6 && z < 11.0) {
+    float zeta = z - ZB, zp = max(zeta, 0.0);
+    float v = sqrt(uV0 * uV0 + 2.0 * uA0 * zp), t = 2.0 * zp / (v + uV0), s2 = S0 + 4.0 * D * t;
+    float puff = 1.0 + uA * sin(2.0 * PI * uF * (uTime - t)) * smoothstep(0.4, 3.0, zp);
+    float Zc = uQ * uLit / (v * PI * s2) * puff;
+    if (zeta < 0.0) Zc *= exp(-zeta * zeta / 0.03);
+    float dx = t * windAt(t * 0.5) * uWP;
+    float xs = x - dx;
+    float xsS = x - windAt(0.05) * 0.06;
+    float growth = uWP * smoothstep(0.045, 0.10, t) + (1.0 - uWP);
+    float qT = smoothstep(ZB - 0.05, ZB + 0.55, z), qC = smoothstep(ZB - 0.18, ZB + 0.22, z);
+    float chemOn = smoothstep(900.0, 1300.0, uTs);
+    float smax = 3.6;
+    const int N = 64;
+    float ds = smax / float(N);
+    vec3 acc = vec3(0.0);
+    float jit = hash(px + fract(uTime) * 17.0);
+    for (int i = 0; i < N; i++) {
+      float s = (float(i) + 0.25 + 0.5 * jit) * ds;
+      float r2 = xs * xs + s * s, r = sqrt(r2);
+      float Zp = Zc * exp(-r2 / s2);
+      float dzs = z + 0.15;
+      float R2s = xsS * xsS + s * s + dzs * dzs + 0.02, Rs = sqrt(R2s);
+      float Zs = uQs * uLit / (4.0 * PI * D * Rs);
+      float Z = min(1.0, uWP * Zp + (1.0 - uWP) * Zs);
+      if (Z < 0.004) continue;
+      float Gr = uWP * Zp * 2.0 * r / s2 + (1.0 - uWP) * Zs * sqrt(xsS * xsS + s * s) / R2s;
+      float Gz = uWP * Zp / (zp + 0.3) + (1.0 - uWP) * Zs * abs(dzs) / R2s;
+      float G = sqrt(Gr * Gr + Gz * Gz) + 1e-4;
+      float dd = (Z - ZST) / G;
+      float T = Z <= ZST ? 300.0 + (uTs - 300.0) * Z / ZST : 300.0 + (uTs - 300.0) * (1.0 - Z) / (1.0 - ZST);
+      T = 300.0 + (T - 300.0) * (0.25 + 0.75 * qT);
+      float fv = uSoot * growth * smoothstep(1250.0, 1650.0, T) * smoothstep(ZST * 1.05, ZST * 1.7, Z);
+      float ch = exp(-(dd / 0.04) * (dd / 0.04)) * qC * chemOn;
+      acc += fv * K_SOOT * lut(T) + ch * K_CHEM * uChem;
+    }
+    acc *= 2.0 * ds;
+    col += max(uM * acc, 0.0) * uExp;
+  }
+
+  // ----- smoke: after blowing out, a white thread of condensed wax; from a long wick, soot -----
+  float sm = 0.0;
+  if (uSmokeTb > 0.0) {
+    vec2 src = vec2(uWickCurl, uWickTop + 0.02);
+    float h = z - src.y;
+    float te = uTime - max(h, 0.0) / 9.0;                      // when this bit of smoke left the wick
+    float since = te - uSmokeTb;
+    float str = since > 0.0 ? smoothstep(0.0, 0.25, since) * exp(-since / 2.2) : 0.0;
+    if (uSmokeTr > uSmokeTb && te > uSmokeTr) str = 0.0;
+    sm = str * smokeTube(p, src, 9.0, 1.7);
+    vec3 scat = vec3(0.020, 0.024, 0.032) + uLf * 0.35 + vec3(0.06, 0.035, 0.012) * smoothstep(400.0, 1100.0, uEmberT) * exp(-max(h, 0.0) * 1.5);
+    col = col * exp(-sm * 0.6) + scat * (1.0 - exp(-sm * 1.6));
+  }
+  if (uSootSmoke > 0.0 && uLit > 0.5) {
+    vec2 src = vec2(uWickCurl * 0.5 + windAt(0.25) * 0.25, uFlameTop);
+    float s2m = uSootSmoke * smokeTube(p, src, 22.0, 4.2);
+    col = col * exp(-s2m * 1.2) + (uLf * 0.5 + vec3(0.01)) * (1.0 - exp(-s2m));
+  }
+
+  // ----- veiling glare in the eye around a bright source -----
+  if (uLit > 0.0) {
+    vec2 gc = vec2(windAt(0.12) * 0.12 * uWP, 1.3);
+    float gd2 = dot(p - gc, p - gc);
+    col += uLf * (0.7 / (1.0 + gd2 * 1.2) + 0.012 / (1.0 + gd2 * 0.05));
+  }
+
+  // tone: a soft shoulder that lets the core go toward white, then sRGB
+  float Y = dot(col, vec3(0.2126, 0.7152, 0.0722));
+  vec3 tm = col / (1.0 + Y * 0.35);
+  tm = 1.0 - exp(-tm * 1.6);
+  float Yt = dot(tm, vec3(0.2126, 0.7152, 0.0722));
+  tm = mix(tm, vec3(Yt), smoothstep(0.7, 1.0, Yt) * 0.35);
+  tm = clamp(tm, 0.0, 1.0);
+  vec3 srgb = mix(12.92 * tm, 1.055 * pow(tm, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, tm));
+  srgb += (hash(px + uTime) - 0.5) / 255.0;
+  o = vec4(srgb, 1.0);
+}`;
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+let prog;
+try {
+  prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+  gl.bindAttribLocation(prog, 0, 'p'); gl.linkProgram(prog);
+  if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+} catch (err) { const e = document.getElementById('err'); e.style.display = 'flex'; e.textContent = 'Shader error: ' + err.message; console.error(err); return; }
+gl.useProgram(prog);
+const vb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, vb);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const tex = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tex);
+gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, LUTN, 1, 0, gl.RGBA, gl.FLOAT, LUT);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+const U = {}; for (const n of ['uRes', 'uScale', 'uCen', 'uTime', 'uA', 'uF', 'uG', 'uQ', 'uQs', 'uA0', 'uV0', 'uWP', 'uTs', 'uSoot', 'uLit', 'uW', 'uWavg', 'uLut', 'uChem', 'uM', 'uExp', 'uLf', 'uWickTop', 'uWickCurl', 'uEmberT', 'uSmokeTb', 'uSmokeTr', 'uSootSmoke', 'uFlameTop']) U[n] = gl.getUniformLocation(prog, n);
+gl.uniform1i(U.uLut, 0);
+
+// ---------------- sizing ----------------
+let DPR = 1, W = 0, H = 0, scale = 1, cen = [0, 0];
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+  W = Math.round(innerWidth * DPR); H = Math.round(innerHeight * DPR);
+  cv.width = W; cv.height = H; gl.viewport(0, 0, W, H);
+  scale = Math.min(H / 14.5, W / 8.5);
+  cen = [W * 0.5, H * 0.5 - 1.6 * scale];
+}
+addEventListener('resize', resize); resize();
+
+// ---------------- input ----------------
+let pointer = null, lastMove = -1e9, simT = 0;
+let litState = 1, tBlow = -1, tLight = -1e9, emberT = 0;
+function toCm(e) { return [((e.clientX * DPR) - cen[0]) / scale, ((H - e.clientY * DPR) - cen[1]) / scale]; }
+let downAt = null;
+cv.addEventListener('pointermove', e => { const p = toCm(e); if (pointer) { const d = Math.hypot(p[0] - pointer[0], p[1] - pointer[1]); if (d > 0.02) lastMove = simT; } pointer = p; });
+cv.addEventListener('pointerleave', () => { pointer = null; });
+cv.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; pointer = toCm(e); lastMove = simT; });
+cv.addEventListener('pointerup', e => {
+  if (!downAt || Math.hypot(e.clientX - downAt[0], e.clientY - downAt[1]) > 8) { downAt = null; return; }
+  downAt = null;
+  if (litState > 0.5) { litState = 0; tBlow = simT; gust = (pointer && pointer[0] > 0 ? -1 : 1) * 160; }
+  else { litState = 1; tLight = simT; }
+  updateHud();
+});
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k === 'g') { gIdx = (gIdx + 1) % GRAVS.length; recompute(); }
+  else if (k === 'w') { wIdx = (wIdx + 1) % WICKS.length; recompute(); }
+  else if (k === 'f') { draught = !draught; updateHud(); }
+  else if (k === 'a') { camera = !camera; setAdapt(); updateHud(); }
+  else if (k === 's') { showSpec = !showSpec; spc.style.display = showSpec && !hideText ? 'block' : 'none'; }
+  else if (k === 'h') { hideText = !hideText; for (const id of ['hud', 'hint']) document.getElementById(id).style.display = hideText ? 'none' : 'block'; spc.style.display = showSpec && !hideText ? 'block' : 'none'; }
+  else if (k === ' ') { paused = !paused; e.preventDefault(); }
+});
+
+// ---------------- HUD ----------------
+function updateHud() {
+  if (!stats) return;
+  const G = GRAVS[gIdx], Wk = WICKS[wIdx];
+  document.getElementById('cap').textContent =
+    `a candle flame, computed: ${G.name} · ${Wk.name}` + (draught ? ' · a draught' : ' · still air') + (camera ? ' · seen by a camera balanced for daylight' : ' · seen by an eye adapted to it');
+  document.getElementById('l1').textContent = litState > 0.5 ?
+    `flame ${stats.height.toFixed(1)} cm tall, ${stats.width.toFixed(1)} wide · ` + (G.g > 0 ? `gas reaches the tip in ${Math.round(stats.tTip * 1000)} ms · ` : 'no rising: only diffusion · ') +
+    `sheet ${Math.round(stats.Ts)} K · soot up to ${stats.fvmax.toFixed(1)} ppm` :
+    'blown out: the wick smoulders; the white thread is wax vapour condensing as it cools';
+  document.getElementById('l2').textContent = litState > 0.5 ?
+    `${stats.cd.toFixed(2)} cd (the unit began as a candle) · ` + (stats.cct > 0 ? `the soot glows like a ${Math.round(stats.cct / 10) * 10} K black body · ` : 'almost no soot · ') +
+    `${Math.round(stats.blueShare * 100)}% of the light is the blue of CH and C₂` : '';
+  document.getElementById('l3').textContent = `${G.note} · ${Wk.note}`;
+}
+
+// ---------------- spectrum panel ----------------
+function rgbOfLambda(l) { const c = mv(X2R, cie(l)); const m = Math.max(c[0], c[1], c[2], 1e-6); return c.map(v => Math.round(255 * Math.pow(Math.max(0, v) / m, 1 / 2.2))); }
+const LCOL = LAM.map(rgbOfLambda);
+function drawSpec() {
+  if (!showSpec || hideText || !specS) return;
+  const cw = spc.clientWidth, ch = spc.clientHeight, d = window.devicePixelRatio || 1;
+  if (spc.width !== Math.round(cw * d)) { spc.width = Math.round(cw * d); spc.height = Math.round(ch * d); }
+  const c = sctx; c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, cw, ch);
+  const pl = 10, pr = 10, pt = 22, pb = 20, w = cw - pl - pr, h = ch - pt - pb;
+  let mx = 0; for (let i = 0; i < NL; i++) mx = Math.max(mx, specS[i] + specC[i]);
+  const lit = litState > 0.5 ? 1 : 0;
+  const X = i => pl + (LAM[i] - L0) / (L1 - L0) * w;
+  for (let i = 0; i < NL - 1; i++) {
+    const v = lit * (specS[i] + specC[i]) / mx;
+    const [r, g, b] = LCOL[i];
+    c.fillStyle = `rgba(${r},${g},${b},0.85)`;
+    c.fillRect(X(i), pt + h * (1 - v), X(i + 1) - X(i) + 0.5, h * v);
+  }
+  c.strokeStyle = 'rgba(232,230,224,0.75)'; c.lineWidth = 1; c.beginPath();
+  for (let i = 0; i < NL; i++) { const v = lit * specS[i] / mx; const y = pt + h * (1 - v); if (i) c.lineTo(X(i), y); else c.moveTo(X(i), y); }
+  c.stroke();
+  c.fillStyle = 'rgba(232,230,224,0.7)'; c.font = '10px Courier New, monospace';
+  c.fillText('spectrum of the whole flame', pl, 13);
+  c.fillText('line: soot alone', cw - pr - 100, 13);
+  for (const l of [400, 500, 600, 700]) c.fillText(String(l), pl + (l - L0) / (L1 - L0) * w - 9, ch - 6);
+  if (lit) { c.fillStyle = 'rgba(232,230,224,0.55)'; for (const [l, n] of [[431, 'CH'], [516, 'C₂']]) { const i = Math.round((l - L0) / DL); const v = (specS[i] + specC[i]) / mx; if (specC[i] / mx > 0.01) c.fillText(n, X(i) - 6, pt + h * (1 - v) - 3); } }
+}
+
+// ---------------- loop ----------------
+let gust = 0, windS = 0, breath = 0;
+const hist = []; // [t, wind]
+let prev = performance.now(), flick = 0;
+recompute();
+function frame(now) {
+  let dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+  if (paused) dt = 0;
+  simT += dt;
+  const G = GRAVS[gIdx], Wk = WICKS[wIdx], P = flameParams(G.g, Wk.q);
+  // wind: breath from the cursor when it moves near the flame, a draught, a gust when blown out
+  let target = 0;
+  if (pointer && simT - lastMove < 0.6) {
+    const d = Math.hypot(pointer[0], pointer[1] - 1.5);
+    target += -Math.sign(pointer[0] || 1) * 26 * Math.exp(-d / 2.6) * smooth(0.0, 0.6, Math.abs(pointer[0]) + 0.1);
+  }
+  const tN = simT;
+  target += 0.7 * Math.sin(tN * 1.3) + 0.5 * Math.sin(tN * 2.9 + 1.0) + 0.3 * Math.sin(tN * 5.3 + 2.0);
+  if (draught) target += 7 * Math.sin(tN * 0.9) + 4 * Math.sin(tN * 2.3 + 0.5) + 3 * Math.sin(tN * 4.7 + 1.3);
+  if (dt > 0) { windS += (target - windS) * (1 - Math.exp(-dt / 0.12)); gust *= Math.exp(-dt / 0.08); }
+  const wNow = (windS + gust) * Math.sqrt(Math.max(G.g, 0.05));
+  if (dt > 0 || hist.length === 0) hist.push([simT, wNow]);
+  while (hist.length > 2 && hist[1][0] < simT - 0.5) hist.shift();
+  const Wv = new Float32Array(32);
+  let wsum = 0;
+  for (let i = 0; i < 32; i++) {
+    const tq = simT - i * 0.01; let w = hist[0][1];
+    for (let j = hist.length - 1; j > 0; j--) { if (hist[j - 1][0] <= tq) { const a = hist[j - 1], b = hist[j]; const f = (tq - a[0]) / Math.max(1e-6, b[0] - a[0]); w = a[1] + (b[1] - a[1]) * Math.min(1, Math.max(0, f)); break; } }
+    Wv[i] = w; wsum += w;
+  }
+  // lit fraction: blown out in a twentieth of a second, relit over hf a second
+  let lit = litState > 0.5 ? smooth(0, 0.6, simT - tLight) : Math.exp(-(simT - tBlow) / 0.045);
+  if (litState < 0.5 && simT - tBlow > 0.6) lit = 0;
+  // ember: a long wick sticking out of the sheet glows; a blown-out wick smoulders and fades
+  const emberLit = Wk.curl > 0 ? 1200 : 0;
+  let eT = litState > 0.5 ? emberLit * lit + (1 - lit) * emberT : 980 * Math.exp(-(simT - tBlow) / 3.2);
+  emberT = eT;
+  // puffing: the draught drives the necking instability, f ~ 1.5 / sqrt(D) Hz, scaled by sqrt(g)
+  const amp = (draught ? 0.42 : 0.035) * Math.min(1, G.g * 2);
+  const f = 11 * Math.sqrt(Math.max(G.g, 0.05));
+  // flame light on the room (follows the flame's size as it puffs and leans)
+  flick = 1 + 0.35 * amp * Math.sin(2 * Math.PI * f * (simT - 0.12)) - 0.004 * Math.min(60, Math.abs(wNow));
+  const exposure = 0.62;
+  const Lrgb = mv(M, flameXYZ).map(v => Math.max(0, v) / CD_NORM * 0.05 * lit * flick);
+
+  gl.uniform2f(U.uRes, W, H); gl.uniform1f(U.uScale, scale); gl.uniform2f(U.uCen, cen[0], cen[1]);
+  gl.uniform1f(U.uTime, simT); gl.uniform1f(U.uA, amp); gl.uniform1f(U.uF, f); gl.uniform1f(U.uG, G.g);
+  gl.uniform1f(U.uQ, P.Q); gl.uniform1f(U.uQs, P.Qs); gl.uniform1f(U.uA0, P.a); gl.uniform1f(U.uV0, P.v0);
+  gl.uniform1f(U.uWP, P.wP); gl.uniform1f(U.uTs, P.Ts); gl.uniform1f(U.uSoot, P.sootK); gl.uniform1f(U.uLit, lit);
+  gl.uniform1fv(U.uW, Wv); gl.uniform1f(U.uWavg, wsum / 32);
+  gl.uniform3f(U.uChem, CHEM[0], CHEM[1], CHEM[2]);
+  gl.uniformMatrix3fv(U.uM, false, new Float32Array([M[0][0], M[1][0], M[2][0], M[0][1], M[1][1], M[2][1], M[0][2], M[1][2], M[2][2]]));
+  gl.uniform1f(U.uExp, exposure * (camera ? 1.0 : 1.0));
+  gl.uniform3f(U.uLf, Lrgb[0], Lrgb[1], Lrgb[2]);
+  gl.uniform1f(U.uWickTop, Wk.top); gl.uniform1f(U.uWickCurl, Wk.curl); gl.uniform1f(U.uEmberT, eT);
+  gl.uniform1f(U.uSmokeTb, tBlow > 0 ? tBlow : -1); gl.uniform1f(U.uSmokeTr, tLight);
+  gl.uniform1f(U.uSootSmoke, smooth(1.25, 1.6, Wk.q) * (G.g > 0.5 ? 1 : 0) * 0.8);
+  gl.uniform1f(U.uFlameTop, stats ? stats.zTop - 0.3 : 4);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, tex);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  drawSpec();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
