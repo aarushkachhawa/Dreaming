@@ -1,0 +1,14 @@
+{
+  "id": "20261216-benford-s-law-why-so-many-numb-299cab",
+  "date": "2026-12-16T10:10:52.253943",
+  "title": "Benford's Law: Why So Many Numbers Start With 1",
+  "question": "Why does the digit 1 appear as the leading digit in about 30% of real-world numbers, instead of the 11% we would naively expect?",
+  "summary": "Across river lengths, populations, and financial records, leading digits follow a logarithmic distribution because of scale invariance, multiplicative growth, and the mixing of many distributions, a pattern now used to detect fraud.",
+  "tags": [
+    "mathematics",
+    "statistics",
+    "probability",
+    "forensics",
+    "logarithms"
+  ]
+}
