@@ -1,0 +1,826 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Salt Light</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:none; }
+  canvas#spec { position:fixed; right:16px; bottom:40px; width:340px; height:150px; pointer-events:none;
+    border:1px solid rgba(232,230,224,0.10); background:rgba(0,0,0,0.5); }
+  #hud { position:fixed; top:14px; left:16px; color:#e8e6e0; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.85);
+    pointer-events:none; user-select:none; max-width:min(760px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #cap { opacity:.7; }
+  #l3 { opacity:.8; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#e8e6e0; opacity:.6; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#e8e6e0;
+    font-family:'Courier New', monospace; font-size:13px; padding:24px; text-align:center; }
+  @media (max-width:640px){ #hud{ font-size:11px; } #hint{ font-size:10px; } canvas#spec{ width:min(280px, calc(100% - 32px)); height:120px; bottom:64px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="spec"></canvas>
+<div id="hud"><b>Salt Light</b><br><span id="cap"></span><br><span id="l1"></span><br><span id="l2"></span><br><span id="l3"></span></div>
+<div id="hint">click &mdash; fire a shell to burst there&nbsp;&nbsp;|&nbsp;&nbsp;1-7 &mdash; shell (0 mixed)&nbsp;&nbsp;|&nbsp;&nbsp;C &mdash; colour&nbsp;&nbsp;|&nbsp;&nbsp;D &mdash; distance&nbsp;&nbsp;|&nbsp;&nbsp;E &mdash; eye / long exposure&nbsp;&nbsp;|&nbsp;&nbsp;W &mdash; wind&nbsp;&nbsp;|&nbsp;&nbsp;F &mdash; finale&nbsp;&nbsp;|&nbsp;&nbsp;M &mdash; sound (it arrives late)&nbsp;&nbsp;|&nbsp;&nbsp;S &mdash; spectrum&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; hold</div>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+// Salt light. A firework's colour is not a pigment and not a filter. It is the light of particular
+// molecules, made in the flame of a burning pellet (a "star") and left excited by the heat, falling
+// back and giving off light at the wavelengths their own energy levels allow. Red is strontium
+// monochloride, SrCl, with SrOH: bands at 606 and 636-674 nm. Green is barium monochloride, BaCl,
+// 507-532 nm. Blue is copper monochloride, CuCl, a ladder of bands at 420-460 nm and the hardest
+// colour in the trade, because CuCl falls apart above about 1500 K and a star hot enough to be bright
+// destroys it. Yellow is sodium's doublet at 589 nm, so strong that a trace of sodium in a red or a
+// green turns it yellowish. White is magnesium or aluminium burning so hot that the oxide smoke glows
+// as a grey body. Gold is charcoal: tiny burning sparks glowing like black bodies near 1900 K and
+// cooling to red as they fall. Every colour here is one of those spectra, folded through the CIE 1931
+// matching functions, and its dominant wavelength and purity are measured the way a colorimeter
+// would.
+//
+// The motion is just as plain. A shell leaves its mortar fast enough to reach about 33 m per inch of
+// its diameter against quadratic air drag, and a time fuse bursts it near the top. The stars leave
+// at tens of metres a second, and because drag on a sphere goes as r^2 v^2 while its mass goes as r^3,
+// a pellet a centimetre across is slowed to its terminal speed within a second or two: that is why
+// a burst opens fast and then hangs. As each star burns it shrinks, so the drag per kilogram grows and
+// it droops. Charcoal sparks are tiny, so they stop almost at once and fall slowly, glowing as they
+// cool: the willow. Each burst leaves smoke, which drifts on the wind and is lit by the bursts that
+// come after it. The light reaches you at once; the report arrives at 343 m/s.
+
+const cv = document.getElementById('c');
+const spc = document.getElementById('spec'), sctx = spc.getContext('2d');
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false, premultipliedAlpha:false });
+if (!gl) { const e = document.getElementById('err'); e.style.display = 'flex'; e.textContent = 'This piece needs WebGL2.'; return; }
+const hasCBF = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
+
+// ---------------- colour science ----------------
+// CIE 1931 2-degree matching functions, multi-lobe fit of Wyman, Sloan & Shirley (2013)
+function gs(x, mu, s1, s2) { const t = (x - mu) / (x < mu ? s1 : s2); return Math.exp(-0.5 * t * t); }
+function cie(l) {
+  return [
+    1.056 * gs(l, 599.8, 37.9, 31.0) + 0.362 * gs(l, 442.0, 16.0, 26.7) - 0.065 * gs(l, 501.1, 20.4, 26.2),
+    0.821 * gs(l, 568.8, 46.9, 40.5) + 0.286 * gs(l, 530.9, 16.3, 31.1),
+    1.217 * gs(l, 437.0, 11.8, 36.0) + 0.681 * gs(l, 459.0, 26.0, 13.8)];
+}
+const L0 = 380, L1 = 720, DL = 1, NL = (L1 - L0) / DL + 1;
+const LAM = [], CMF = [];
+for (let i = 0; i < NL; i++) { LAM.push(L0 + i * DL); CMF.push(cie(L0 + i * DL)); }
+const C2 = 1.4388e7; // nm K
+function planck(l, T) { const x = C2 / (l * T); if (x > 80) return 0; return 1e27 / Math.pow(l, 5) / (Math.exp(x) - 1); }
+function integXYZ(spec) { const s = [0, 0, 0]; for (let i = 0; i < NL; i++) { const v = spec[i] * DL; s[0] += v * CMF[i][0]; s[1] += v * CMF[i][1]; s[2] += v * CMF[i][2]; } return s; }
+const X2R = [[3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570]];
+function mv(a, v) { return [0, 1, 2].map(i => a[i][0] * v[0] + a[i][1] * v[1] + a[i][2] * v[2]); }
+// an out-of-gamut colour is brought in by adding white (equal sRGB) until no channel is negative,
+// then scaled back to unit luminance
+function toRGB(X) {
+  let c = mv(X2R, X); const m = Math.min(c[0], c[1], c[2]);
+  if (m < 0) c = c.map(v => v - m);
+  const Y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2];
+  return c.map(v => v / Math.max(Y, 1e-9));
+}
+const WHITE = [0.3127, 0.3290]; // D65
+// dominant wavelength and excitation purity, from the white point, along the spectral locus
+const LOCUS = []; for (let l = 380; l <= 700; l += 0.5) { const c = cie(l), s = c[0] + c[1] + c[2]; LOCUS.push([l, c[0] / s, c[1] / s]); }
+function dominant(X) {
+  const s = X[0] + X[1] + X[2], x = X[0] / s, y = X[1] / s;
+  const a = Math.atan2(y - WHITE[1], x - WHITE[0]);
+  let best = null, bd = 1e9, comp = false;
+  for (const [l, lx, ly] of LOCUS) {
+    const b = Math.atan2(ly - WHITE[1], lx - WHITE[0]);
+    let d = Math.abs(b - a); if (d > Math.PI) d = 2 * Math.PI - d;
+    if (d < bd) { bd = d; best = [l, lx, ly]; }
+  }
+  if (bd > 0.05) { // purple line: no spectral match; report the complementary wavelength
+    let b2 = null, bd2 = 1e9;
+    for (const [l, lx, ly] of LOCUS) { const b = Math.atan2(ly - WHITE[1], lx - WHITE[0]); let d = Math.abs(b - a - Math.PI); d = Math.abs(((d + Math.PI) % (2 * Math.PI)) - Math.PI); if (d < bd2) { bd2 = d; b2 = [l, lx, ly]; } }
+    best = b2; comp = true;
+  }
+  const dc = Math.hypot(x - WHITE[0], y - WHITE[1]), dl = Math.hypot(best[1] - WHITE[0], best[2] - WHITE[1]);
+  return { l: best[0], purity: comp ? null : Math.min(1, dc / dl), comp, x, y };
+}
+
+// ---------------- the colorants ----------------
+// Band and line positions from the flame-emission literature on pyrotechnic colour (Shimizu;
+// Kosanke; Koch, "Spectral characteristics of pyrotechnic flames"); widths are those of unresolved
+// band heads at flame temperature. Each colorant sits on a weak grey-body continuum from hot
+// condensed oxide particles in its flame.
+const SPEC = {};
+function blank() { return new Float64Array(NL); }
+function addLine(s, c, w, a) { for (let i = 0; i < NL; i++) { const d = (LAM[i] - c) / w; if (Math.abs(d) < 6) s[i] += a * Math.exp(-0.5 * d * d); } }
+// a molecular band: sharp head, degraded (shaded) toward longer or shorter wavelengths
+function addBand(s, head, shade, a, toRed) { for (let i = 0; i < NL; i++) { const d = (LAM[i] - head) * (toRed ? 1 : -1); if (d < -2) continue; s[i] += a * (d < 0 ? Math.exp(-d * d / 0.6) : Math.exp(-d / shade)); } }
+function addGrey(s, T, a) { const n = planck(560, T); for (let i = 0; i < NL; i++) s[i] += a * planck(LAM[i], T) / n; }
+function norm(s) { let m = 0; for (let i = 0; i < NL; i++) m = Math.max(m, s[i]); for (let i = 0; i < NL; i++) s[i] /= m; return s; }
+{
+  let s = blank(); // strontium: SrOH 606/646/659, SrCl 636/648/661/674, Sr 460.7
+  addBand(s, 605.8, 4, 0.85, true); addBand(s, 636.2, 3, 1.0, true); addBand(s, 648.5, 3, 0.75, true);
+  addBand(s, 661.4, 3, 0.55, true); addBand(s, 674.4, 3, 0.35, true); addLine(s, 682, 5, 0.25);
+  addLine(s, 460.7, 0.9, 0.18); addGrey(s, 2300, 0.02); SPEC.red = norm(s);
+  s = blank(); // barium: BaCl 507/513/516/524/532, BaOH 487/512, Ba 553.5
+  addBand(s, 507.0, 2.5, 0.45, false); addBand(s, 513.9, 2.5, 0.9, false); addBand(s, 516.5, 2.5, 0.65, false);
+  addBand(s, 524.1, 2.5, 1.0, false); addBand(s, 531.4, 2.5, 0.55, false); addLine(s, 487, 4, 0.25);
+  addLine(s, 553.5, 0.9, 0.22); addGrey(s, 2300, 0.015); SPEC.green = norm(s);
+  s = blank(); // copper: CuCl A-X..E-X systems 420-460, 476-498; CuOH 525-555
+  for (const [h, a] of [[420.6, 0.45], [428.9, 0.7], [433.0, 0.75], [435.4, 0.85], [443.3, 1.0], [451.5, 0.75], [476.3, 0.35], [488.0, 0.45], [497.9, 0.28]]) addBand(s, h, 2.2, a, false);
+  addLine(s, 535, 9, 0.10); addGrey(s, 2000, 0.01); SPEC.blue = norm(s);
+  s = blank(); // sodium D doublet, pressure- and self-broadened, with a continuum
+  addLine(s, 589.0, 1.3, 1.0); addLine(s, 589.6, 1.3, 0.9); addLine(s, 589.3, 5, 0.12); addGrey(s, 2400, 0.03); SPEC.yellow = norm(s);
+  s = blank(); // calcium: CaCl 593/606/618/621, CaOH 554/622 broad
+  addBand(s, 593.5, 3, 0.7, true); addBand(s, 606.8, 3, 0.45, true); addBand(s, 618.2, 3, 1.0, true); addBand(s, 621.1, 3, 0.85, true);
+  addLine(s, 554, 6, 0.55); addLine(s, 622, 10, 0.4); addGrey(s, 2300, 0.03); SPEC.orange = norm(s);
+  s = blank(); // purple: strontium and copper together
+  for (let i = 0; i < NL; i++) s[i] = 0.55 * SPEC.red[i] + 0.8 * SPEC.blue[i]; SPEC.purple = norm(s);
+  s = blank(); // magnesium / aluminium: MgO grey body at ~3300 K with MgO bands 500 nm
+  addGrey(s, 3300, 1.0); addBand(s, 499.7, 3, 0.25, false); addLine(s, 518.4, 1, 0.08); SPEC.white = norm(s);
+  s = blank(); // charcoal: burning carbon particles, a black body near 1900 K
+  addGrey(s, 1900, 1.0); SPEC.gold = norm(s);
+  s = blank(); // titanium / aluminium sparks: hotter, silver
+  addGrey(s, 2700, 1.0); SPEC.silver = norm(s);
+}
+// relative luminous efficiency of each composition (per gram burned, roughly as the trade ranks them)
+const COLS = {
+  red:    { name:'red',    who:'strontium (SrCl, SrOH)', eff:0.9,  note:'red: strontium nitrate and a chlorine donor; SrCl and SrOH bands at 606-674 nm, near the eye\'s red edge' },
+  green:  { name:'green',  who:'barium (BaCl)',          eff:1.0,  note:'green: barium nitrate or chlorate with chlorine; BaCl bands 507-532 nm, sat beside the peak of the eye\'s sensitivity' },
+  blue:   { name:'blue',   who:'copper (CuCl)',          eff:0.32, note:'blue: copper with chlorine, burned cool; CuCl breaks up above ~1500 K, so blue stars are always the dimmest' },
+  yellow: { name:'yellow', who:'sodium (Na D)',          eff:1.6,  note:'yellow: sodium oxalate or cryolite; the 589 nm doublet is so strong that a trace of sodium yellows any other colour' },
+  orange: { name:'orange', who:'calcium (CaCl, CaOH)',   eff:1.0,  note:'orange: calcium carbonate with chlorine; CaCl bands at 593-621 nm and a broad CaOH band' },
+  purple: { name:'purple', who:'strontium + copper',     eff:0.5,  note:'purple: no molecule emits it; red SrCl and blue CuCl together, a colour that is on no spectral line' },
+  white:  { name:'white',  who:'magnesium (MgO)',        eff:2.2,  note:'white: magnesium or aluminium burning at ~3300 K; the oxide smoke glows as a grey body' },
+  gold:   { name:'gold',   who:'charcoal sparks',        eff:0.55, note:'gold: charcoal; each spark a burning carbon particle, a black body near 1900 K that reddens as it cools' },
+  silver: { name:'silver', who:'titanium sparks',        eff:1.1,  note:'silver: titanium or aluminium flakes burning near 2700 K' },
+};
+for (const k in COLS) { const X = integXYZ(SPEC[k]); COLS[k].X = X; COLS[k].rgb = toRGB(X); COLS[k].dom = dominant(X); }
+const COLOURS = ['red', 'green', 'blue', 'yellow', 'orange', 'purple', 'white'];
+
+// black-body table for cooling sparks: colour (unit luminance) and luminance relative to 1900 K
+const BBN = 200, BBT0 = 700, BBT1 = 3200;
+const BBC = new Float32Array(BBN * 4);
+{
+  const sp = blank(); for (let i = 0; i < NL; i++) sp[i] = planck(LAM[i], 1900);
+  const Y19 = integXYZ(sp)[1];
+  for (let j = 0; j < BBN; j++) {
+    const T = BBT0 + (BBT1 - BBT0) * j / (BBN - 1);
+    for (let i = 0; i < NL; i++) sp[i] = planck(LAM[i], T);
+    const X = integXYZ(sp), c = toRGB(X);
+    BBC[j * 4] = c[0]; BBC[j * 4 + 1] = c[1]; BBC[j * 4 + 2] = c[2]; BBC[j * 4 + 3] = X[1] / Y19;
+  }
+}
+function bbIdx(T) { return Math.max(0, Math.min(BBN - 1, Math.round((T - BBT0) / (BBT1 - BBT0) * (BBN - 1)))) * 4; }
+
+// ---------------- physics ----------------
+const G = 9.81, RHO_AIR = 1.2, CD = 0.47, RHO_STAR = 1700, RHO_SHELL = 870, C_SOUND = 343;
+// quadratic drag on a sphere of radius r and density rho: a = -k |v_rel| v_rel
+const kDrag = (r, rho) => 3 * RHO_AIR * CD / (8 * rho * r);
+const DISTS = [500, 1000, 2000];
+let dIdx = 1;
+const WINDS = [0, 3, 7];
+let wIdx = 1;
+function windAt(y) { return WINDS[wIdx] * (0.55 + Math.min(1.2, Math.max(0, y) / 250)); }
+
+// launch speed needed for a shell of radius R to coast to height h, found by bisection on the
+// same integrator the shells use
+const v0Cache = {};
+function launchSpeed(R, h) {
+  const key = R.toFixed(4) + ':' + Math.round(h);
+  if (v0Cache[key]) return v0Cache[key];
+  const k = kDrag(R, RHO_SHELL);
+  const apex = v => { let y = 0, t = 0; const dt = 1 / 240; while (v > 0 && t < 30) { v -= (G + k * v * v) * dt; y += v * dt; t += dt; } return [y, t]; };
+  let lo = 5, hi = 600;
+  for (let i = 0; i < 40; i++) { const m = 0.5 * (lo + hi); if (apex(m)[0] < h) lo = m; else hi = m; }
+  const r = [0.5 * (lo + hi), apex(0.5 * (lo + hi))[1]];
+  return (v0Cache[key] = r);
+}
+
+const TYPES = ['peony', 'chrysanthemum', 'willow', 'ring', 'palm', 'strobe', 'crackle'];
+const TYPE_NOTE = {
+  peony: 'peony: plain coloured stars, no tails',
+  chrysanthemum: 'chrysanthemum: coloured stars that also throw charcoal sparks, so each leaves a tail',
+  willow: 'willow: slow-burning charcoal stars; the sparks stop almost at once and hang, then fall',
+  ring: 'ring: stars packed in one plane of the shell, so the burst is a circle seen at a slant',
+  palm: 'palm: a few large comets, rising on a thick tail, that arch over like fronds',
+  strobe: 'strobe: stars whose burning oscillates, dark and flaring several times a second',
+  crackle: 'crackle: stars that end in small detonations ("dragon eggs") of lead-free bismuth oxide mix',
+};
+let typeSel = -1, colSel = -1; // -1 = mixed
+
+const shells = [];      // rising shells and the bursts they become
+let stars = [];
+const MAXSP = 36000;    // charcoal sparks, structure of arrays
+const sp = { x:new Float32Array(MAXSP), y:new Float32Array(MAXSP), z:new Float32Array(MAXSP), vx:new Float32Array(MAXSP), vy:new Float32Array(MAXSP), vz:new Float32Array(MAXSP),
+  age:new Float32Array(MAXSP), burn:new Float32Array(MAXSP), T0:new Float32Array(MAXSP), k:new Float32Array(MAXSP), px:new Float32Array(MAXSP), py:new Float32Array(MAXSP), w:new Float32Array(MAXSP), n:0 };
+const MAXSM = 3500;     // smoke puffs
+const sm = { x:new Float32Array(MAXSM), y:new Float32Array(MAXSM), z:new Float32Array(MAXSM), r0:new Float32Array(MAXSM), m:new Float32Array(MAXSM), age:new Float32Array(MAXSM), n:0 };
+const flashes = [];     // break-charge flashes: brief, very bright, light the smoke
+let lastBurst = null;
+let simT = 0;
+
+function rnd(a, b) { return a + (b - a) * Math.random(); }
+function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
+function gauss() { return Math.sqrt(-2 * Math.log(1 - Math.random())) * Math.cos(2 * Math.PI * Math.random()); }
+function unitVec() { const z = rnd(-1, 1), a = rnd(0, 2 * Math.PI), s = Math.sqrt(1 - z * z); return [s * Math.cos(a), z, s * Math.sin(a)]; }
+
+function addSpark(x, y, z, vx, vy, vz, burn, T0, k, w) {
+  if (sp.n >= MAXSP) return;
+  const i = sp.n++;
+  sp.x[i] = x; sp.y[i] = y; sp.z[i] = z; sp.vx[i] = vx; sp.vy[i] = vy; sp.vz[i] = vz;
+  sp.age[i] = 0; sp.burn[i] = burn; sp.T0[i] = T0; sp.k[i] = k; sp.w[i] = w; sp.px[i] = NaN;
+}
+function addSmoke(x, y, z, r0, m) {
+  let i;
+  if (sm.n < MAXSM) i = sm.n++;
+  else { i = 0; let oa = -1; for (let j = 0; j < sm.n; j += 7) if (sm.age[j] > oa) { oa = sm.age[j]; i = j; } }
+  sm.x[i] = x; sm.y[i] = y; sm.z[i] = z; sm.r0[i] = r0; sm.m[i] = m; sm.age[i] = 0;
+}
+
+// the visible sky, in metres above the water, at the current distance (perspective: f / distance)
+function skyHeight() { return (H - yH) / focal() * DISTS[dIdx]; }
+function launch(opts) {
+  opts = opts || {};
+  const D = DISTS[dIdx], top = skyHeight(), half = (W / 2) / focal() * D;
+  const type = opts.type || (typeSel >= 0 ? TYPES[typeSel] : pick(['peony', 'peony', 'chrysanthemum', 'chrysanthemum', 'willow', 'ring', 'palm', 'strobe', 'crackle']));
+  // shell size from the burst height wanted: ~33 m of height and ~11 m of radius per inch
+  let cal, h;
+  if (opts.h) { h = opts.h; cal = Math.max(2.5, Math.min(10, h / 33)); }
+  else {
+    const maxCal = Math.max(2.5, Math.min(10, (top * 0.9) / (33 + 13)));
+    cal = Math.min(maxCal, pick([3, 3, 4, 4, 5, 5, 6, 8]) * rnd(0.95, 1.05));
+    if (type === 'palm' || type === 'willow') cal = Math.min(maxCal, Math.max(cal, 5));
+    h = 33 * cal * rnd(0.9, 1.08);
+  }
+  const x = opts.x !== undefined ? opts.x : rnd(-0.7, 0.7) * half;
+  const z = rnd(-30, 30);
+  const R = cal * 0.0254 / 2;
+  const [v0, tUp] = launchSpeed(R, h);
+  let cols;
+  const c1 = colSel >= 0 ? COLOURS[colSel] : pick(COLOURS);
+  if (type === 'willow') cols = ['gold'];
+  else if (type === 'strobe') cols = ['white'];
+  else if (type === 'crackle') cols = [Math.random() < 0.5 ? 'gold' : c1];
+  else if (type === 'palm') cols = ['gold'];
+  else cols = [c1];
+  // a third of peonies and chrysanthemums change colour halfway: an outer layer of one composition
+  // around a core of another
+  if ((type === 'peony' || type === 'chrysanthemum' || type === 'ring') && Math.random() < 0.33) {
+    cols.push(pick(COLOURS.filter(c => c !== cols[0])));
+  }
+  const sh = { type, cal, R, x, z, y: 0, vx: (opts.x !== undefined ? 0 : rnd(-1.5, 1.5)), vy: v0, vz: 0, k: kDrag(R, RHO_SHELL), t: 0, tUp, v0, h, cols,
+    burst: false, px: NaN, py: NaN, Lsum: 0, cx: 0, cy: 0, cz: 0, col: [0, 0, 0], tb: 0, alive: true };
+  shells.push(sh);
+  if (audioOn) soundLaunch(D, cal);
+  return sh;
+}
+
+function burst(sh) {
+  sh.burst = true; sh.tb = simT;
+  const D = DISTS[dIdx];
+  const n = Math.round({ peony: 34, chrysanthemum: 30, willow: 26, ring: 12, palm: 1.4, strobe: 22, crackle: 26 }[sh.type] * sh.cal * (sh.type === 'palm' ? 1 : 1) + (sh.type === 'palm' ? 6 : 0));
+  const rStar = sh.type === 'palm' ? 0.016 + 0.0008 * sh.cal : 0.0045 + 0.0011 * sh.cal;
+  const k0 = kDrag(rStar, RHO_STAR);
+  // ejection speed so that the drag-limited throw ln(1 + k v0 t) / k reaches ~11 m per inch in ~1 s
+  const target = (sh.type === 'willow' ? 9 : sh.type === 'palm' ? 12 : 11) * sh.cal;
+  const v0 = (Math.exp(Math.min(6, k0 * target)) - 1) / (k0 * 1.1);
+  const burnT = { peony: 1.7, chrysanthemum: 2.1, willow: 4.2, ring: 1.8, palm: 2.6, strobe: 3.0, crackle: 1.5 }[sh.type] * (0.8 + 0.05 * sh.cal);
+  // ring: all stars in one plane, tilted
+  let e1, e2;
+  if (sh.type === 'ring') {
+    const nrm = unitVec(); const a = Math.abs(nrm[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0];
+    e1 = norm3(cross(nrm, a)); e2 = cross(nrm, e1);
+  }
+  for (let i = 0; i < n; i++) {
+    let d;
+    if (sh.type === 'ring') { const a = 2 * Math.PI * i / n; d = [e1[0] * Math.cos(a) + e2[0] * Math.sin(a), e1[1] * Math.cos(a) + e2[1] * Math.sin(a), e1[2] * Math.cos(a) + e2[2] * Math.sin(a)]; }
+    else if (sh.type === 'palm') { d = unitVec(); d[1] = Math.abs(d[1]) * 0.7 + 0.3; d = norm3(d); }
+    else {
+      // evenly spread directions (golden spiral) with a little scatter, as stars are packed in a shell
+      const zz = 1 - 2 * (i + 0.5) / n, a = i * 2.39996323 + sh.cal, s = Math.sqrt(1 - zz * zz);
+      d = norm3([s * Math.cos(a) + 0.08 * gauss(), zz + 0.08 * gauss(), s * Math.sin(a) + 0.08 * gauss()]);
+    }
+    const v = v0 * rnd(0.9, 1.08);
+    const r = rStar * rnd(0.9, 1.1);
+    const st = { x: sh.x, y: sh.y, z: sh.z, vx: sh.vx + d[0] * v, vy: sh.vy + d[1] * v, vz: sh.vz + d[2] * v, r, r0: r, rr: r / (burnT * rnd(0.85, 1.15)),
+      cols: sh.cols, type: sh.type, sh, px: NaN, py: NaN, phase: rnd(0, 1), freq: rnd(7, 13), spAcc: rnd(0, 1), smAcc: rnd(0, 1), smoky: Math.random() < 0.35, P: 0, col: null };
+    stars.push(st);
+  }
+  if (sh.type === 'ring' && Math.random() < 0.6) { // a pistil: a small inner sphere of another colour
+    const c2 = pick(COLOURS.filter(c => c !== sh.cols[0]));
+    for (let i = 0; i < 10 + 2 * sh.cal; i++) { const d = unitVec(), v = v0 * 0.35;
+      stars.push({ x: sh.x, y: sh.y, z: sh.z, vx: d[0] * v, vy: d[1] * v, vz: d[2] * v, r: rStar * 0.8, r0: rStar * 0.8, rr: rStar * 0.8 / (burnT * 0.8), cols: [c2], type: 'peony', sh, px: NaN, py: NaN, phase: 0, freq: 0, spAcc: 0, smAcc: 0, smoky: false, P: 0, col: null }); }
+  }
+  // break charge: a flash of black powder and a ball of smoke
+  flashes.push({ x: sh.x, y: sh.y, z: sh.z, t: 0, E: 900 * sh.cal * sh.cal, R: 1.2 * sh.cal });
+  for (let i = 0; i < 10 + sh.cal * 2; i++) { const d = unitVec(), q = rnd(0, 0.35) * target; addSmoke(sh.x + d[0] * q, sh.y + d[1] * q, sh.z + d[2] * q, rnd(2, 4) * sh.cal * 0.6, rnd(0.6, 1.2) * sh.cal); }
+  lastBurst = { type: sh.type, cal: sh.cal, h: sh.y, R: target, cols: sh.cols, v0, vt: Math.sqrt(G / k0), t0: simT, D };
+  updateHud(); specDirty = true;
+  if (audioOn) soundBurst(D, sh.cal, sh.type);
+}
+function cross(a, b) { return [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]; }
+function norm3(a) { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }
+
+function step(dt) {
+  simT += dt;
+  // shells rising: gravity and drag, a fuse spitting a few sparks
+  for (const sh of shells) {
+    if (sh.burst) continue;
+    sh.t += dt;
+    const w = windAt(sh.y), rx = sh.vx - w, v = Math.hypot(rx, sh.vy, sh.vz);
+    sh.vx -= sh.k * v * rx * dt; sh.vy -= (G + sh.k * v * sh.vy) * dt; sh.vz -= sh.k * v * sh.vz * dt;
+    sh.x += sh.vx * dt; sh.y += sh.vy * dt; sh.z += sh.vz * dt;
+    const tailRate = sh.type === 'palm' ? 260 : 45;
+    sh.acc = (sh.acc || 0) + tailRate * dt;
+    while (sh.acc > 1) { sh.acc -= 1; const u = unitVec(), s = sh.type === 'palm' ? 6 : 3;
+      addSpark(sh.x, sh.y, sh.z, sh.vx * 0.25 + u[0] * s, sh.vy * 0.25 + u[1] * s, u[2] * s, rnd(0.08, sh.type === 'palm' ? 0.6 : 0.25), sh.type === 'palm' ? 2000 : 1850, 1.2, sh.type === 'palm' ? 1.5 : 0.7); }
+    if (sh.vy <= 0 || sh.t > sh.tUp + 0.2) burst(sh);
+  }
+  // stars
+  const keep = [];
+  for (const st of stars) {
+    const w = windAt(st.y), k = kDrag(st.r, RHO_STAR);
+    const rx = st.vx - w, v = Math.hypot(rx, st.vy, st.vz);
+    st.vx -= k * v * rx * dt; st.vy -= (G + k * v * st.vy) * dt; st.vz -= k * v * st.vz * dt;
+    st.x += st.vx * dt; st.y += st.vy * dt; st.z += st.vz * dt;
+    st.r -= st.rr * dt;
+    const f = st.r / st.r0;
+    // which layer is burning
+    const cname = st.cols.length > 1 && f < 0.55 ? st.cols[1] : st.cols[0];
+    st.cname = cname; st.col = COLS[cname].rgb;
+    // light output goes as the burning surface, ~r^2, times the composition's efficiency
+    let P = COLS[cname].eff * (st.r / 0.01) ** 2 * 1.0;
+    if (st.cols.length > 1 && Math.abs(f - 0.55) < 0.04) P *= 0.25; // the dark moment between layers
+    if (st.type === 'strobe') { const ph = (simT * st.freq + st.phase) % 1; P *= ph < 0.28 ? 3.2 : 0.02; }
+    if (st.type === 'willow') P *= 0.35;
+    if (st.type === 'palm') P *= 0.5;
+    const ign = Math.min(1, (simT - st.sh.tb) / 0.06);
+    st.P = P * ign;
+    // charcoal tails
+    const rate = st.type === 'willow' ? 70 : st.type === 'palm' ? 140 : st.type === 'chrysanthemum' ? 34 : st.type === 'crackle' && st.cols[0] === 'gold' ? 16 : 0;
+    if (rate > 0) {
+      st.spAcc += rate * dt * (0.3 + 0.7 * f);
+      while (st.spAcc > 1) { st.spAcc -= 1; const u = unitVec(), s = rnd(1, 4);
+        addSpark(st.x, st.y, st.z, st.vx * 0.3 + u[0] * s, st.vy * 0.3 + u[1] * s, st.vz * 0.3 + u[2] * s,
+          st.type === 'willow' ? rnd(0.9, 2.4) : st.type === 'palm' ? rnd(0.3, 1.1) : rnd(0.15, 0.55), rnd(1800, 2050), st.type === 'willow' ? rnd(1.6, 3) : 1.1, st.type === 'palm' ? 1.4 : 1); }
+    }
+    if (st.smoky) { st.smAcc += dt * 3.2; if (st.smAcc > 1) { st.smAcc -= 1; addSmoke(st.x, st.y, st.z, rnd(0.6, 1.2), 0.3 * f + 0.1); } }
+    if (st.r > 0.0004 && st.y > -5) keep.push(st);
+    else if (st.type === 'crackle' && st.y > 0) {
+      flashes.push({ x: st.x, y: st.y, z: st.z, t: 0, E: rnd(25, 60), R: 0.4, crack: true });
+      for (let j = 0; j < 5; j++) { const u = unitVec(); addSpark(st.x, st.y, st.z, u[0] * 9, u[1] * 9, u[2] * 9, rnd(0.04, 0.12), 2600, 3, 0.8); }
+      if (audioOn) crackAt.push(simT + DISTS[dIdx] / C_SOUND + rnd(0, 0.03));
+    }
+  }
+  stars = keep;
+  // sparks: tiny, so drag dominates; burn then cool radiatively and convectively
+  for (let i = 0; i < sp.n; i++) {
+    sp.age[i] += dt;
+    const k = sp.k[i], w = windAt(sp.y[i]), rx = sp.vx[i] - w, v = Math.hypot(rx, sp.vy[i], sp.vz[i]);
+    sp.vx[i] -= k * v * rx * dt; sp.vy[i] -= (G + k * v * sp.vy[i]) * dt; sp.vz[i] -= k * v * sp.vz[i] * dt;
+    sp.x[i] += sp.vx[i] * dt; sp.y[i] += sp.vy[i] * dt; sp.z[i] += sp.vz[i] * dt;
+    if (sp.age[i] > sp.burn[i] + 1.2 || sp.y[i] < -2) {
+      const j = --sp.n;
+      for (const a of ['x', 'y', 'z', 'vx', 'vy', 'vz', 'age', 'burn', 'T0', 'k', 'px', 'py', 'w']) sp[a][i] = sp[a][j];
+      i--;
+    }
+  }
+  // smoke: drifts on the wind, rises a little, and spreads by turbulent diffusion
+  for (let i = 0; i < sm.n; i++) {
+    sm.age[i] += dt;
+    sm.x[i] += windAt(sm.y[i]) * dt; sm.y[i] += 0.25 * dt;
+    if (sm.age[i] > 70) { const j = --sm.n; for (const a of ['x', 'y', 'z', 'r0', 'm', 'age']) sm[a][i] = sm[a][j]; i--; }
+  }
+  for (const f of flashes) f.t += dt;
+  while (flashes.length && flashes[0].t > 0.25) flashes.shift();
+  for (let i = shells.length - 1; i >= 0; i--) { const sh = shells[i]; if (sh.burst && simT - sh.tb > 8) shells.splice(i, 1); }
+  // light sources for the smoke: each burst as a whole, at its centroid
+  for (const sh of shells) { sh.Lsum = 0; sh.cx = sh.cy = sh.cz = 0; sh.col[0] = sh.col[1] = sh.col[2] = 0; }
+  for (const st of stars) { const sh = st.sh, P = st.P; sh.Lsum += P; sh.cx += st.x * P; sh.cy += st.y * P; sh.cz += st.z * P; sh.col[0] += st.col[0] * P; sh.col[1] += st.col[1] * P; sh.col[2] += st.col[2] * P; }
+  for (const sh of shells) if (sh.Lsum > 0) { sh.cx /= sh.Lsum; sh.cy /= sh.Lsum; sh.cz /= sh.Lsum; }
+}
+
+// ---------------- WebGL ----------------
+let W = 0, H = 0, dpr = 1, yH = 0;
+const focal = () => 0.92 * (H - yH) * 1000 / 380; // at 1 km the sky above the water is ~380 m tall
+function proj(x, y, z) { const s = focal() / (DISTS[dIdx] + z); return [W / 2 + x * s, yH + y * s, s]; }
+
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+function prog(vs, fs) { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); return p; }
+const FSV = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+
+// a motion-blurred point: the energy E of one frame spread along the segment it moved, with a
+// Gaussian cross-section; E / (2 pi s^2 + sqrt(2 pi) s len) keeps the total the same at any speed
+const segVS = `#version 300 es
+layout(location=0) in vec2 corner;
+layout(location=1) in vec4 seg;
+layout(location=2) in vec4 col;
+uniform vec2 uRes; uniform float uScale;
+out vec2 vP; flat out vec2 vA; flat out vec2 vB; flat out float vS; flat out vec3 vE;
+void main(){
+  vec2 a = seg.xy * uScale, b = seg.zw * uScale; float s = col.x * uScale;
+  vec2 d = b - a; float L = length(d); vec2 t = L > 1e-4 ? d / L : vec2(1.0, 0.0); vec2 n = vec2(-t.y, t.x);
+  vec2 p = mix(a, b, corner.x * 0.5 + 0.5) + t * corner.x * 3.0 * s + n * corner.y * 3.0 * s;
+  vP = p; vA = a; vB = b; vS = s;
+  float area = 6.2832 * s * s + 2.5066 * s * L;
+  vE = col.yzw / area * uScale * uScale;
+  gl_Position = vec4(p / uRes * 2.0 - 1.0, 0.0, 1.0);
+}`;
+const segFS = `#version 300 es
+precision highp float;
+in vec2 vP; flat in vec2 vA; flat in vec2 vB; flat in float vS; flat in vec3 vE;
+out vec4 o;
+void main(){
+  vec2 ab = vB - vA, ap = vP - vA; float h = clamp(dot(ap, ab) / max(dot(ab, ab), 1e-6), 0.0, 1.0);
+  vec2 q = ap - ab * h; float d2 = dot(q, q);
+  o = vec4(vE * exp(-0.5 * d2 / (vS * vS)), 1.0);
+}`;
+const downFS = `#version 300 es
+precision highp float;
+uniform sampler2D uT; uniform vec2 uTex; out vec4 o;
+void main(){ vec2 uv = gl_FragCoord.xy * uTex;
+  vec2 e = uTex * 0.25;
+  o = 0.25 * (texture(uT, uv + vec2(-e.x, -e.y)) + texture(uT, uv + vec2(e.x, -e.y)) + texture(uT, uv + vec2(-e.x, e.y)) + texture(uT, uv + vec2(e.x, e.y))); }`;
+const blurFS = `#version 300 es
+precision highp float;
+uniform sampler2D uT; uniform vec2 uDir; uniform vec2 uTex; out vec4 o;
+void main(){ vec2 uv = gl_FragCoord.xy * uTex; vec3 c = vec3(0.0); float w[5] = float[](0.2270, 0.1945, 0.1216, 0.0540, 0.0162);
+  c += texture(uT, uv).rgb * w[0];
+  for (int i = 1; i < 5; i++) { c += texture(uT, uv + uDir * float(i) * uTex).rgb * w[i]; c += texture(uT, uv - uDir * float(i) * uTex).rgb * w[i]; }
+  o = vec4(c, 1.0); }`;
+const compFS = `#version 300 es
+precision highp float;
+uniform sampler2D uAcc, uSmoke, uB1, uB2;
+uniform vec2 uRes; uniform float uH, uGain, uTime, uDpr, uFar; uniform vec3 uFlash;
+out vec4 o;
+float h11(float x){ return fract(sin(x * 127.1) * 43758.5453); }
+float h21(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(h21(i), h21(i + vec2(1, 0)), f.x), mix(h21(i + vec2(0, 1)), h21(i + vec2(1, 1)), f.x), f.y); }
+float tree(float x){ // far shore: a low wooded ridge, in pixels above the waterline
+  float u = x / uRes.y;
+  float r = 0.016 + 0.010 * vn(vec2(u * 3.0, 1.7)) + 0.006 * vn(vec2(u * 9.0, 4.1));
+  float c = vn(vec2(u * 70.0, 2.3)); r += 0.006 * c * c + 0.003 * vn(vec2(u * 160.0, 7.0));
+  return r * uRes.y * uFar;
+}
+vec3 light(vec2 p){
+  vec2 uv = p / uRes;
+  return texture(uAcc, uv).rgb * uGain + (texture(uB1, uv).rgb * 0.07 + texture(uB2, uv).rgb * 0.035) * uGain + texture(uSmoke, uv).rgb * uGain;
+}
+vec3 sky(vec2 p){
+  float hgt = (p.y - uH) / (uRes.y - uH);
+  vec3 c = mix(vec3(0.0042, 0.0034, 0.0040), vec3(0.0006, 0.0008, 0.0018), smoothstep(0.0, 0.5, hgt));
+  // stars
+  vec2 g = floor(p / (2.2 * uDpr)); float r = h21(g);
+  if (r > 0.9965) { float tw = 0.7 + 0.3 * sin(uTime * (3.0 + 6.0 * h11(r * 91.0)) + r * 40.0); c += vec3(0.9, 0.92, 1.0) * 0.05 * pow(h11(r * 13.0), 3.0) * tw * smoothstep(0.02, 0.2, hgt); }
+  return c + uFlash * 0.03 * (1.0 - hgt * 0.6);
+}
+vec3 above(vec2 p){
+  float th = tree(p.x);
+  if (p.y < uH + th) return vec3(0.0003, 0.0004, 0.0004) + uFlash * 0.012 * (0.6 + 0.4 * vn(p / (6.0 * uDpr)));
+  return sky(p) + light(p);
+}
+void main(){
+  vec2 p = gl_FragCoord.xy; vec3 c;
+  if (p.y >= uH) c = above(p);
+  else {
+    // water: a rippled mirror. Each pixel reflects a point above the horizon displaced by the local
+    // wave slope; the slopes are long horizontally and short vertically, so lights smear into columns
+    float dd = (uH - p.y) / uH;               // 0 at the far shore, 1 at the bottom of the frame
+    float sc = (0.25 + 3.5 * dd);             // nearer water is seen larger
+    vec3 acc = vec3(0.0);
+    for (int k = 0; k < 6; k++) {
+      float fk = float(k);
+      vec2 q = vec2(p.x / (sc * 14.0 * uDpr), p.y / (sc * 2.2 * uDpr) + fk * 0.37);
+      float n1 = vn(q + vec2(uTime * 0.15, uTime * 0.6)) - 0.5, n2 = vn(q * 2.3 + vec2(-uTime * 0.2, uTime * 0.9) + 11.0) - 0.5;
+      float dy = (n1 + 0.6 * n2) * (6.0 + 70.0 * dd) * uDpr;
+      float dx = (n2) * (1.5 + 6.0 * dd) * uDpr;
+      vec2 m = vec2(p.x + dx, 2.0 * uH - p.y + dy);
+      m.y = max(m.y, uH + 0.5);
+      acc += above(m);
+    }
+    float fres = 0.35 + 0.25 * (1.0 - dd);
+    c = acc / 6.0 * fres + vec3(0.0002, 0.0003, 0.0005) * (1.0 - dd);
+  }
+  c = vec3(1.0) - exp(-c);
+  c = pow(c, vec3(1.0 / 2.2));
+  c += (h21(p + fract(uTime) * 7.0) - 0.5) / 255.0;
+  o = vec4(c, 1.0);
+}`;
+
+let P_SEG, P_DOWN, P_BLUR, P_COMP;
+try { P_SEG = prog(segVS, segFS); P_DOWN = prog(FSV, downFS); P_BLUR = prog(FSV, blurFS); P_COMP = prog(FSV, compFS); }
+catch (e) { const el = document.getElementById('err'); el.style.display = 'flex'; el.textContent = 'Shader error: ' + e.message; return; }
+const U = (p, n) => gl.getUniformLocation(p, n);
+
+const MAXI = 70000;
+const inst = new Float32Array(MAXI * 8);
+const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
+const cb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, cb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 2, gl.FLOAT, false, 0, 0);
+const ib = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ib); gl.bufferData(gl.ARRAY_BUFFER, inst.byteLength, gl.DYNAMIC_DRAW);
+gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 4, gl.FLOAT, false, 32, 0); gl.vertexAttribDivisor(1, 1);
+gl.enableVertexAttribArray(2); gl.vertexAttribPointer(2, 4, gl.FLOAT, false, 32, 16); gl.vertexAttribDivisor(2, 1);
+gl.bindVertexArray(null);
+const evao = gl.createVertexArray();
+
+function mkTarget(w, h) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  if (hasCBF) gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, w, h, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  else gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, w, h, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  return { t, f, w, h };
+}
+let ACC, SMK, B1a, B1b, B2a, B2b;
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  W = Math.max(2, Math.round(innerWidth * dpr)); H = Math.max(2, Math.round(innerHeight * dpr));
+  cv.width = W; cv.height = H; yH = Math.round(H * 0.27);
+  for (const T of [ACC, SMK, B1a, B1b, B2a, B2b]) if (T) { gl.deleteTexture(T.t); gl.deleteFramebuffer(T.f); }
+  ACC = mkTarget(W, H); SMK = mkTarget(Math.ceil(W / 2), Math.ceil(H / 2));
+  B1a = mkTarget(Math.ceil(W / 4), Math.ceil(H / 4)); B1b = mkTarget(B1a.w, B1a.h);
+  B2a = mkTarget(Math.ceil(W / 16), Math.ceil(H / 16)); B2b = mkTarget(B2a.w, B2a.h);
+  for (const s of stars) s.px = NaN; for (let i = 0; i < sp.n; i++) sp.px[i] = NaN; for (const s of shells) s.px = NaN;
+}
+addEventListener('resize', resize);
+resize();
+
+function drawSegs(n, target, scale) {
+  if (!n) return;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, target.f); gl.viewport(0, 0, target.w, target.h);
+  gl.useProgram(P_SEG);
+  gl.uniform2f(U(P_SEG, 'uRes'), target.w, target.h); gl.uniform1f(U(P_SEG, 'uScale'), scale);
+  gl.bindVertexArray(vao);
+  gl.bindBuffer(gl.ARRAY_BUFFER, ib); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst, 0, n * 8);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+  gl.bindVertexArray(null);
+}
+function fullscreen(p, target) {
+  if (target) { gl.bindFramebuffer(gl.FRAMEBUFFER, target.f); gl.viewport(0, 0, target.w, target.h); }
+  else { gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H); }
+  gl.useProgram(p); gl.bindVertexArray(evao); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function bindTex(p, name, unit, tex) { gl.activeTexture(gl.TEXTURE0 + unit); gl.bindTexture(gl.TEXTURE_2D, tex); gl.uniform1i(U(p, name), unit); }
+
+// ---------------- render ----------------
+let longExp = false;
+const TAU_EYE = 0.07, TAU_CAM = 2.6;
+const SIGMA = 0.85;
+let flashCol = [0, 0, 0];
+function render(dt) {
+  const D = DISTS[dIdx], dim = (1000 / D) ** 2;          // inverse square, relative to 1 km
+  const tau = longExp ? TAU_CAM : TAU_EYE;
+  // fade the persistent light buffer (the eye's, or the film's, memory)
+  gl.bindFramebuffer(gl.FRAMEBUFFER, ACC.f); gl.viewport(0, 0, W, H);
+  if (dt > 0) {
+    gl.enable(gl.BLEND); gl.blendColor(0, 0, 0, Math.exp(-dt / tau)); gl.blendFunc(gl.ZERO, gl.CONSTANT_ALPHA);
+    gl.useProgram(P_DOWN); bindTex(P_DOWN, 'uT', 0, SMK.t); gl.uniform2f(U(P_DOWN, 'uTex'), 1 / W, 1 / H);
+    gl.bindVertexArray(evao); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  }
+  let n = 0;
+  const put = (x0, y0, x1, y1, s, r, g, b) => { if (n >= MAXI) return; const o = n * 8; inst[o] = x0; inst[o + 1] = y0; inst[o + 2] = x1; inst[o + 3] = y1; inst[o + 4] = s; inst[o + 5] = r; inst[o + 6] = g; inst[o + 7] = b; n++; };
+  const E = Math.max(dt, 1e-4) * dim * 60;   // energy per frame
+  const S = SIGMA * dpr;
+  if (dt > 0) {
+    for (const st of stars) {
+      const [X, Y] = proj(st.x, st.y, st.z);
+      const fresh = isNaN(st.px), x0 = fresh ? X : st.px, y0 = fresh ? Y : st.py;
+      const e = st.P * E * 260;
+      put(x0, y0, X, Y, S * (st.type === 'palm' ? 1.6 : 1.0), st.col[0] * e, st.col[1] * e, st.col[2] * e);
+      st.px = X; st.py = Y;
+    }
+    for (const s of shells) {
+      if (s.burst) continue;
+      const [X, Y] = proj(s.x, s.y, s.z); const fresh = isNaN(s.px), x0 = fresh ? X : s.px, y0 = fresh ? Y : s.py;
+      const c = COLS.gold.rgb, e = E * 4 * (s.type === 'palm' ? 3 : 1);
+      put(x0, y0, X, Y, S * 1.1, c[0] * e, c[1] * e, c[2] * e); s.px = X; s.py = Y;
+    }
+    for (let i = 0; i < sp.n; i++) {
+      const a = sp.age[i], b = sp.burn[i];
+      // burning at T0, then cooling (radiation and convection from a particle tens of microns across)
+      const T = a < b ? sp.T0[i] : 300 + (sp.T0[i] - 300) * Math.exp(-(a - b) / 0.22);
+      if (T < BBT0) { sp.px[i] = NaN; continue; }
+      const j = bbIdx(T), e = BBC[j + 3] * E * 9 * sp.w[i] * (a < 0.03 ? a / 0.03 : 1);
+      const [X, Y] = proj(sp.x[i], sp.y[i], sp.z[i]);
+      const fresh = isNaN(sp.px[i]), x0 = fresh ? X : sp.px[i], y0 = fresh ? Y : sp.py[i];
+      put(x0, y0, X, Y, S * 0.8, BBC[j] * e, BBC[j + 1] * e, BBC[j + 2] * e);
+      sp.px[i] = X; sp.py[i] = Y;
+    }
+    for (const f of flashes) {
+      if (f.t > 0.07) continue;
+      const [X, Y, s] = proj(f.x, f.y, f.z);
+      const k = Math.exp(-f.t / 0.02) * E * f.E * (f.crack ? 1.4 : 0.05);
+      const c = f.crack ? COLS.silver.rgb : [1.15, 0.95, 0.75];
+      put(X, Y, X, Y, Math.max(S, f.R * s * 0.35), c[0] * k, c[1] * k, c[2] * k);
+    }
+    drawSegs(n, ACC, 1);
+  }
+  // smoke, lit by every burst in the sky now and by the faint sky; a fresh buffer each frame
+  gl.bindFramebuffer(gl.FRAMEBUFFER, SMK.f); gl.viewport(0, 0, SMK.w, SMK.h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT);
+  n = 0;
+  const srcs = [];
+  for (const s of shells) if (s.burst && s.Lsum > 0) srcs.push([s.cx, s.cy, s.cz, s.Lsum, s.col[0] / s.Lsum, s.col[1] / s.Lsum, s.col[2] / s.Lsum]);
+  flashCol = [0, 0, 0];
+  for (const f of flashes) { const k = Math.exp(-f.t / 0.03) * f.E * 0.02; srcs.push([f.x, f.y, f.z, k, 1.1, 0.95, 0.8]); }
+  for (const s of srcs) { flashCol[0] += s[3] * s[4] * dim * 0.0006; flashCol[1] += s[3] * s[5] * dim * 0.0006; flashCol[2] += s[3] * s[6] * dim * 0.0006; }
+  for (let k = 0; k < 3; k++) flashCol[k] = flashCol[k] / (1 + flashCol[k] * 0.5);
+  const mE = TAU_EYE * dim * 60; // smoke is drawn fresh each frame, at the eye's persistence
+  for (let i = 0; i < sm.n; i++) {
+    const age = sm.age[i], r = Math.sqrt(sm.r0[i] * sm.r0[i] + 2 * 0.9 * age);
+    let lr = 0.0007, lg = 0.0008, lb = 0.0011; // sky glow and the lights of the town behind
+    for (const s of srcs) { const dx = sm.x[i] - s[0], dy = sm.y[i] - s[1], dz = sm.z[i] - s[2]; const q = s[3] / (dx * dx + dy * dy + dz * dz + 60 + r * r); lr += q * s[4]; lg += q * s[5]; lb += q * s[6]; }
+    const fade = Math.min(1, age / 0.6) * Math.exp(-age / 45);
+    const e = sm.m[i] * fade * mE * 14;
+    const [X, Y, s] = proj(sm.x[i], sm.y[i], sm.z[i]);
+    if (Y < yH - 20) continue;
+    put(X, Y, X, Y, Math.max(1, r * s), lr * e, lg * e, lb * e);
+  }
+  drawSegs(n, SMK, 0.5);
+  gl.disable(gl.BLEND);
+  // bloom: the glare of the eye and of a lens around bright points
+  gl.useProgram(P_DOWN); bindTex(P_DOWN, 'uT', 0, ACC.t); gl.uniform2f(U(P_DOWN, 'uTex'), 1 / B1a.w, 1 / B1a.h); fullscreen(P_DOWN, B1a);
+  for (let it = 0; it < 2; it++) {
+    gl.useProgram(P_BLUR); bindTex(P_BLUR, 'uT', 0, B1a.t); gl.uniform2f(U(P_BLUR, 'uTex'), 1 / B1a.w, 1 / B1a.h); gl.uniform2f(U(P_BLUR, 'uDir'), 1, 0); fullscreen(P_BLUR, B1b);
+    gl.useProgram(P_BLUR); bindTex(P_BLUR, 'uT', 0, B1b.t); gl.uniform2f(U(P_BLUR, 'uDir'), 0, 1); fullscreen(P_BLUR, B1a);
+  }
+  gl.useProgram(P_DOWN); bindTex(P_DOWN, 'uT', 0, B1a.t); gl.uniform2f(U(P_DOWN, 'uTex'), 1 / B2a.w, 1 / B2a.h); fullscreen(P_DOWN, B2a);
+  for (let it = 0; it < 2; it++) {
+    gl.useProgram(P_BLUR); bindTex(P_BLUR, 'uT', 0, B2a.t); gl.uniform2f(U(P_BLUR, 'uTex'), 1 / B2a.w, 1 / B2a.h); gl.uniform2f(U(P_BLUR, 'uDir'), 1, 0); fullscreen(P_BLUR, B2b);
+    gl.useProgram(P_BLUR); bindTex(P_BLUR, 'uT', 0, B2b.t); gl.uniform2f(U(P_BLUR, 'uDir'), 0, 1); fullscreen(P_BLUR, B2a);
+  }
+  // composite
+  gl.useProgram(P_COMP);
+  bindTex(P_COMP, 'uAcc', 0, ACC.t); bindTex(P_COMP, 'uSmoke', 1, SMK.t); bindTex(P_COMP, 'uB1', 2, B1a.t); bindTex(P_COMP, 'uB2', 3, B2a.t);
+  gl.uniform2f(U(P_COMP, 'uRes'), W, H); gl.uniform1f(U(P_COMP, 'uH'), yH);
+  gl.uniform1f(U(P_COMP, 'uGain'), longExp ? 0.11 : 1.0);
+  gl.uniform1f(U(P_COMP, 'uTime'), simT); gl.uniform1f(U(P_COMP, 'uDpr'), dpr);
+  gl.uniform1f(U(P_COMP, 'uFar'), Math.sqrt(1000 / D));
+  gl.uniform3f(U(P_COMP, 'uFlash'), flashCol[0], flashCol[1], flashCol[2]);
+  fullscreen(P_COMP, null);
+}
+
+// ---------------- sound ----------------
+// The report is the break charge, heard after distance / 343 m/s. Air absorbs high frequencies
+// more strongly with distance, so a far shell is a dull thud; a ridge behind sends an echo.
+let audioOn = false, AC = null, noiseBuf = null;
+const crackAt = [];
+function initAudio() {
+  if (AC) return;
+  AC = new (window.AudioContext || window.webkitAudioContext)();
+  noiseBuf = AC.createBuffer(1, AC.sampleRate * 2, AC.sampleRate);
+  const d = noiseBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+}
+function boom(t, D, size, cut, len) {
+  const src = AC.createBufferSource(); src.buffer = noiseBuf;
+  const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = cut; lp.Q.value = 0.7;
+  const g = AC.createGain(); const peak = Math.min(0.9, size * 600 / D);
+  g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(peak, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + len);
+  src.connect(lp); lp.connect(g); g.connect(AC.destination); src.start(t, Math.random()); src.stop(t + len + 0.05);
+  const o = AC.createOscillator(), og = AC.createGain(); o.frequency.setValueAtTime(70, t); o.frequency.exponentialRampToValueAtTime(30, t + 0.4);
+  og.gain.setValueAtTime(0.0001, t); og.gain.exponentialRampToValueAtTime(peak * 0.8, t + 0.01); og.gain.exponentialRampToValueAtTime(0.0001, t + 0.5);
+  o.connect(og); og.connect(AC.destination); o.start(t); o.stop(t + 0.55);
+}
+function soundBurst(D, cal, type) {
+  if (!AC) return; const t = AC.currentTime + D / C_SOUND, cut = Math.max(180, 3200 * Math.pow(1000 / D, 1.1));
+  boom(t, D, 0.18 * cal, cut, 1.4); boom(t + 0.9 + D / 3000, D * 1.8, 0.1 * cal, cut * 0.5, 2.2);
+}
+function soundLaunch(D, cal) { if (!AC) return; const t = AC.currentTime + D / C_SOUND; boom(t, D, 0.05 * cal, Math.max(150, 900 * Math.pow(1000 / D, 1.1)), 0.6); }
+function crackle() {
+  if (!AC) { crackAt.length = 0; return; }
+  while (crackAt.length && crackAt[0] <= simT + 0.05) {
+    const when = crackAt.shift(); const t = AC.currentTime + Math.max(0, when - simT);
+    const src = AC.createBufferSource(); src.buffer = noiseBuf;
+    const hp = AC.createBiquadFilter(); hp.type = 'bandpass'; hp.frequency.value = Math.max(400, 2200 * Math.pow(1000 / DISTS[dIdx], 1.1)); hp.Q.value = 0.8;
+    const g = AC.createGain(); g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.25 * 1000 / DISTS[dIdx], t + 0.002); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.05);
+    src.connect(hp); hp.connect(g); g.connect(AC.destination); src.start(t, Math.random()); src.stop(t + 0.06);
+  }
+}
+
+// ---------------- HUD ----------------
+let hideText = false, showSpec = true, paused = false, specDirty = true;
+function updateHud() {
+  const D = DISTS[dIdx];
+  document.getElementById('cap').textContent =
+    `fireworks over water, seen from ${D >= 1000 ? (D / 1000) + ' km' : D + ' m'} · ` + (longExp ? 'a long exposure, 2.6 s of light on one frame' : 'as the eye sees it') +
+    ` · wind ${WINDS[wIdx]} m/s` + (typeSel >= 0 ? ` · ${TYPES[typeSel]} shells` : ' · mixed shells') + (colSel >= 0 ? ` · ${COLOURS[colSel]}` : '') + (audioOn ? ' · sound on' : '');
+  const b = lastBurst;
+  if (!b) { document.getElementById('l1').textContent = 'waiting for the first shell'; document.getElementById('l2').textContent = `light arrives in ${(D / 299.79).toFixed(1)} µs; the report in ${(D / C_SOUND).toFixed(2)} s`; document.getElementById('l3').textContent = ''; return; }
+  const cn = b.cols.map(c => COLS[c].name).join(' turning ');
+  document.getElementById('l1').textContent =
+    `last: a ${Math.round(b.cal)}-inch ${b.type}, burst at ${Math.round(b.h)} m, radius ~${Math.round(b.R)} m · ${cn} stars leave at ${Math.round(b.v0)} m/s; drag slows them to a ${Math.round(b.vt)} m/s fall`;
+  const c = COLS[b.cols[0]], d = c.dom;
+  document.getElementById('l2').textContent =
+    `${c.who}: ` + (d.comp ? `no single wavelength; complementary to ${Math.round(d.l)} nm` : `dominant wavelength ${Math.round(d.l)} nm, purity ${Math.round(d.purity * 100)}%`) +
+    ` · flash to report ${(D / C_SOUND).toFixed(2)} s`;
+  document.getElementById('l3').textContent = `${TYPE_NOTE[b.type]} · ${c.note}`;
+}
+
+// spectrum panel: the light of the composition in the last burst
+function rgbOfLambda(l) { const c = mv(X2R, cie(l)); const m = Math.max(c[0], c[1], c[2], 1e-6); return c.map(v => Math.round(255 * Math.pow(Math.max(0, v) / m, 1 / 2.2))); }
+const LCOL = LAM.map(rgbOfLambda);
+const LABELS = { red: [[606, 'SrOH'], [636, 'SrCl']], green: [[524, 'BaCl'], [553.5, 'Ba']], blue: [[443, 'CuCl']], yellow: [[589.3, 'Na D']], orange: [[618, 'CaCl'], [554, 'CaOH']],
+  purple: [[443, 'CuCl'], [636, 'SrCl']], white: [[500, 'MgO']], gold: [], silver: [] };
+function drawSpec() {
+  if (!showSpec || hideText) return;
+  const cw = spc.clientWidth, ch = spc.clientHeight, d = window.devicePixelRatio || 1;
+  if (spc.width !== Math.round(cw * d)) { spc.width = Math.round(cw * d); spc.height = Math.round(ch * d); specDirty = true; }
+  if (!specDirty) return; specDirty = false;
+  const c = sctx; c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, cw, ch);
+  const pl = 10, pr = 10, pt = 22, pb = 20, w = cw - pl - pr, h = ch - pt - pb;
+  const X = l => pl + (l - L0) / (L1 - L0) * w;
+  c.fillStyle = 'rgba(232,230,224,0.7)'; c.font = '10px Courier New, monospace';
+  for (const l of [400, 500, 600, 700]) c.fillText(String(l), X(l) - 9, ch - 6);
+  if (!lastBurst) { c.fillText('spectrum of the next burst', pl, 13); return; }
+  const names = lastBurst.cols;
+  names.forEach((nm, k) => {
+    const s = SPEC[nm];
+    if (k === 0) {
+      for (let i = 0; i < NL - 1; i++) { const [r, g, b] = LCOL[i]; c.fillStyle = `rgba(${r},${g},${b},0.9)`; c.fillRect(X(LAM[i]), pt + h * (1 - s[i]), DL / (L1 - L0) * w + 0.5, h * s[i]); }
+    } else {
+      c.strokeStyle = 'rgba(232,230,224,0.75)'; c.lineWidth = 1; c.beginPath();
+      for (let i = 0; i < NL; i++) { const y = pt + h * (1 - s[i]); if (i) c.lineTo(X(LAM[i]), y); else c.moveTo(X(LAM[i]), y); }
+      c.stroke();
+    }
+  });
+  c.fillStyle = 'rgba(232,230,224,0.7)';
+  c.fillText(`spectrum: ${COLS[names[0]].who}`, pl, 13);
+  if (names.length > 1) c.fillText(`line: then ${COLS[names[1]].name}`, cw - pr - 110, 13);
+  c.fillStyle = 'rgba(232,230,224,0.55)';
+  for (const [l, t] of LABELS[names[0]]) { const i = Math.round((l - L0) / DL); c.fillText(t, X(l) - 8, pt + h * (1 - SPEC[names[0]][i]) - 3); }
+}
+
+// ---------------- input ----------------
+cv.addEventListener('pointerdown', e => {
+  const x = e.clientX * dpr, y = H - e.clientY * dpr;
+  if (y <= yH + 10) return;
+  const D = DISTS[dIdx], s = focal() / D;
+  const wx = (x - W / 2) / s, h = (y - yH) / s;
+  launch({ x: wx, h: Math.max(60, h) });
+  nextAuto = Math.max(nextAuto, simT + 2.5);
+});
+let finaleT = -1, finaleN = 0;
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '7') { typeSel = +k - 1; launch(); }
+  else if (k === '0') typeSel = -1;
+  else if (k === 'c') { colSel = colSel + 1 >= COLOURS.length ? -1 : colSel + 1; }
+  else if (k === 'd') { dIdx = (dIdx + 1) % DISTS.length; for (const s of stars) s.px = NaN; for (let i = 0; i < sp.n; i++) sp.px[i] = NaN; for (const s of shells) s.px = NaN; clearAcc(); }
+  else if (k === 'e') { longExp = !longExp; clearAcc(); }
+  else if (k === 'w') wIdx = (wIdx + 1) % WINDS.length;
+  else if (k === 'f') { finaleT = simT; finaleN = 0; }
+  else if (k === 'm') { initAudio(); audioOn = !audioOn; if (AC && AC.state === 'suspended') AC.resume(); }
+  else if (k === 's') { showSpec = !showSpec; spc.style.display = showSpec && !hideText ? 'block' : 'none'; specDirty = true; }
+  else if (k === 'h') { hideText = !hideText; for (const id of ['hud', 'hint']) document.getElementById(id).style.display = hideText ? 'none' : 'block'; spc.style.display = showSpec && !hideText ? 'block' : 'none'; specDirty = true; }
+  else if (k === ' ') { paused = !paused; e.preventDefault(); }
+  else return;
+  updateHud();
+});
+function clearAcc() { gl.bindFramebuffer(gl.FRAMEBUFFER, ACC.f); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT); }
+
+// ---------------- loop ----------------
+let nextAuto = 0.4, prev = performance.now();
+const params = new URLSearchParams(location.search);
+if (params.has('warm')) { // for previews: run the show forward
+  const tW = +params.get('warm') || 6;
+  if (params.has('long')) longExp = true;
+  for (let t = 0; t < tW; t += 1 / 60) { autoShow(); step(1 / 60); }
+}
+function autoShow() {
+  if (finaleT >= 0) {
+    if (simT > finaleT + finaleN * 0.22 && finaleN < 30) { finaleN++; launch({ type: pick(['peony', 'chrysanthemum', 'willow', 'crackle', 'strobe', 'ring']) }); }
+    if (finaleN >= 30) { finaleT = -1; nextAuto = simT + 9; }
+    return;
+  }
+  if (simT >= nextAuto) {
+    launch();
+    if (Math.random() < 0.3) launch();
+    nextAuto = simT + rnd(0.9, 3.2);
+    if (Math.random() < 0.012) { finaleT = simT; finaleN = 0; }
+  }
+}
+updateHud();
+function frame(now) {
+  let dt = Math.min(0.05, (now - prev) / 1000); prev = now;
+  if (params.has('fixed')) dt = 1 / 30;
+  if (paused) dt = 0;
+  if (dt > 0) {
+    autoShow();
+    const nsub = Math.ceil(dt / (1 / 120));
+    for (let i = 0; i < nsub; i++) step(dt / nsub);
+    if (audioOn) crackle();
+  }
+  render(dt);
+  drawSpec();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

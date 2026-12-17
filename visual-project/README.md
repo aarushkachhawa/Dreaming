@@ -24,6 +24,40 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-17** — `2026-12-17-salt-light.html`: a
+  hundred-and-thirty-fourth technique, and the archive's first fireworks.
+  After a candle, light made on purpose by burning: a display over a lake
+  a kilometre away, where every colour is a molecule's own spectrum and
+  nothing is painted. Red is strontium (SrOH at 606 nm, SrCl at 636-674),
+  green barium (BaCl, 507-532), blue copper (CuCl, a ladder of bands at
+  420-460, and the dimmest, because CuCl falls apart in a hot flame),
+  yellow the sodium doublet, orange calcium, purple strontium and copper
+  together (a colour on no spectral line), white magnesium oxide glowing
+  as a 3300 K grey body, gold charcoal sparks as 1900 K black bodies that
+  redden as they cool. Each spectrum is folded through the CIE 1931
+  functions and measured as a colorimeter would: dominant wavelength and
+  excitation purity, or, for purple, the complementary wavelength. Shells
+  leave their mortars at the speed that, against quadratic drag, coasts
+  them to about 33 m per inch of diameter (found by bisection on the same
+  integrator), and burst at the top. Stars leave at tens of metres a
+  second; drag goes as r^2 v^2 and mass as r^3, so a centimetre pellet is
+  down to its terminal fall within a second or two (the burst opens fast,
+  then hangs), and as each star burns smaller it droops. Charcoal sparks
+  are so small they stop almost at once and sink slowly: the willow. Seven
+  shells (peony, chrysanthemum, willow, ring, palm, strobe, crackle),
+  some with a second colour layered inside the first. Each star is drawn
+  as the segment it crossed in one frame, a Gaussian whose energy is
+  spread along its path, into a buffer that fades with the eye's
+  persistence (or holds 2.6 s, as a long exposure). Each burst leaves
+  smoke that drifts on a wind growing with height and is lit, in colour,
+  by the bursts that come after it; the lake mirrors all of it through
+  ripples that stretch every light into a column. The report is heard
+  distance / 343 m/s late (M), lower and duller the further away, with an
+  echo off the ridge. Click to fire a shell to burst at that point, 1-7
+  choose the shell, C the colour, D the distance (500 m, 1 km, 2 km), E eye
+  or long exposure, W wind, F a finale; S spectrum, H hides text, space
+  holds. Open the file directly in a browser (WebGL2).
+
 - **2026-12-16** — `2026-12-16-bright-soot.html`: a
   hundred-and-thirty-third technique, and the archive's first candle
   flame. After a stone cut to keep light, the oldest light kept indoors:
