@@ -1,0 +1,48 @@
+{
+  "id": "20261218-the-monty-hall-problem-why-our-c83819",
+  "date": "2026-12-18T10:10:51.116145",
+  "title": "The Monty Hall Problem: Why Our Intuition About Chance Fails",
+  "question": "Why does switching doors in the Monty Hall problem double your chances of winning, and why do so many brilliant people refuse to believe it?",
+  "summary": "Switching wins two-thirds of the time because the host's constrained choice carries information. The puzzle reveals that evidence can only be understood through the process that produced it, and exposes systematic flaws in human probabilistic intuition.",
+  "content": "\n<h2>The Puzzle</h2>\n<p>You are on a game show facing three doors. Behind one is a car; behind the others, goats. You pick door one. The host, who knows where the car is, opens door three to reveal a goat, then offers you the chance to switch to door two. Should you? Nearly everyone's intuition says it doesn't matter: two doors remain, so the odds must be fifty-fifty. The correct answer is that switching wins two-thirds of the time. When Marilyn vos Savant published this answer in 1990, she received thousands of letters insisting she was wrong, including many from people with doctorates in mathematics.</p>\n\n<h2>Why Switching Wins</h2>\n<p>The cleanest argument ignores the opened door entirely. Your first pick is right one time in three. If you always stay, you win exactly when that first pick was right: one-third. If you always switch, you win exactly when your first pick was wrong, because the host has removed the only other goat, leaving the car as the door you switch to: two-thirds. The host's action is not random. He is forced to avoid both your door and the car, so his choice carries information about where the car is, and that information flows entirely to the remaining unopened door. Scale it up to a hundred doors, with the host opening ninety-eight goats, and the logic becomes almost obvious.</p>\n\n<h2>The Host's Mind Matters</h2>\n<p>Much of the controversy comes from ambiguity in the setup. If the host opened a door at random and merely happened to reveal a goat, switching and staying really would be equally good. If the host only offers a switch when you have chosen the car, switching always loses. The probabilities depend not just on what you see but on the rule that generated what you see. This is the deep lesson: evidence must be interpreted in light of the process that produced it. The same observation, a goat behind door three, means different things under different protocols.</p>\n\n<h2>Why Our Intuition Fails</h2>\n<p>Psychologists have studied why the problem is so stubborn. People tend to treat the remaining options as equally likely by default, a tendency sometimes called the equiprobability bias. They also fixate on the situation as it looks now rather than the history that created it. And there is an emotional asymmetry: losing after switching away from the car feels worse than losing after staying, so people anchor to their first choice. Interestingly, pigeons trained on repeated versions of the game learn to switch more reliably than human subjects, perhaps because they simply follow the payoffs rather than reasoning about them.</p>\n\n<h2>Beyond the Game Show</h2>\n<p>Monty Hall is a miniature of Bayesian reasoning, the practice of updating beliefs in proportion to how much more likely the evidence is under one hypothesis than another. The same structure appears in medical testing, where a positive result must be weighed against how rare the disease is; in courtrooms, where the way evidence was gathered changes what it proves; and in science, where selective reporting of results can mislead in exactly the way a biased host would. Learning to ask \"how did this information come to me?\" is one of the most practical habits probability can teach.</p>\n",
+  "tags": [
+    "mathematics",
+    "probability",
+    "psychology",
+    "Bayesian reasoning",
+    "paradoxes",
+    "decision making"
+  ],
+  "perspectives": [
+    {
+      "title": "Probability Theory Perspective",
+      "description": "Conditioning on the host's action, not merely on the visible outcome, shows the unopened door absorbs the full two-thirds probability that the first pick was wrong."
+    },
+    {
+      "title": "Bayesian Epistemology Perspective",
+      "description": "The problem illustrates that likelihoods depend on the data-generating process; the same observation supports different conclusions under different host protocols."
+    },
+    {
+      "title": "Cognitive Psychology Perspective",
+      "description": "The equiprobability bias, anchoring to an initial choice, and anticipated regret jointly explain why the counterintuitive answer is resisted even by experts."
+    },
+    {
+      "title": "Comparative Cognition Perspective",
+      "description": "Pigeons learn the optimal switching strategy through repeated trials more readily than humans, suggesting explicit reasoning can sometimes obstruct learning from experience."
+    }
+  ],
+  "connections": [
+    "Bayes' theorem and base-rate neglect",
+    "The Three Prisoners problem",
+    "The Bertrand box paradox",
+    "Selection bias and publication bias in science",
+    "Prosecutor's fallacy in legal reasoning",
+    "Kahneman and Tversky's heuristics and biases"
+  ],
+  "openQuestions": [
+    "Why does the Monty Hall problem remain counterintuitive even after people accept the proof?",
+    "Can intuition for conditional probability be trained, or only overridden by calculation?",
+    "How should we reason when we don't know the rule that generated the evidence we see?",
+    "What does the pigeon result say about the relationship between explicit reasoning and learning?"
+  ]
+}
