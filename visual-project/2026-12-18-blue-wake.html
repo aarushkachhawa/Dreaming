@@ -1,0 +1,628 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Blue Wake</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:none; }
+  canvas#spec { position:fixed; right:16px; bottom:40px; width:340px; height:150px; pointer-events:none;
+    border:1px solid rgba(232,230,224,0.10); background:rgba(0,0,0,0.5); }
+  canvas#trace { position:fixed; right:16px; top:14px; width:340px; height:96px; pointer-events:none;
+    border:1px solid rgba(232,230,224,0.10); background:rgba(0,0,0,0.5); }
+  #hud { position:fixed; top:14px; left:16px; color:#e8e6e0; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.85);
+    pointer-events:none; user-select:none; max-width:min(640px, calc(100% - 390px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #cap { opacity:.7; }
+  #l3, #l4 { opacity:.8; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#e8e6e0; opacity:.6; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#e8e6e0;
+    font-family:'Courier New', monospace; font-size:13px; padding:24px; text-align:center; }
+  @media (max-width:900px){ #hud{ max-width:calc(100% - 32px); } canvas#trace{ display:none !important; } }
+  @media (max-width:640px){ #hud{ font-size:10px; line-height:1.4; } #l2, #l3, #l2+br, #l3+br{ display:none; } #hint{ font-size:10px; } canvas#spec{ width:min(280px, calc(100% - 32px)); height:120px; bottom:64px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<canvas id="spec"></canvas>
+<canvas id="trace"></canvas>
+<div id="hud"><b>Blue Wake</b><br><span id="cap"></span><br><span id="l1"></span><br><span id="l2"></span><br><span id="l3"></span><br><span id="l4"></span></div>
+<div id="hint">click &mdash; pulse&nbsp;&nbsp;|&nbsp;&nbsp;drag &mdash; touch the water&nbsp;&nbsp;|&nbsp;&nbsp;1-5 &mdash; scram / 50 W / 10 kW / 250 kW / 1 MW&nbsp;&nbsp;|&nbsp;&nbsp;R &mdash; pulse size&nbsp;&nbsp;|&nbsp;&nbsp;T &mdash; time&nbsp;&nbsp;|&nbsp;&nbsp;L &mdash; hall lights&nbsp;&nbsp;|&nbsp;&nbsp;D &mdash; depth&nbsp;&nbsp;|&nbsp;&nbsp;E &mdash; eye / fixed exposure&nbsp;&nbsp;|&nbsp;&nbsp;wheel &mdash; zoom&nbsp;&nbsp;|&nbsp;&nbsp;S &mdash; spectrum&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; hold</div>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+// Blue wake. Light in water is slow: c/1.333, about 225,000 km/s. An electron with more than
+// 0.262 MeV of kinetic energy is faster than that, and a charged particle outrunning the light it
+// disturbs leaves a wake, the way a boat outrunning its own waves leaves a V: a cone of light at
+// cos(theta) = 1/(beta n), 41 degrees for the fastest (Cherenkov, 1934; Frank and Tamm, 1937).
+//
+// Here that wake is seen the way people have always seen it: from the edge of a research reactor's
+// pool, looking down through six metres of water at a TRIGA core. The fission gammas Compton-
+// scatter electrons out of the water around the fuel; most are above threshold for a millimetre or
+// two. Frank and Tamm give the light per unit path, dN/dx dlambda = (2 pi alpha / lambda^2)
+// (1 - 1/(beta^2 n^2)): photon number goes as 1/lambda^2, energy as 1/lambda^3, so the wake is
+// weighted to the violet and ultraviolet. That spectrum, averaged over electrons slowing from a
+// gamma-made distribution (n(lambda) for water, a stopping power of about 2 MeV/cm), is passed
+// through the pure-water absorption spectrum (Pope and Fry, 1997) for the path up to the eye,
+// folded through the CIE 1931 matching functions, and reported as a colorimeter would: the blue
+// is not a pigment, and not the water; it is 1/lambda^3, with the red taken by the water.
+//
+// The reactor is point kinetics with six groups of delayed neutrons (U-235, beta_eff 0.0073,
+// prompt generation time 40 us) and the prompt negative temperature coefficient of uranium-
+// zirconium hydride fuel. Steady power is held by a servo that drives the rods for a period of
+// a few seconds; a pulse fires the transient rod out with a few dollars of reactivity, so the
+// core is prompt critical: power rises on a period of milliseconds to a gigawatt or more until the
+// heated fuel takes the reactivity back (Fuchs-Hansen: peak = C (rho - beta)^2 / 2 alpha Lambda,
+// width ~ 3.5 Lambda / (rho - beta)), and the rods drop. The light is the gamma field: prompt with
+// the fissions, plus fission products that keep glowing for minutes after the scram.
+//
+// Rendering: a ray from the eye meets the rippled surface, reflects the hall and refracts into the
+// water, then meets the guide tubes, the core's top grid (91 hexagonal positions, triflute end
+// fittings, water between them glowing), the graphite reflector, the floor, the tank wall. Lamp
+// light reaching a depth is attenuated twice and focused into caustics by the curvature of the
+// surface; the Cherenkov light is integrated through the water above the core and scattered into
+// a halo. An eye adapts to all of it, slowly to the dark and quickly, but not quickly enough, to
+// the flash.
+
+const cv = document.getElementById('c');
+const spc = document.getElementById('spec'), sctx = spc.getContext('2d');
+const trc = document.getElementById('trace'), tctx = trc.getContext('2d');
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false });
+if (!gl) { const e = document.getElementById('err'); e.style.display = 'flex'; e.textContent = 'This piece needs WebGL2.'; return; }
+
+// ---------------- colour science ----------------
+// CIE 1931 2-degree matching functions, multi-lobe fit of Wyman, Sloan & Shirley (2013)
+function gs(x, mu, s1, s2) { const t = (x - mu) / (x < mu ? s1 : s2); return Math.exp(-0.5 * t * t); }
+function cie(l) {
+  return [
+    1.056 * gs(l, 599.8, 37.9, 31.0) + 0.362 * gs(l, 442.0, 16.0, 26.7) - 0.065 * gs(l, 501.1, 20.4, 26.2),
+    0.821 * gs(l, 568.8, 46.9, 40.5) + 0.286 * gs(l, 530.9, 16.3, 31.1),
+    1.217 * gs(l, 437.0, 11.8, 36.0) + 0.681 * gs(l, 459.0, 26.0, 13.8)];
+}
+const X2R = [[3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570]];
+function mv(a, v) { return [0, 1, 2].map(i => a[i][0] * v[0] + a[i][1] * v[1] + a[i][2] * v[2]); }
+const S0L = 280, S1L = 720, DL = 2, NS = (S1L - S0L) / DL + 1; // spectrum grid incl. near UV
+const LAM = [], CMF = [];
+for (let i = 0; i < NS; i++) { const l = S0L + i * DL; LAM.push(l); CMF.push(l >= 380 ? cie(l) : [0, 0, 0]); }
+function integXYZ(f) { const s = [0, 0, 0]; for (let i = 0; i < NS; i++) { const v = f(LAM[i], i) * DL; s[0] += v * CMF[i][0]; s[1] += v * CMF[i][1]; s[2] += v * CMF[i][2]; } return s; }
+const WHITE = [0.3127, 0.3290];
+const LOCUS = []; for (let l = 420; l <= 700; l += 0.5) { const c = cie(l), s = c[0] + c[1] + c[2]; LOCUS.push([l, c[0] / s, c[1] / s]); }
+function dominant(X) {
+  const s = X[0] + X[1] + X[2], x = X[0] / s, y = X[1] / s;
+  const a = Math.atan2(y - WHITE[1], x - WHITE[0]);
+  let best = null, bd = 1e9;
+  for (const p of LOCUS) { const b = Math.atan2(p[2] - WHITE[1], p[1] - WHITE[0]); let d = Math.abs(b - a); if (d > Math.PI) d = 2 * Math.PI - d; if (d < bd) { bd = d; best = p; } }
+  const dc = Math.hypot(x - WHITE[0], y - WHITE[1]), dl = Math.hypot(best[1] - WHITE[0], best[2] - WHITE[1]);
+  return { l: best[0], purity: Math.min(1, dc / dl), x, y };
+}
+
+// ---------------- water ----------------
+// refractive index (Cauchy fit, 20 C) and absorption of pure water, 1/m
+// (Pope & Fry 1997 for 380-720 nm; Quickenden & Irvin / Smith & Baker below)
+function nW(l) { return 1.3240 + 3046 / (l * l); }
+const ABS = [[280, 0.075], [300, 0.046], [320, 0.026], [340, 0.016], [360, 0.011], [380, 0.0114], [400, 0.0066],
+  [420, 0.0045], [440, 0.0064], [460, 0.0092], [480, 0.0145], [500, 0.0257], [520, 0.0477], [540, 0.0507],
+  [560, 0.0708], [580, 0.1080], [600, 0.2224], [620, 0.2755], [640, 0.3170], [660, 0.4100], [680, 0.4650],
+  [700, 0.6500], [720, 1.169]];
+function aW(l) { for (let i = 1; i < ABS.length; i++) if (l <= ABS[i][0]) { const [l0, a0] = ABS[i - 1], [l1, a1] = ABS[i]; return a0 + (a1 - a0) * (l - l0) / (l1 - l0); } return ABS[ABS.length - 1][1]; }
+const AW = LAM.map(aW);
+
+// ---------------- Cherenkov ----------------
+const ME = 0.51100, ALPHA_FS = 1 / 137.036;
+function betaOf(T) { const g = 1 + T / ME; return Math.sqrt(1 - 1 / (g * g)); }
+function stopping(T) { return 1.85 + 0.12 / T; } // MeV/cm in water, CSDA-ish
+function tThresh(n) { const g = 1 / Math.sqrt(1 - 1 / (n * n)); return ME * (g - 1); }
+// photons per nm emitted by one electron born at T0 as it slows to rest (cm units for lambda)
+function yieldPerNm(T0, l) {
+  const n = nW(l), Tt = tThresh(n); if (T0 <= Tt) return 0;
+  const N = 60, h = (T0 - Tt) / N; let s = 0;
+  for (let k = 0; k < N; k++) { const T = Tt + (k + 0.5) * h, b = betaOf(T); s += Math.max(0, 1 - 1 / (b * b * n * n)) / stopping(T) * h; }
+  const lc = l * 1e-7; return 2 * Math.PI * ALPHA_FS / (lc * lc) * s * 1e-7; // per cm-of-lambda -> per nm
+}
+// the Compton electrons of a fission-gamma field: born roughly exponentially, mean ~0.9 MeV
+const T0S = [], W0S = []; for (let k = 0; k < 40; k++) { const T = 0.1 + k * 0.15; T0S.push(T); W0S.push(Math.exp(-T / 0.9)); }
+const wsum = W0S.reduce((a, b) => a + b, 0);
+const EMIT_N = LAM.map(l => { let s = 0; for (let k = 0; k < T0S.length; k++) s += W0S[k] * yieldPerNm(T0S[k], l); return s / wsum; }); // photons/nm per electron
+const EMIT_E = EMIT_N.map((v, i) => v * 1239.84 / LAM[i]);  // energy (eV/nm) per electron
+const ONE_MEV = (() => { let s = 0; for (let l = 400; l <= 700; l += 2) s += yieldPerNm(1.0, l) * 2; return s; })();
+const PER_MM_1MEV = (() => { let s = 0; const b = betaOf(1.0); for (let l = 400; l <= 700; l += 2) { const n = nW(l), lc = l * 1e-7; s += 2 * Math.PI * ALPHA_FS / (lc * lc) * Math.max(0, 1 - 1 / (b * b * n * n)) * 2e-7; } return s / 10; })();
+const VIS_PER_E = (() => { let s = 0; for (let i = 0; i < NS; i++) if (LAM[i] >= 400 && LAM[i] <= 700) s += EMIT_N[i] * DL; return s; })();
+const TTH = tThresh(nW(500)), CONE = Math.acos(1 / nW(500)) * 180 / Math.PI;
+
+function toRGBnorm(X) { let c = mv(X2R, X).map(v => Math.max(0, v)); const Y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; return c.map(v => v / Math.max(Y, 1e-9)); }
+const EMIT_Y = integXYZ((l, i) => EMIT_E[i])[1];
+function cherAt(L) { // colour and relative luminance after L metres of water
+  const X = integXYZ((l, i) => EMIT_E[i] * Math.exp(-AW[i] * L));
+  return { X, rgb: toRGBnorm(X), Y: X[1] / EMIT_Y, dom: dominant(X) };
+}
+// effective attenuation for broadband lamp light, per linear-sRGB channel
+function chanK() {
+  const T = [0, 0, 0], N = [0, 0, 0];
+  for (let i = 0; i < NS; i++) { const r = mv(X2R, CMF[i]).map(v => Math.max(0, v)); for (let c = 0; c < 3; c++) { T[c] += r[c] * Math.exp(-AW[i]); N[c] += r[c]; } }
+  return T.map((v, c) => -Math.log(v / N[c]));
+}
+const KRGB = chanK();
+
+// ---------------- the reactor ----------------
+const BRAW = [0.000215, 0.001424, 0.001274, 0.002568, 0.000748, 0.000273];
+const BETA = 0.0073, BI = BRAW.map(b => b * BETA / BRAW.reduce((a, c) => a + c, 0));
+const LI = [0.0124, 0.0305, 0.111, 0.301, 1.14, 3.01];
+const GEN = 4.0e-5;          // prompt neutron generation time, s
+const ALPHA_T = 5.0e-5;      // prompt negative temperature coefficient, dk/k per K
+const HEATC = 1.1e5;         // core heat capacity, J/K
+const TAU_C = 12;            // fuel-to-pool cooling time, s
+const QSRC = 45;             // neutron source, in watts per second
+const DOL = v => v / BETA;
+function rhoForPeriod(T) { let s = GEN / T; for (let i = 0; i < 6; i++) s += BI[i] / (1 + LI[i] * T); return s; }
+const RHO_UP = rhoForPeriod(5.0);
+// fission-product gammas: fractions of power and their times
+const GA = [0.025, 0.015, 0.012], GT = [2.0, 40, 600];
+const ST = new Float64Array(8); // n, C1..C6, T
+let gam = [0, 0, 0];
+let scramFrom = 0, scramT = 0;
+let rhoExt = 0, target = 250e3, mode = 'steady', pulse = null, lastPulse = null, simT = 0;
+const PULSES = [1.5, 2.0, 2.5]; let pIdx = 1;
+setEquilibrium(250e3, 250e3 * TAU_C / HEATC);
+function setEquilibrium(P, T) { ST[0] = P; for (let i = 0; i < 6; i++) ST[1 + i] = BI[i] * P / (GEN * LI[i]); ST[7] = T; for (let j = 0; j < 3; j++) gam[j] = Math.max(gam[j], GA[j] * P); rhoExt = ALPHA_T * T; }
+const K1 = new Float64Array(8), K2 = new Float64Array(8), K3 = new Float64Array(8), K4 = new Float64Array(8), TMP = new Float64Array(8);
+function deriv(s, out) {
+  const rho = rhoExt - ALPHA_T * s[7];
+  let d = (rho - BETA) / GEN * s[0] + QSRC;
+  for (let i = 0; i < 6; i++) { d += LI[i] * s[1 + i]; out[1 + i] = BI[i] / GEN * s[0] - LI[i] * s[1 + i]; }
+  out[0] = d; out[7] = s[0] / HEATC - s[7] / TAU_C;
+}
+function rk4(h) {
+  deriv(ST, K1); for (let i = 0; i < 8; i++) TMP[i] = ST[i] + 0.5 * h * K1[i];
+  deriv(TMP, K2); for (let i = 0; i < 8; i++) TMP[i] = ST[i] + 0.5 * h * K2[i];
+  deriv(TMP, K3); for (let i = 0; i < 8; i++) TMP[i] = ST[i] + h * K3[i];
+  deriv(TMP, K4); for (let i = 0; i < 8; i++) ST[i] += h / 6 * (K1[i] + 2 * K2[i] + 2 * K3[i] + K4[i]);
+  if (ST[0] < 0) ST[0] = 0;
+}
+let periodS = Infinity, lnPprev = Math.log(250e3);
+let trace = []; // [t, P] for the trace panel
+function control(dt) {
+  const rhoFb = ALPHA_T * ST[7];
+  if (mode === 'pulse') {
+    const tp = simT - pulse.t0;
+    if (tp < 0.08) rhoExt = pulse.base + pulse.rho * tp / 0.08;         // transient rod leaving
+    else if (tp < 1.5) rhoExt = pulse.base + pulse.rho;
+    else { mode = 'scram'; scramFrom = rhoExt; scramT = simT; target = 0; }
+  } else if (mode === 'scram') {
+    const u = Math.min(1, (simT - scramT) / 0.6);                        // rods falling
+    rhoExt = scramFrom + (-5 * BETA - scramFrom) * (u * u);
+  } else if (mode === 'steady') {
+    const e = Math.log(target / Math.max(ST[0], 1e-3));
+    const want = e > 0 ? RHO_UP * Math.tanh(e / 1.2) : -0.6 * BETA * Math.tanh(-e / 0.5);
+    const need = want + rhoFb, rate = 0.25 * BETA * dt;                 // rods move at 25 cents/s
+    rhoExt += Math.max(-rate, Math.min(rate, need - rhoExt));
+  }
+}
+function stepReactor(dtSim) {
+  let left = dtSim, guard = 0;
+  while (left > 1e-12 && guard++ < 20000) {
+    const rho = rhoExt - ALPHA_T * ST[7];
+    let h = Math.min(left, 0.25 * GEN / Math.max(Math.abs(rho - BETA), 2e-4), 2e-3);
+    control(h);
+    rk4(h);
+    for (let j = 0; j < 3; j++) gam[j] += (GA[j] * ST[0] - gam[j]) * (1 - Math.exp(-h / GT[j]));
+    if (pulse && mode !== 'steady' && simT - pulse.t0 < 1.5) {
+      pulse.E += ST[0] * h;
+      if (ST[0] > pulse.peak) { pulse.peak = ST[0]; pulse.tPeak = simT; }
+      pulse.samples.push([simT, ST[0]]);
+    }
+    simT += h; left -= h;
+  }
+  const lp = Math.log(Math.max(ST[0], 1e-6)), dl = (lp - lnPprev) / Math.max(dtSim, 1e-9);
+  periodS = Math.abs(dl) < 1e-3 ? Infinity : 1 / dl; lnPprev = lp;
+  if (pulse && !pulse.done && simT - pulse.t0 > 1.5) finishPulse();
+}
+function finishPulse() {
+  const p = pulse, half = p.peak / 2; let a = null, b = null;
+  for (const [t, P] of p.samples) { if (a === null && P >= half) a = t; if (P >= half) b = t; }
+  p.fwhm = (a !== null && b !== null) ? b - a : 0; p.samples = null; p.done = true; lastPulse = p;
+}
+function cherPower() { return ST[0] * (1 - GA[0] - GA[1] - GA[2]) + gam[0] + gam[1] + gam[2]; }
+function firePulse() {
+  if (mode === 'pulse') return;
+  if (ST[0] < 50) setEquilibrium(50, ST[7]);  // brought critical at 50 W first (time skipped)
+  const crit = ALPHA_T * ST[7];
+  const rho = PULSES[pIdx] * BETA;
+  pulse = { t0: simT, base: crit, rho, peak: ST[0], tPeak: simT, E: 0, samples: [], done: false, dollars: PULSES[pIdx], fromP: ST[0],
+    fhPeak: HEATC * (rho - BETA) ** 2 / (2 * ALPHA_T * GEN), fhE: 2 * HEATC * (rho - BETA) / ALPHA_T, fhW: 3.52 * GEN / (rho - BETA) };
+  mode = 'pulse';
+}
+
+// ---------------- view state ----------------
+const DEPTHS = [{ D: 3.0, name:'3 m of water' }, { D: 6.4, name:'6.4 m of water' }, { D: 12.0, name:'12 m of water' }];
+let dIdx = 1, lights = 1; const LIGHTS = [{ v: 1.0, name:'hall lights on' }, { v: 0.18, name:'hall lights low' }, { v: 0.0, name:'hall lights off' }];
+const TIMES = [{ s: 1, name:'real time' }, { s: 1 / 25, name:'slowed 25x' }, { s: 1 / 100, name:'slowed 100x' }, { s: 20, name:'20x faster' }];
+let tIdx = 0, eyeMode = true, showSpec = innerWidth > 640, hideText = false, paused = false, view = 0.85;
+let adapt = 0.08, cherInfo = cherAt(DEPTHS[dIdx].D - 0.7);
+const NORM5 = cherAt(5.7).Y;
+let vt = 0, plumeHeat = 250e3 * TAU_C / HEATC; // visual time; heat reaching the surface
+const ripples = []; // x, y, t0, amp
+const MAXR = 24;
+
+// ---------------- GL ----------------
+const VS = `#version 300 es
+in vec2 p; void main(){ gl_Position = vec4(p, 0.0, 1.0); }`;
+const FS = `#version 300 es
+precision highp float;
+out vec4 o;
+uniform vec2 uRes; uniform float uT, uView, uD, uGlow, uExp, uLamp, uPx, uPlume;
+uniform vec3 uCher, uK;
+uniform vec4 uRip[${MAXR}];
+const float H = 3.0, NW = 1.333, RP = 1.05, PITCH = 0.0437, RROD = 0.0188;
+float zTop;
+// tubes: x, y, radius, z bottom (all rise to +0.25 above the water)
+const int NT = 7;
+const vec4 TUBES[7] = vec4[7](
+  vec4(0.0, 0.0, 0.019, 0.0),
+  vec4(0.0874, 0.0, 0.017, 0.0), vec4(-0.0437, 0.0757, 0.017, 0.0), vec4(-0.0437, -0.0757, 0.017, 0.0),
+  vec4(0.0656, 0.0378, 0.017, 0.0),
+  vec4(0.39, 0.12, 0.022, 0.0), vec4(-0.33, -0.27, 0.026, 0.0));
+float hash(vec2 p){ return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
+float vnoise(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0-2.0*f);
+  return mix(mix(hash(i), hash(i+vec2(1,0)), f.x), mix(hash(i+vec2(0,1)), hash(i+vec2(1,1)), f.x), f.y); }
+float hgt(vec2 p){
+  float h = 0.00018 * (sin(dot(p, vec2(9.0, 4.0)) - 1.3*uT) + sin(dot(p, vec2(-5.0, 11.0)) - 1.7*uT)
+          + 0.7*sin(dot(p, vec2(17.0, -13.0)) - 2.6*uT) + 0.5*sin(dot(p, vec2(-23.0, -7.0)) - 3.1*uT))
+        + 0.00005 * (sin(dot(p, vec2(41.0, 23.0)) - 4.1*uT) + sin(dot(p, vec2(-29.0, 47.0)) - 4.4*uT)
+          + sin(dot(p, vec2(53.0, -31.0)) - 4.9*uT + 1.7) + 0.8*sin(dot(p, vec2(-61.0, -44.0)) - 5.6*uT + 0.4)
+          + 0.7*sin(dot(p, vec2(12.0, -67.0)) - 5.2*uT + 2.9) + 0.6*sin(dot(p, vec2(71.0, 8.0)) - 6.1*uT + 5.1))
+        + 0.00012 * (vnoise(p*7.0 + vec2(0.21*uT, 0.13*uT)) + vnoise(p*7.0*mat2(0.6,0.8,-0.8,0.6) - vec2(0.17*uT, 0.24*uT)) - 1.0);
+  for (int i = 0; i < ${MAXR}; i++) {
+    vec4 r = uRip[i]; float dt = uT - r.z; if (r.w == 0.0 || dt < 0.0 || dt > 9.0) continue;
+    float d = length(p - r.xy), front = 0.23 * dt, w = 0.02 + 0.05 * dt;
+    float x = d - front;
+    h += r.w * exp(-x*x/(2.0*w*w)) * cos(180.0*(d - 0.30*dt)) * exp(-0.45*dt) / sqrt(1.0 + d/0.04);
+  }
+  float pl = uPlume * exp(-dot(p,p)/0.12);
+  if (pl > 1e-5) h += pl * 0.0012 * (vnoise(p*9.0 + vec2(0.3*uT, -0.5*uT)) + 0.5*vnoise(p*21.0 - vec2(0.7*uT, 0.2*uT)) - 0.75);
+  return h;
+}
+float S(float r){ return 1.0 / (1.0 + pow(r/0.22, 4.0)); } // radial power shape
+vec3 waterT(float L){ return exp(-uK * L); }
+vec3 lampCol(){ return vec3(1.0, 0.93, 0.82); }
+vec3 ceiling(vec3 d){
+  if (d.z <= 0.0) return vec3(0.0);
+  float t = (6.0) / d.z; vec2 q = d.xy * t;
+  vec3 c = vec3(0.010, 0.011, 0.013) * (0.4 + 0.6*uLamp);
+  vec2 L[4] = vec2[4](vec2(1.6, 1.1), vec2(-1.6, 1.1), vec2(1.6, -1.1), vec2(-1.6, -1.1));
+  for (int i = 0; i < 4; i++) { vec2 e = q - L[i]; c += lampCol() * uLamp * (30.0 * exp(-dot(e,e)/0.02) + 0.15*exp(-dot(e,e)/1.5)); }
+  c += uCher * uGlow * 0.004;
+  return c;
+}
+float caustic(vec2 p, float depth){
+  float e = 0.004;
+  float lap = (hgt(p+vec2(e,0.0)) + hgt(p-vec2(e,0.0)) + hgt(p+vec2(0.0,e)) + hgt(p-vec2(0.0,e)) - 4.0*hgt(p)) / (e*e);
+  float m = depth * 0.25 * lap * 0.8;
+  float c = 1.0 / max(0.28, abs(1.0 + m));
+  return mix(1.0, min(c, 3.2), 0.75 / (1.0 + depth*0.08));
+}
+// emission density of Cherenkov light above the core
+float emit(vec3 q){ float dz = q.z - zTop; if (dz < 0.0) return 0.0; return S(length(q.xy)) * exp(-dz/0.085) * 2.2; }
+vec3 glowLight(vec3 p){ vec3 c = vec3(0.0, 0.0, zTop + 0.06); vec3 d = p - c; return uCher * uGlow * 0.28 / (1.0 + dot(d,d)/0.05); }
+// hexagon lattice
+vec2 hexRound(vec2 ax){ vec3 c = vec3(ax.x, ax.y, -ax.x-ax.y); vec3 r = floor(c + 0.5); vec3 d = abs(r - c);
+  if (d.x > d.y && d.x > d.z) r.x = -r.y - r.z; else if (d.y > d.z) r.y = -r.x - r.z; return r.xy; }
+float hexDist(vec2 a){ return (abs(a.x) + abs(a.y) + abs(a.x + a.y)) * 0.5; }
+bool hitTube(vec3 o, vec3 d, float zlo, float zhi, out float tt, out vec3 nn, out int id){
+  tt = 1e9; id = -1; bool hit = false;
+  for (int i = 0; i < NT; i++) {
+    vec4 tb = TUBES[i]; vec2 oc = o.xy - tb.xy; float a = dot(d.xy, d.xy);
+    float b = dot(oc, d.xy), c = dot(oc, oc) - tb.z*tb.z, disc = b*b - a*c;
+    if (disc < 0.0 || a < 1e-9) continue;
+    float t = (-b - sqrt(disc)) / a; if (t <= 0.0) continue;
+    float z = o.z + d.z*t; float zb = (i < 5) ? zTop : zTop - 0.35;
+    if (z < max(zb, zlo) || z > zhi) continue;
+    if (t < tt) { tt = t; nn = vec3(normalize(oc + d.xy*t), 0.0); id = i; hit = true; }
+  }
+  return hit;
+}
+vec3 tubeShade(vec3 p, vec3 n, int id){
+  vec3 L = normalize(vec3(0.3, 0.2, 1.0));
+  float alb = 0.45;
+  float dif = 0.25 + 0.75 * max(0.0, dot(n, L));
+  float depth = max(0.0, -p.z);
+  vec3 lamp = lampCol() * uLamp * dif * 0.55 * waterT(depth);
+  vec3 g = glowLight(p) * (0.5 + 0.5 * max(0.0, -dot(n.xy, normalize(p.xy + 1e-4))));
+  return alb * (lamp + g);
+}
+void main(){
+  zTop = -uD + 0.70;
+  vec2 q = (gl_FragCoord.xy - 0.5*uRes) / min(uRes.x, uRes.y) * 2.0;
+  float tanHalf = uView / (H + uD / NW);
+  vec3 E = vec3(0.0, 0.0, H);
+  vec3 d = normalize(vec3(q * tanHalf, -1.0));
+  vec3 col;
+  // above the water: tube tops
+  float tt; vec3 nn; int id;
+  float tTop = (0.25 - H) / d.z; vec3 pTop = E + d * tTop;
+  bool cap = false;
+  for (int i = 0; i < NT; i++) { vec4 tb = TUBES[i]; float r = length(pTop.xy - tb.xy); if (r < tb.z) { cap = true;
+      col = r < tb.z * 0.78 ? vec3(0.004) + glowLight(vec3(tb.xy, zTop)) * 0.08 : lampCol() * uLamp * 0.35 + vec3(0.01); } }
+  if (!cap && hitTube(E, d, 0.0, 0.25, tt, nn, id)) { cap = true; vec3 p = E + d*tt;
+    col = 0.5 * (lampCol() * uLamp * (0.25 + 0.75*max(0.0, dot(nn, normalize(vec3(0.3,0.2,1.0))))) + glowLight(p) * 0.3); }
+  if (!cap) {
+    float t0 = -H / d.z; vec3 p0 = E + d * t0;
+    if (length(p0.xy) > RP) {
+      // the pool deck
+      float rr = length(p0.xy);
+      col = vec3(0.10, 0.10, 0.095) * uLamp * (0.85 + 0.15*vnoise(p0.xy*40.0)) * smoothstep(RP, RP + 0.03, rr) + vec3(0.003);
+      col += uCher * uGlow * 0.003;
+    } else {
+      float e = 0.0015;
+      float h0 = hgt(p0.xy);
+      vec2 g = vec2(hgt(p0.xy + vec2(e, 0.0)) - h0, hgt(p0.xy + vec2(0.0, e)) - h0) / e;
+      vec3 n = normalize(vec3(-g, 1.0));
+      float ci = max(0.0, dot(-d, n));
+      float F = 0.02 + 0.98 * pow(1.0 - ci, 5.0);
+      vec3 refl = ceiling(reflect(d, n));
+      vec3 t = refract(d, n, 1.0 / NW);
+      // trace in water
+      float tHit = 1e9; int mat = 0; vec3 hn = vec3(0.0, 0.0, 1.0); int tid = -1;
+      if (hitTube(p0, t, -100.0, 0.0, tt, nn, id)) { tHit = tt; mat = 1; hn = nn; tid = id; }
+      float tc = (zTop - p0.z) / t.z; vec3 pc = p0 + t * tc;
+      if (tc < tHit && length(pc.xy) < 0.5) { tHit = tc; mat = 2; }
+      float tf = (-uD - p0.z) / t.z; if (tf < tHit) { tHit = tf; mat = 3; }
+      { // tank wall
+        float a = dot(t.xy, t.xy), b = dot(p0.xy, t.xy), c = dot(p0.xy, p0.xy) - RP*RP;
+        float tw = (-b + sqrt(max(0.0, b*b - a*c))) / max(a, 1e-9);
+        if (tw > 0.0 && tw < tHit) { tHit = tw; mat = 4; }
+      }
+      vec3 p = p0 + t * tHit; float L = tHit; float depth = -p.z;
+      vec3 lampAt = lampCol() * uLamp * waterT(depth);
+      vec3 sc;
+      float w = uPx;
+      if (mat == 1) sc = tubeShade(p, hn, tid);
+      else if (mat == 2) {
+        // the top of the core
+        vec2 ax = vec2(p.x / PITCH - p.y / (PITCH*1.7320508), p.y / (PITCH*0.8660254));
+        vec2 hr = hexRound(ax); float ring = hexDist(hr);
+        vec2 cen = vec2(PITCH * (hr.x + 0.5*hr.y), PITCH * 0.8660254 * hr.y);
+        vec2 l = p.xy - cen; float lr = length(l);
+        float r = length(p.xy);
+        float ch = S(r) * 3.4; // looking down a water channel full of light
+        vec3 glowCh = uCher * uGlow * ch;
+        float caus = caustic(p.xy, depth);
+        if (ring <= 5.0) {
+          bool ctrl = (hr == vec2(2.0, 0.0) || hr == vec2(-2.0, 2.0) || hr == vec2(0.0, -2.0) || hr == vec2(1.0, 1.0) || hr == vec2(0.0));
+          float graph = (ring == 5.0 && hash(hr + 3.1) < 0.28) ? 1.0 : 0.0;
+          if (graph > 0.5) glowCh *= 0.55;
+          float th = atan(l.y, l.x);
+          float tri = 0.0112 + 0.0048 * cos(3.0 * th + 1.5708);
+          float inRod = 1.0 - smoothstep(RROD - w, RROD + w, lr);
+          float inTri = 1.0 - smoothstep(tri - w, tri + w, lr);
+          vec3 capC = (graph > 0.5 ? 0.16 : 0.24) * (lampAt * caus + glowLight(p) * 0.6) + glowCh * 0.22 * smoothstep(RROD*0.55, RROD, lr);
+          vec3 fitC = 0.52 * (lampAt * caus * (0.7 + 0.3*cos(th*3.0)) + glowLight(p) * 0.9);
+          if (ctrl) { fitC = capC * 0.4; capC *= 0.6; }
+          vec3 rodC = mix(capC, fitC, ctrl ? 0.0 : inTri);
+          sc = mix(glowCh + lampAt * caus * 0.05, rodC, inRod);
+        } else if (ring <= 6.0) {
+          // the top grid plate's edge: empty holes
+          float hole = 1.0 - smoothstep(RROD - w, RROD + w, lr);
+          vec3 plate = 0.30 * (lampAt * caus + glowLight(p));
+          sc = mix(plate, glowCh * 0.12 + plate * 0.1, hole);
+        } else {
+          // graphite reflector in its aluminium can
+          vec3 can = 0.30 * (lampAt * caus + glowLight(p) * 1.2);
+          float ang = atan(p.y, p.x); float bolts = smoothstep(0.009, 0.006, length(vec2(r - 0.46, (fract(ang * 24.0 / 6.2831853) - 0.5) * 0.12)));
+          float seam = smoothstep(0.004, 0.0, abs(r - 0.335)) * 0.5;
+          sc = can * (1.0 - bolts * 0.7 - seam * 0.5);
+        }
+      } else if (mat == 3) {
+        float caus = caustic(p.xy, depth);
+        vec2 gp = abs(fract(p.xy / 0.6) - 0.5);
+        float seam = smoothstep(0.012, 0.0, min(0.5 - gp.x, 0.5 - gp.y) * 0.6);
+        sc = 0.20 * (0.9 + 0.1*vnoise(p.xy*30.0)) * (1.0 - 0.4*seam) * (lampAt * caus + glowLight(p));
+      } else {
+        // tank wall: aluminium, welded rings
+        float seam = smoothstep(0.006, 0.0, abs(fract(p.z / 1.2) - 0.5) * 1.2);
+        float ang = atan(p.y, p.x);
+        sc = 0.38 * (0.9 + 0.1*vnoise(vec2(ang*30.0, p.z*4.0))) * (1.0 - 0.5*seam) * (lampAt * 0.45 + glowLight(p));
+      }
+      vec3 wc = sc * waterT(L);
+      // Cherenkov light emitted in the water above the core, along this ray
+      float za = zTop + 0.55, zb = max(p.z, zTop);
+      if (za > zb && uGlow > 0.0) {
+        float s0 = (za - p0.z) / t.z, s1 = (zb - p0.z) / t.z; float acc = 0.0;
+        const int NSMP = 14;
+        for (int i = 0; i < NSMP; i++) { float s = mix(s0, s1, (float(i) + 0.5) / float(NSMP)); acc += emit(p0 + t*s); }
+        acc *= abs(s1 - s0) / float(NSMP);
+        wc += uCher * uGlow * acc;
+      }
+      // scattered: the whole pool glows around the core
+      vec3 cc = vec3(0.0, 0.0, zTop + 0.1); float rp = length(cross(cc - p0, t));
+      wc += uCher * uGlow * 0.05 / (1.0 + rp*rp / 0.09);
+      wc += lampCol() * uLamp * vec3(0.004, 0.018, 0.022) * (1.0 - exp(-0.12 * L));
+      col = mix(wc, refl, F);
+    }
+  }
+  vec2 v = gl_FragCoord.xy / uRes - 0.5;
+  col *= 1.0 - 0.35 * dot(v, v);
+  vec3 m = 1.0 - exp(-col * uExp);
+  m = pow(m, vec3(1.0/2.2));
+  m += (hash(gl_FragCoord.xy + fract(uT)) - 0.5) / 255.0;
+  o = vec4(m, 1.0);
+}`;
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(s)); return s; }
+let prog;
+try {
+  prog = gl.createProgram(); gl.attachShader(prog, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(prog, sh(gl.FRAGMENT_SHADER, FS));
+  gl.linkProgram(prog); if (!gl.getProgramParameter(prog, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(prog));
+} catch (err) { const e = document.getElementById('err'); e.style.display = 'flex'; e.textContent = 'Shader error: ' + err.message; console.error(err); return; }
+gl.useProgram(prog);
+const buf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, buf);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 3, -1, -1, 3]), gl.STATIC_DRAW);
+const loc = gl.getAttribLocation(prog, 'p'); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
+const U = {}; for (const n of ['uRes', 'uT', 'uView', 'uD', 'uGlow', 'uExp', 'uLamp', 'uPx', 'uPlume', 'uCher', 'uK', 'uRip']) U[n] = gl.getUniformLocation(prog, n);
+const ripArr = new Float32Array(MAXR * 4);
+
+let W = 0, Hh = 0, scale = 1;
+function resize() {
+  const d = Math.min(window.devicePixelRatio || 1, 1.5);
+  W = Math.round(innerWidth * d); Hh = Math.round(innerHeight * d); scale = d;
+  cv.width = W; cv.height = Hh; gl.viewport(0, 0, W, Hh);
+}
+addEventListener('resize', resize); resize();
+
+// ---------------- input ----------------
+function toPool(cx, cy) { // screen point -> where it meets the water surface
+  const m = Math.min(innerWidth, innerHeight), qx = (cx - innerWidth / 2) / m * 2, qy = -(cy - innerHeight / 2) / m * 2;
+  const th = view / (3.0 + DEPTHS[dIdx].D / 1.333); return [qx * th * 3.0, qy * th * 3.0];
+}
+function addRipple(x, y, a) { ripples.push([x, y, vt, a]); while (ripples.length > MAXR) ripples.shift(); }
+let down = null, lastDrop = 0;
+cv.addEventListener('pointerdown', e => { down = { x: e.clientX, y: e.clientY, moved: false }; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => {
+  if (!down) return;
+  if (Math.hypot(e.clientX - down.x, e.clientY - down.y) > 8) down.moved = true;
+  if (down.moved && vt - lastDrop > 0.07) { const [x, y] = toPool(e.clientX, e.clientY); addRipple(x, y, 0.00022); lastDrop = vt; }
+});
+cv.addEventListener('pointerup', e => { if (down && !down.moved) { firePulse(); const [x, y] = toPool(e.clientX, e.clientY); addRipple(x, y, 0.00012); } down = null; updateHud(); });
+cv.addEventListener('wheel', e => { view = Math.max(0.35, Math.min(1.6, view * Math.exp(e.deltaY * 0.001))); e.preventDefault(); }, { passive: false });
+const TARGETS = [0, 50, 10e3, 250e3, 1e6];
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '5') {
+    const i = +k - 1;
+    if (i === 0) { if (mode !== 'scram') { mode = 'scram'; scramFrom = rhoExt; scramT = simT; } }
+    else { if (mode === 'pulse') return; mode = 'steady'; target = TARGETS[i]; }
+  }
+  else if (k === 'r') pIdx = (pIdx + 1) % PULSES.length;
+  else if (k === 't') tIdx = (tIdx + 1) % TIMES.length;
+  else if (k === 'l') lights = (lights + 1) % LIGHTS.length;
+  else if (k === 'd') { dIdx = (dIdx + 1) % DEPTHS.length; cherInfo = cherAt(DEPTHS[dIdx].D - 0.7); }
+  else if (k === 'e') eyeMode = !eyeMode;
+  else if (k === 's') showSpec = !showSpec;
+  else if (k === 'h') hideText = !hideText;
+  else if (k === ' ') { paused = !paused; e.preventDefault(); }
+  else return;
+  applyVis(); updateHud();
+});
+function applyVis() {
+  for (const id of ['hud', 'hint']) document.getElementById(id).style.display = hideText ? 'none' : 'block';
+  spc.style.display = showSpec && !hideText ? 'block' : 'none';
+  trc.style.display = hideText ? 'none' : '';
+}
+
+// ---------------- HUD ----------------
+function fmtP(P) {
+  if (P >= 1e9) return (P / 1e9).toFixed(P >= 1e10 ? 0 : 2) + ' GW';
+  if (P >= 1e6) return (P / 1e6).toFixed(P >= 1e7 ? 0 : 2) + ' MW';
+  if (P >= 1e3) return (P / 1e3).toFixed(P >= 1e4 ? 0 : 1) + ' kW';
+  if (P >= 1) return P.toFixed(P >= 10 ? 0 : 1) + ' W';
+  return (P * 1e3).toFixed(1) + ' mW';
+}
+function fmtPer(T) { if (!isFinite(T) || Math.abs(T) > 3000) return 'steady'; const a = Math.abs(T); const s = a < 1 ? (a * 1000).toFixed(a < 0.01 ? 1 : 0) + ' ms' : a.toFixed(a < 10 ? 1 : 0) + ' s'; return (T > 0 ? 'rising, period ' : 'falling, period ') + s; }
+function updateHud() {
+  const D = DEPTHS[dIdx], rho = rhoExt - ALPHA_T * ST[7];
+  const ms = mode === 'pulse' ? `pulse, $${PULSES[pIdx].toFixed(2)} fired` : mode === 'scram' ? 'scrammed: every rod in' : `servo holding ${fmtP(target)}`;
+  document.getElementById('cap').textContent =
+    `a TRIGA reactor seen down ${D.name} · ${ms} · ${LIGHTS[lights].name} · ${eyeMode ? 'an eye that adapts' : 'fixed exposure'} · ${TIMES[tIdx].name}` + (paused ? ' · held' : '');
+  document.getElementById('l1').textContent =
+    `${fmtP(ST[0])} · ${fmtPer(periodS)} · reactivity ${DOL(rho) >= 0 ? '+' : '−'}$${Math.abs(DOL(rho)).toFixed(2)}` + (rho > BETA ? ' (prompt critical)' : '') +
+    ` · fuel ${Math.round(25 + ST[7])} °C · glow from ${fmtP(cherPower())} of gammas`;
+  const c = cherInfo;
+  document.getElementById('l2').textContent =
+    `electrons above ${TTH.toFixed(3)} MeV outrun light in water (c/${nW(500).toFixed(3)}); the wake opens at ${CONE.toFixed(1)}° · a 1 MeV electron sheds ~${PER_MM_1MEV.toFixed(0)} visible photons per mm, ~${ONE_MEV.toFixed(0)} before it slows below threshold`;
+  document.getElementById('l3').textContent =
+    `after ${(D.D - 0.7).toFixed(1)} m of water: dominant wavelength ${Math.round(c.dom.l)} nm, purity ${Math.round(c.dom.purity * 100)}%, ${Math.round(c.Y * 100)}% of its luminance kept · the spectrum is 1/λ³; the water takes the red`;
+  const p = lastPulse && (!pulse || pulse.done) ? lastPulse : null;
+  document.getElementById('l4').textContent = p ?
+    `last pulse ($${p.dollars.toFixed(2)}): peak ${fmtP(p.peak)}, ${(p.fwhm * 1000).toFixed(1)} ms wide, ${(p.E / 1e6).toFixed(1)} MJ in 1.5 s · Fuchs–Hansen: ${fmtP(p.fhPeak)}, ${(p.fhW * 1000).toFixed(1)} ms, ${(p.fhE / 1e6).toFixed(1)} MJ` :
+    mode === 'pulse' ? `prompt critical: each neutron generation 40 µs; Fuchs–Hansen predicts ${fmtP(pulse.fhPeak)} over ${(pulse.fhW * 1000).toFixed(0)} ms — try T to slow it` :
+    `click fires a $${PULSES[pIdx].toFixed(2)} pulse (R to change): the core goes prompt critical and the fuel's own heat shuts it down`;
+}
+
+// ---------------- spectrum panel ----------------
+function rgbOfLambda(l) { if (l < 380) return [90, 70, 120]; const c = mv(X2R, cie(l)); const m = Math.max(c[0], c[1], c[2], 1e-6); return c.map(v => Math.round(255 * Math.pow(Math.max(0, v) / m, 1 / 2.2))); }
+const LCOL = LAM.map(rgbOfLambda);
+function drawSpec() {
+  if (!showSpec || hideText) return;
+  const cw = spc.clientWidth, ch = spc.clientHeight, d = window.devicePixelRatio || 1;
+  if (spc.width !== Math.round(cw * d)) { spc.width = Math.round(cw * d); spc.height = Math.round(ch * d); }
+  const c = sctx; c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, cw, ch);
+  const pl = 10, pr = 10, pt = 22, pb = 20, w = cw - pl - pr, h = ch - pt - pb;
+  const L = DEPTHS[dIdx].D - 0.7;
+  let mx = 0; for (let i = 0; i < NS; i++) mx = Math.max(mx, EMIT_E[i]);
+  const X = i => pl + (LAM[i] - S0L) / (S1L - S0L) * w;
+  for (let i = 0; i < NS - 1; i++) {
+    const v = EMIT_E[i] * Math.exp(-AW[i] * L) / mx;
+    const [r, g, b] = LCOL[i]; c.fillStyle = `rgba(${r},${g},${b},${LAM[i] < 380 ? 0.35 : 0.85})`;
+    c.fillRect(X(i), pt + h * (1 - v), X(i + 1) - X(i) + 0.5, h * v);
+  }
+  c.strokeStyle = 'rgba(232,230,224,0.55)'; c.lineWidth = 1; c.beginPath();
+  for (let i = 0; i < NS; i++) { const v = EMIT_E[i] / mx, x = X(i), y = pt + h * (1 - v); i ? c.lineTo(x, y) : c.moveTo(x, y); }
+  c.stroke();
+  c.strokeStyle = 'rgba(232,230,224,0.28)'; c.setLineDash([3, 3]); c.beginPath();
+  for (let i = 0; i < NS; i++) { if (LAM[i] < 380) continue; const v = CMF[i][1], x = X(i), y = pt + h * (1 - v); LAM[i] === 380 ? c.moveTo(x, y) : c.lineTo(x, y); }
+  c.stroke(); c.setLineDash([]);
+  c.fillStyle = 'rgba(232,230,224,0.75)'; c.font = '10.5px Courier New, monospace';
+  c.fillText(`emitted · after ${L.toFixed(1)} m of water · eye (dashed)`, pl, 14);
+  c.fillStyle = 'rgba(232,230,224,0.5)';
+  for (const l of [300, 400, 500, 600, 700]) c.fillText(String(l), X((l - S0L) / DL) - 9, ch - 6);
+}
+function drawTrace() {
+  if (hideText || innerWidth <= 900) return;
+  const cw = trc.clientWidth, ch = trc.clientHeight, d = window.devicePixelRatio || 1;
+  if (trc.width !== Math.round(cw * d)) { trc.width = Math.round(cw * d); trc.height = Math.round(ch * d); }
+  const c = tctx; c.setTransform(d, 0, 0, d, 0, 0); c.clearRect(0, 0, cw, ch);
+  const pl = 34, pr = 8, pt = 16, pb = 8, w = cw - pl - pr, h = ch - pt - pb;
+  const lmin = -2, lmax = 10; // log10 W
+  const Y = P => pt + h * (1 - (Math.log10(Math.max(P, 1e-2)) - lmin) / (lmax - lmin));
+  c.strokeStyle = 'rgba(232,230,224,0.12)'; c.fillStyle = 'rgba(232,230,224,0.45)'; c.font = '9.5px Courier New, monospace';
+  for (const [v, s] of [[1, '1 W'], [1e3, 'kW'], [1e6, 'MW'], [1e9, 'GW']]) { const y = Y(v); c.beginPath(); c.moveTo(pl, y); c.lineTo(pl + w, y); c.stroke(); c.fillText(s, 4, y + 3); }
+  if (trace.length > 1) {
+    const t1 = trace[trace.length - 1][0], span = trace.span;
+    c.strokeStyle = 'rgba(140,190,255,0.9)'; c.lineWidth = 1.3; c.beginPath();
+    for (let i = 0; i < trace.length; i++) { const x = pl + w * (1 - (t1 - trace[i][0]) / span), y = Y(trace[i][1]); i ? c.lineTo(x, y) : c.moveTo(x, y); }
+    c.stroke();
+    c.fillStyle = 'rgba(232,230,224,0.7)'; c.fillText(`power, last ${span < 1 ? (span * 1000).toFixed(0) + ' ms' : span.toFixed(span < 10 ? 1 : 0) + ' s'} of reactor time`, pl, 11);
+  }
+}
+
+// ---------------- loop ----------------
+let last = performance.now(), hudT = 0;
+function frame(now) {
+  const rdt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!paused) {
+    const ts = TIMES[tIdx].s, sdt = rdt * ts;
+    stepReactor(sdt);
+    vt += rdt * Math.min(ts, 1);
+    const span = 12 * ts; trace.span = span;
+    trace.push([simT, ST[0]]); while (trace.length > 2 && simT - trace[0][0] > span) trace.shift();
+    if (trace.length > 900) trace = trace.filter((_, i) => i % 2 === 0), trace.span = span;
+    // the eye: quick to the light, slow to the dark (in reactor time)
+    const g = cherPower() / 1e6;
+    const lum = LIGHTS[lights].v * 0.08 + g * 0.05;
+    const tau = lum > adapt ? 0.12 : 4.0;
+    adapt += (lum - adapt) * (1 - Math.exp(-sdt / tau));
+    // heated water takes ~20 s to rise six metres and roil the surface
+    plumeHeat += (ST[7] - plumeHeat) * (1 - Math.exp(-sdt / 20));
+    if (Math.random() < rdt * 0.8) { const a = Math.random() * 6.283, r = 0.2 + Math.random() * 0.8; addRipple(Math.cos(a) * r, Math.sin(a) * r, 0.00005); }
+  }
+  // the hot plume reaches the surface: shimmer grows with the heat in the fuel
+  const plume = Math.min(1.5, plumeHeat / 120);
+  const g = cherPower() / 1e6;
+  const exposure = eyeMode ? 0.2 / Math.max(adapt, 0.0012) : 2.5;
+  for (let i = 0; i < MAXR; i++) { const r = ripples[i]; ripArr.set(r ? r : [0, 0, 0, 0], i * 4); }
+  gl.uniform2f(U.uRes, W, Hh); gl.uniform1f(U.uT, vt); gl.uniform1f(U.uView, view); gl.uniform1f(U.uD, DEPTHS[dIdx].D);
+  gl.uniform1f(U.uGlow, g * cherInfo.Y / NORM5); gl.uniform1f(U.uExp, exposure); gl.uniform1f(U.uLamp, LIGHTS[lights].v);
+  gl.uniform1f(U.uPx, view * 2 / Math.min(W, Hh) * 1.2); gl.uniform1f(U.uPlume, plume);
+  gl.uniform3fv(U.uCher, cherInfo.rgb); gl.uniform3fv(U.uK, KRGB); gl.uniform4fv(U.uRip, ripArr);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  hudT += rdt; if (hudT > 0.1) { hudT = 0; updateHud(); drawTrace(); drawSpec(); }
+  requestAnimationFrame(frame);
+}
+applyVis(); updateHud();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

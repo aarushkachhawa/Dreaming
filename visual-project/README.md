@@ -24,6 +24,42 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-18** — `2026-12-18-blue-wake.html`: a
+  hundred-and-thirty-fifth technique, and the archive's first Cherenkov
+  light. After fireworks, light no one burns on purpose: the blue in a
+  research reactor's pool, seen the way visitors see it, looking down
+  6.4 m of water at a TRIGA core. Light in water goes at c/1.333, and an
+  electron with more than 0.26 MeV outruns it, leaving a wake of light at
+  41 degrees, the way a boat leaves a V. Frank and Tamm give the yield per
+  path as (2 pi alpha / lambda^2)(1 - 1/beta^2 n^2): photons go as
+  1/lambda^2, energy as 1/lambda^3. That spectrum is averaged over Compton
+  electrons slowing from a fission-gamma distribution (n(lambda) for
+  water, ~2 MeV/cm stopping; ~18 visible photons per mm for a 1 MeV
+  electron, ~48 before it falls below threshold), passed through the
+  pure-water absorption spectrum (Pope and Fry) for the path up, folded
+  through CIE 1931 and measured: dominant wavelength 478 nm, purity 54%.
+  The blue is 1/lambda^3 with the red taken by the water. The reactor is
+  point kinetics with six delayed-neutron groups (beta 0.0073, 40 us
+  generations) and the prompt negative temperature coefficient of U-ZrH
+  fuel; a servo holds steady power, and a click fires the transient rod:
+  $2 makes the core prompt critical, power climbs on a period of a few ms
+  to ~1.5 GW until the fuel's heat takes the reactivity back (the HUD sets
+  the computed peak, width and energy beside Fuchs-Hansen's), then the
+  rods drop and fission products keep the water glowing for minutes. Each
+  pixel is ray-traced: the rippled surface reflects the hall and refracts
+  into the water, past guide tubes, onto 91 hexagonal positions with
+  triflute end fittings and glowing water between them, the graphite
+  reflector, the floor and tank wall; lamp light is attenuated twice and
+  focused into caustics by the surface curvature, Cherenkov light is
+  integrated through the water above the core and scattered into a halo,
+  and an eye adapts slowly to the dark and too slowly to the flash. After
+  a pulse, the heated plume reaches the surface ~20 s later and roils it.
+  Click to pulse, drag to touch the water, 1-5 scram / 50 W / 10 kW /
+  250 kW / 1 MW, R pulse size, T time (real, 25x and 100x slower, 20x
+  faster), L hall lights, D depth, E eye or fixed exposure, wheel zoom,
+  S spectrum, H hides text, space holds. Open the file directly in a
+  browser (WebGL2).
+
 - **2026-12-17** — `2026-12-17-salt-light.html`: a
   hundred-and-thirty-fourth technique, and the archive's first fireworks.
   After a candle, light made on purpose by burning: a display over a lake
