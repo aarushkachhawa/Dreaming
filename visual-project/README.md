@@ -24,6 +24,41 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-19** — `2026-12-19-slow-fall.html`: a
+  hundred-and-thirty-sixth technique, and the archive's first snowfall.
+  After Cherenkov light, the slowest weather: snow falling past a
+  streetlamp at night, seen through a camera on a tripod on a park path.
+  An aggregate of dendrites is nine parts air, and its drag grows with its
+  area almost as fast as its mass, so it falls at v = 0.8 D^0.16 m/s
+  (Locatelli and Hobbs): 0.8 m/s at 1 mm, 1.2 m/s at 12 mm, size buys
+  almost no speed, which is why snow seems to hang under a lamp. About
+  half a million flakes are drawn one by one in the nearest 8 m, sized
+  from Gunn and Marshall's distribution for snow (N0 = 3800 R^-0.87,
+  Lambda = 25.5 R^-0.48 per cm, melted diameters widened by a density of
+  0.05 g/cm^3; integrating mass times fall speed over the drawn flakes
+  gives back the snowfall rate), each on its own fall speed, its own
+  fluttering helix, its own eddies and the gusting wind. Each scatters
+  every lamp's light, I(theta)/r^2 from a cut-off luminaire, through a
+  forward-peaked two-lobe phase function, so flakes between you and the
+  lamp blaze. Beyond 8 m the same distribution becomes a medium (its
+  extinction gives the visibility, 740 m at 1 mm/h) whose in-scattering
+  makes the halos round the distant lamps, integrated by equi-angular
+  sampling. The lens is a 24 mm on full frame: thin-lens optics give each
+  flake its circle of confusion, the shutter its streak, and each flake's
+  light is conserved across both, so near flakes become wide faint discs
+  and a long exposure long faint streaks. The near lamp is a real
+  spectrum (low- and high-pressure sodium, mercury vapour, two LEDs)
+  folded through CIE 1931, as are the paints it falls on; the HUD gives
+  the CIELUV chroma left in the red bench, 105 in daylight, 66 under
+  high-pressure sodium, 1 under low-pressure sodium's single line. The
+  rest of the street keeps its old sodium; the bench and post cast soft
+  shadows, ice facets glint, and footprints on the path fill in as the
+  snow accumulates. Move to look and step aside, click to focus, wheel
+  for aperture, 1-4 snowfall rate, W wind (still to gale), L lamp, F
+  shutter (1/1000 to 1/4 s), B white balance (daylight or auto, which
+  stops at 2500 K), E exposure, T slow motion, S spectrum, H hides text,
+  space holds. Open the file directly in a browser (WebGL2).
+
 - **2026-12-18** — `2026-12-18-blue-wake.html`: a
   hundred-and-thirty-fifth technique, and the archive's first Cherenkov
   light. After fireworks, light no one burns on purpose: the blue in a
