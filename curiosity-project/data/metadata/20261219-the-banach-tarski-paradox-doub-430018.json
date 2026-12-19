@@ -1,0 +1,14 @@
+{
+  "id": "20261219-the-banach-tarski-paradox-doub-430018",
+  "date": "2026-12-19T10:10:44.568322",
+  "title": "The Banach\u2013Tarski Paradox: Doubling a Ball From Nothing",
+  "question": "How can a mathematical theorem say a ball can be cut into pieces and reassembled into two identical balls?",
+  "summary": "The Banach\u2013Tarski theorem shows a solid ball can be split into five non-measurable point-sets and rigidly reassembled into two copies of itself. It relies on the free-group structure of 3D rotations and the Axiom of Choice, revealing that 'volume' only applies to well-behaved sets.",
+  "tags": [
+    "mathematics",
+    "set theory",
+    "geometry",
+    "paradox",
+    "philosophy of mathematics"
+  ]
+}
