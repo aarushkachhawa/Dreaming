@@ -24,6 +24,44 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-20** — `2026-12-20-cold-columns.html`: a
+  hundred-and-thirty-seventh technique, and the archive's first light
+  pillars. After snow falling, ice that floats: on the night before the
+  solstice, from a hill 120 m above a valley at -19 °C, with an inversion
+  holding diamond dust over the town. Many of the crystals are thin
+  hexagonal plates, and a plate falling through still air does not tumble;
+  drag holds it face-down within a degree or so, so the valley is full of
+  tiny level mirrors and every light below throws a column straight up.
+  The column is in the air between you and the lamp: a level mirror at
+  height h shows the lamp as if it stood at 2h, so each pillar runs from
+  the lamp up to atan((2H - z - z_eye)/D) for an inversion top H (gently
+  undulating here), tall for near lamps, short for far ones. Each pixel
+  integrates, for each of ~750 lights (one instanced quad each), along its
+  own line of sight through the layer as a medium of specular flakes with
+  a Gaussian tilt distribution: dL = N A R p(h) E / 4, the half vector
+  h = normalize(o - i) picking the only plates that can do it, Fresnel
+  for ice with the slab's back face, the projected-area factor cancelling
+  the half-vector Jacobian. Samples are placed around the analytic
+  zero-tilt point on each ray and spread by the tilt width, so the
+  threads near the horizon (sideways throw 2 tau tan e) are found, not
+  missed. The lamps emit upward only a little: old semi-cut-off sodium
+  heads leak a varying few percent above the horizontal, full cut-off LEDs
+  none, and their pillars come from the snow they light, a Lambertian disc
+  partly hidden by roofs. L retrofits the town, 1999 to 2026, and the
+  forest of orange columns thins and turns white. Greenhouses leaking grow
+  light through glass roofs throw magenta pillars; a floodlit ski run, a
+  farmyard lamp, cars on the highway and a blinking red mast beacon throw
+  their own; the old lamp on the lane 210 m away sends one up past the
+  zenith. M raises a low moon, whose pillar is a sub-moon below the
+  horizon: the same mirrors seen from above. Every colour is a spectrum
+  (low- and high-pressure sodium, mercury, LEDs, metal halide, grow
+  lights) folded through CIE 1931; the town's glow on the snow and in the
+  sky is summed from its lamps. Move to look, click a light to ask it
+  about its pillar, wheel to zoom, 1-4 plate wobble (0.3° to 3°), W wind
+  flutter, D crystal density, U inversion height (120, 300, 700 m), L
+  sodium or LED town, M moon, E exposure, T time-lapse, H hides text,
+  space holds. Open the file directly in a browser (WebGL2).
+
 - **2026-12-19** — `2026-12-19-slow-fall.html`: a
   hundred-and-thirty-sixth technique, and the archive's first snowfall.
   After Cherenkov light, the slowest weather: snow falling past a

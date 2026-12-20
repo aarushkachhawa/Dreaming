@@ -1,0 +1,781 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cold Columns</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:none; }
+  #hud { position:fixed; top:14px; left:16px; color:#e8e6e0; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.85);
+    pointer-events:none; user-select:none; max-width:min(780px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #cap { opacity:.7; }
+  #l3, #l4 { opacity:.8; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#e8e6e0; opacity:.6; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#e8e6e0;
+    font-family:'Courier New', monospace; font-size:13px; padding:24px; text-align:center; }
+  @media (max-width:640px){ #hud{ font-size:10px; line-height:1.4; } #l2, #l3, #l2+br, #l3+br{ display:none; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Cold Columns</b><br><span id="cap"></span><br><span id="l1"></span><br><span id="l2"></span><br><span id="l3"></span><br><span id="l4"></span></div>
+<div id="hint">move &mdash; look&nbsp;&nbsp;|&nbsp;&nbsp;click &mdash; ask a light&nbsp;&nbsp;|&nbsp;&nbsp;wheel &mdash; zoom&nbsp;&nbsp;|&nbsp;&nbsp;1-4 &mdash; plate wobble&nbsp;&nbsp;|&nbsp;&nbsp;W &mdash; wind&nbsp;&nbsp;|&nbsp;&nbsp;D &mdash; crystal density&nbsp;&nbsp;|&nbsp;&nbsp;U &mdash; inversion height&nbsp;&nbsp;|&nbsp;&nbsp;L &mdash; sodium / LED town&nbsp;&nbsp;|&nbsp;&nbsp;M &mdash; moon&nbsp;&nbsp;|&nbsp;&nbsp;E &mdash; exposure&nbsp;&nbsp;|&nbsp;&nbsp;T &mdash; time-lapse&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; hold</div>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+// Cold columns. On the coldest still nights a valley fills with air colder than the air above it,
+// an inversion, and in it ice grows straight out of the vapour: diamond dust. Many of the crystals
+// are thin hexagonal plates, a fraction of a millimetre across, and a plate falling through still
+// air does not tumble. Drag holds it face-down, like a leaf that has stopped fluttering; its
+// faces stay within a degree or two of horizontal. A valley full of them is a valley full of tiny
+// level mirrors, and every light in the town below throws a column of itself straight up into the
+// sky: a light pillar. The column is not over the lamp; it is in the air between you and it.
+//
+// Geometry. A level mirror at height h shows you the lamp as if it stood upside down at height 2h,
+// so a lamp at distance D with mirrors up to the top of the inversion H draws a pillar from its own
+// elevation up to atan((2H - z_lamp - z_eye) / D): tall for near lamps, short for far ones, and all
+// ending at the same mirrored ceiling. Plates that tip by tau send the light 2 tau aside, which is
+// why the column is narrow near the horizon and widens upward (the sideways throw goes as
+// 2 tau tan(elevation)), and why it smears and fades when the wind sets the plates wobbling.
+//
+// Each pixel integrates, for every lamp, along its own line of sight through the crystal layer:
+// a population of specular flakes whose normals follow a Gaussian tilt distribution p(n) of width
+// sigma. For light arriving from direction i and leaving toward the eye o, only plates with normal
+// h = normalize(o - i) can do it, and the radiance added per metre is
+//   dL = N A R(theta_i) p(h) E / 4     (N A: plate face area per m^3; R: Fresnel, ice n = 1.31,
+//                                        with the slab's second face; E = I(dir) / r^2)
+// (the projected-area factor cancels against the 4 cos theta_i Jacobian of the half vector, as it
+// does for any microfacet medium). The samples are drawn around the analytic zero-tilt point on the
+// ray and spread by the tilt width, so a narrow column is found and not missed.
+//
+// The lamps emit upward only a little. An old semi-cut-off sodium head leaks some light above the
+// horizontal; a modern full cut-off LED leaks none, and its pillar is the snow it lights: a
+// Lambertian disc whose intensity goes as sin(elevation). Pressing L retrofits the town: the
+// pillars do not vanish, they turn white and come from the ground. Greenhouses, which light crops
+// all night and leak it through glass roofs, throw the brightest pillars of all, magenta.
+// Every colour is a spectrum folded through the CIE 1931 matching functions.
+
+const cv = document.getElementById('c');
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false, depth:false });
+const fail = m => { const e = document.getElementById('err'); e.style.display = 'flex'; e.textContent = m; };
+if (!gl) { fail('This piece needs WebGL2.'); return; }
+if (!gl.getExtension('EXT_color_buffer_float')) { fail('This piece needs floating-point render targets (EXT_color_buffer_float).'); return; }
+
+// ---------------- colour science ----------------
+function gs(x, mu, s1, s2) { const t = (x - mu) / (x < mu ? s1 : s2); return Math.exp(-0.5 * t * t); }
+function cie(l) {
+  return [
+    1.056 * gs(l, 599.8, 37.9, 31.0) + 0.362 * gs(l, 442.0, 16.0, 26.7) - 0.065 * gs(l, 501.1, 20.4, 26.2),
+    0.821 * gs(l, 568.8, 46.9, 40.5) + 0.286 * gs(l, 530.9, 16.3, 31.1),
+    1.217 * gs(l, 437.0, 11.8, 36.0) + 0.681 * gs(l, 459.0, 26.0, 13.8)];
+}
+const X2R = [[3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570]];
+const mv = (a, v) => [0, 1, 2].map(i => a[i][0] * v[0] + a[i][1] * v[1] + a[i][2] * v[2]);
+const G = (l, m, s) => Math.exp(-0.5 * ((l - m) / s) ** 2);
+const planck = T => l => { const m = l * 1e-9; return 1 / (m ** 5 * (Math.exp(1.4388e-2 / (m * T)) - 1)); };
+function XYZof(f) { const s = [0, 0, 0]; for (let l = 380; l <= 780; l += 0.5) { const v = f(l) * 0.5, c = cie(l); s[0] += v * c[0]; s[1] += v * c[1]; s[2] += v * c[2]; } return s; }
+// linear sRGB of a spectrum, scaled to unit luminance; out-of-gamut colours keep their luminance
+function rgbOf(f) {
+  const X = XYZof(f), Y = X[1]; let c = mv(X2R, X.map(v => v / Y));
+  const mn = Math.min(...c); if (mn < 0) c = c.map(v => v - mn);
+  const y = 0.2126 * c[0] + 0.7152 * c[1] + 0.0722 * c[2]; return c.map(v => Math.max(0, v / y));
+}
+function chroma(X) { const s = X[0] + X[1] + X[2]; return [X[0] / s, X[1] / s]; }
+
+const SPD = {
+  lps:   { name:'low-pressure sodium', f: l => G(l, 589.0, 0.3) + 0.5 * G(l, 589.6, 0.3) + 0.006 * (G(l, 568.5, 0.4) + G(l, 615.8, 0.4)) + 0.0015 * G(l, 498.3, 0.4) },
+  hps:   { name:'high-pressure sodium', f: l => 0.75 * G(l, 571, 11) + 1.0 * G(l, 600, 13) + 0.35 * G(l, 620, 24) - 0.55 * G(l, 589.3, 3.5) + 0.12 * G(l, 568.5, 1.5) + 0.10 * G(l, 498, 1.5) + 0.06 * G(l, 466, 1.5) + 0.03 + 0.04 * G(l, 680, 50) },
+  hg:    { name:'mercury vapour', f: l => 0.35 * G(l, 404.7, 1) + 0.9 * G(l, 435.8, 1) + 1.0 * G(l, 546.1, 1) + 0.55 * G(l, 577.5, 1.4) + 0.12 * G(l, 620, 14) + 0.015 },
+  led3:  { name:'warm LED (3000 K)', f: l => 0.32 * G(l, 450, 10) + (l < 605 ? G(l, 605, 52) : Math.exp(-(((l - 605) / 70) ** 2))) },
+  led4:  { name:'cool LED (4000 K)', f: l => 0.62 * G(l, 450, 10) + 1.0 * G(l, 570, 55) },
+  mh:    { name:'metal halide', f: l => planck(4300)(l) / planck(4300)(560) + 0.25 * (G(l, 589, 3) + G(l, 535, 2) + G(l, 671, 2) + G(l, 436, 1.5)) },
+  inc:   { name:'incandescent window', f: planck(2700) },
+  grow:  { name:'horticultural LED (red + blue)', f: l => 0.55 * G(l, 450, 9) + 1.0 * G(l, 660, 9) + 0.04 * G(l, 560, 50) },
+  red:   { name:'red aviation beacon', f: l => G(l, 628, 8) },
+  head:  { name:'headlights', f: l => 0.5 * G(l, 450, 11) + 1.0 * G(l, 565, 50) },
+  moon:  { name:'moonlight', f: l => planck(4100)(l) * Math.exp(-0.0088 * Math.pow(l / 1000, -4.05) * 14 * 0.5) }
+};
+for (const k in SPD) { SPD[k].rgb = rgbOf(SPD[k].f); SPD[k].xy = chroma(XYZof(SPD[k].f)); }
+
+// ---------------- the valley ----------------
+const Z0 = 120;            // eye height above the valley floor, m
+const SLOPE = 0.06;        // the hill falls away gently, then at the brow, steeply
+let seed = 11; const rnd = () => { seed = (seed * 16807) % 2147483647; return seed / 2147483647; };
+// mountain skyline (radians of elevation), same function in GLSL
+function mount(a) {
+  const n = Math.abs(Math.sin(a * 5.3 + 1.1)) * 0.5 + Math.abs(Math.sin(a * 11.7 + 0.3)) * 0.3 + Math.abs(Math.sin(a * 23.1 + 2.0)) * 0.2;
+  return 0.006 + 0.048 * Math.exp(-(((a + 0.05) / 0.85) ** 2)) * (0.55 + 0.45 * n) + 0.008 * Math.sin(a * 2.0 + 0.7) ** 2;
+}
+const L = [];  // lights
+// intensity model: I(a) = I0 * (k0 + k1 sin a + kb exp(-sin^2 a / 0.0025)), a = elevation of the direction leaving the lamp
+function add(x, y, z, kind, o) { L.push(Object.assign({ x, y, z, kind }, o)); }
+// town: a street grid
+const TC = [250, 4300], TA = 0.21;
+for (let i = -9; i <= 9; i++) for (let j = -9; j <= 9; j++) for (const dir of [0, 1]) for (let s = 0; s < 2; s++) {
+  const u = (dir ? i * 180 : j * 180 + s * 90 - 45), v = (dir ? j * 180 + s * 90 - 45 : i * 180);
+  const r = Math.hypot(u / 1.25, v) / 1450 + 0.18 * Math.sin(Math.atan2(v, u) * 3 + 1);
+  if (r > 1 || rnd() < 0.45 + 0.3 * r) continue;
+  const x = TC[0] + u * Math.cos(TA) - v * Math.sin(TA), y = TC[1] + u * Math.sin(TA) + v * Math.cos(TA);
+  const main = (i % 4 === 0 && dir === 1) || (j % 4 === 0 && dir === 0);
+  add(x, y, 8, 'street', { main, r: rnd(), v: rnd() });
+}
+for (let k = 0; k < 160; k++) { // windows and shopfronts
+  const a = rnd() * 6.283, r = Math.sqrt(rnd()) * 1150;
+  add(TC[0] + Math.cos(a) * r * 1.2, TC[1] + Math.sin(a) * r, 4 + rnd() * 10, 'window', { r: rnd() });
+}
+for (const [u, v] of [[-60, -40], [60, -40], [-60, 40], [60, 40]]) add(TC[0] + 380 + u, TC[1] - 420 + v, 22, 'flood', {});
+// a village to the west
+const VC = [-3700, 2700];
+for (let k = 0; k < 70; k++) { const a = rnd() * 6.283, r = Math.sqrt(rnd()) * 480; add(VC[0] + Math.cos(a) * r, VC[1] + Math.sin(a) * r * 0.7, 7, k < 45 ? 'street' : 'window', { main: false, r: rnd(), v: rnd(), z: 4 }); }
+// the highway, lit near town, with low-pressure sodium
+const hwy = x => 2500 + 900 * Math.sin(x / 3100) + x * 0.06;
+for (let x = -2600; x <= 3800; x += 85) add(x, hwy(x), 10, 'hwy', {});
+// greenhouses
+const GH = [2900, 2350];
+for (let i = 0; i < 6; i++) for (let j = 0; j < 4; j++) add(GH[0] + (i - 2.5) * 70, GH[1] + (j - 1.5) * 60, 5, 'grow', { r: rnd() });
+// farms scattered across the valley floor
+for (let k = 0; k < 46; k++) {
+  const a = (rnd() - 0.5) * 2.6, d = 2000 + rnd() * 6500;
+  add(Math.sin(a) * d, Math.cos(a) * d, 6, 'farm', { r: rnd() });
+}
+// a floodlit ski run on the mountain
+for (let k = 0; k < 15; k++) {
+  const f = k / 14, a = -0.42 + 0.004 * Math.sin(f * 9), d = 10200 - f * 600, z = 90 + f * 360;
+  add(Math.sin(a) * d, Math.cos(a) * d, z, 'ski', {});
+}
+// a radio mast with a red beacon on the ridge
+{ const a = 0.33, d = 14000, z = Z0 + d * Math.tan(mount(a)) + 70; add(Math.sin(a) * d, Math.cos(a) * d, z, 'beacon', {}); }
+// a lamp on the lane down the hill, two hundred metres away
+const NEAR = { x: Math.sin(-0.5) * 210, y: Math.cos(-0.5) * 210, z: Z0 - 1.6 - SLOPE * 210 + 5.5 };
+add(NEAR.x, NEAR.y, NEAR.z, 'near', {});
+// cars on the highway
+const CARS = [];
+for (let k = 0; k < 7; k++) { CARS.push({ s: rnd() * 12000 - 6000, v: (rnd() < 0.5 ? -1 : 1) * (22 + rnd() * 9), i: L.length }); add(0, 0, 1, 'car', {}); }
+
+// what each light is, in each era
+let era = 0; // 0: sodium (1999), 1: LED retrofit (2026)
+const ERAS = ['sodium, 1999', 'LED retrofit, 2026'];
+function spec(l) {
+  const k = l.kind;
+  if (k === 'street') {
+    if (era === 0) {
+      if (l.main) return l.r < 0.75 ? ['lps', 2400, 0.07, 0.45, 0] : ['hps', 2600, 0.07, 0.45, 0];
+      return l.r < 0.78 ? ['hps', 1900, 0.07, 0.45, 0] : l.r < 0.93 ? ['hg', 1300, 0.10, 0.45, 0] : ['led4', 1800, 0, 0.45, 0];
+    }
+    return l.r < 0.88 ? [l.v < 0.6 ? 'led3' : 'led4', 2300, 0.0, 0.45, 0] : ['hps', 1900, 0.07, 0.45, 0];
+  }
+  if (k === 'window') return ['inc', era === 0 ? 50 : 45, 1.0, 0, 0].map((v, i) => i === 0 && era === 1 && l.r < 0.5 ? 'led3' : v);
+  if (k === 'flood') return ['mh', 40000, 0.03, 0.5, 0];
+  if (k === 'hwy') return era === 0 ? ['lps', 3200, 0.07, 0.4, 0] : ['led4', 3000, 0.0, 0.4, 0];
+  if (k === 'grow') return ['grow', 42000, 0.25, 1.0, 0];
+  if (k === 'farm') return [l.r < 0.4 ? 'hg' : l.r < 0.8 ? (era ? 'led4' : 'hps') : 'inc', 1100, era && l.r >= 0.4 && l.r < 0.8 ? 0.02 : 0.18, 0.45, 0];
+  if (k === 'ski') return ['mh', 26000, 0.04, 0.55, 0];
+  if (k === 'beacon') return ['red', 2000, 0.0, 0.0, 1.0];
+  if (k === 'near') return ['hps', 1100, 0.08, 0.45, 0];
+  if (k === 'car') return ['head', 900, 0.25, 0.3, 0];
+  return ['inc', 10, 1, 0, 0];
+}
+function applyEra() { for (const l of L) { const s = spec(l); if (l.g === undefined) l.g = Math.exp((rnd() - 0.5) * 1.2); l.spd = s[0]; l.I0 = s[1] * (l.kind === 'near' ? 1 : l.g); if (l.u === undefined) l.u = Math.exp((rnd() - 0.35) * 2.6); if (s[2] < 0.5 && l.kind !== 'near') s[2] *= l.u; l.k0 = Math.min(s[2], 0.6); l.k1 = s[3]; l.kb = s[4]; } }
+applyEra();
+
+// trees on the slope: (azimuth, distance, height, seed)
+const TREES = [];
+while (TREES.length < 30) {
+  const side = rnd() < 0.5 ? -1 : 1, az = side * (0.28 + Math.pow(rnd(), 0.7) * 1.1), d = 18 + Math.pow(rnd(), 1.5) * 190;
+  if (Math.abs(az - (-0.5)) < 0.06 && d > 60) continue;
+  if (Math.abs(az) < 0.5 && d < 40) continue;
+  if (az > 0.8 && az < 1.1) continue;  // leave the moon's way open
+  TREES.push([az, d, 7 + rnd() * 12 * (d < 60 ? 1.2 : 1), rnd()]);
+}
+TREES.push([-0.74, 26, 17, 0.3], [-0.58, 62, 12, 0.7], [0.62, 31, 16, 0.5], [0.81, 22, 19, 0.1], [-1.05, 20, 20, 0.9]);
+TREES.length = Math.min(TREES.length, 36);
+
+// ---------------- GL ----------------
+function sh(type, src) { const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s); if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { const m = gl.getShaderInfoLog(s); console.error(m); fail('shader: ' + m); throw new Error(m); } return s; }
+function prog(vs, fs) { const p = gl.createProgram(); gl.attachShader(p, sh(gl.VERTEX_SHADER, vs)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); const U = {}; const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i), nm = a.name.replace(/\[0\]$/, ''); U[nm] = gl.getUniformLocation(p, a.name); } return { p, U }; }
+
+const FSQ = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+
+const COMMON = `
+precision highp float;
+uniform vec2 uRes; uniform vec3 uF, uR, uU; uniform float uTan, uAsp, uPix;
+uniform float uZ0, uH, uSig, uNA, uTime, uSlope;
+const float PI = 3.14159265;
+vec3 rayDir(vec2 fc) { vec2 n = fc / uRes * 2.0 - 1.0; return normalize(uF + n.x * uTan * uAsp * uR + n.y * uTan * uU); }
+vec4 proj(vec3 d) { float x = dot(d, uR), y = dot(d, uU), z = dot(d, uF); return vec4(x / (uTan * uAsp), y / uTan, z - 0.02, z); }
+float mount(float a) {
+  float n = abs(sin(a * 5.3 + 1.1)) * 0.5 + abs(sin(a * 11.7 + 0.3)) * 0.3 + abs(sin(a * 23.1 + 2.0)) * 0.2;
+  float e = (a + 0.05) / 0.85;
+  float s = sin(a * 2.0 + 0.7);
+  return 0.006 + 0.048 * exp(-e * e) * (0.55 + 0.45 * n) + 0.008 * s * s;
+}
+float browR(float a) { return 300.0 * (1.0 + 0.3 * sin(2.3 * a + 0.5) + 0.15 * sin(5.1 * a)); }
+float browEl(float a) { float r = browR(a); return -atan((1.6 + uSlope * r) / r); }
+// distance along the ray to the ground (near slope, or the valley floor), or 1e7
+float groundT(vec3 v) {
+  float vh = max(length(v.xy), 1e-4), az = atan(v.x, v.y), el = asin(clamp(v.z, -1.0, 1.0));
+  if (el < browEl(az)) return 1.6 / max(-v.z - uSlope * vh, 1e-4);
+  if (v.z < -1e-5) return -uZ0 / v.z;
+  return 1e7;
+}
+float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
+float lampI(vec4 I, float sa) {
+  float beam = I.w * exp(-sa * sa / 0.0025);
+  // the lit snow round a lamp only reaches the sky over the roofs and hedges: little of it leaves below ~10 degrees
+  if (sa >= 0.0) return I.x * (I.y + I.z * sa * smoothstep(0.03, 0.3, sa) + beam);
+  return I.x * (I.y + beam + (1.0 - I.y) * 0.6 * smoothstep(0.0, 0.4, -sa) * step(I.w, 0.5));
+}
+`;
+
+// ---- 1: sky, mountains, snow ----
+const BGFS = `#version 300 es
+${COMMON}
+uniform vec3 uSkyNat, uMoonDir, uMoonCol; uniform float uMoonOn;
+uniform vec4 uGlow[4];   // az, angular width, distance (m), strength
+uniform vec3 uGlowC[4];
+uniform vec4 uPool[4];   // x, y, radius, illuminance (lux) on the snow
+uniform vec3 uPoolC[4];
+uniform vec3 uNearP, uNearC; uniform float uNearI;
+uniform vec4 uSki;       // az, el0, el1, strength
+out vec4 o;
+float hash13(vec3 p3) { p3 = fract(p3 * 0.1031); p3 += dot(p3, p3.zyx + 31.32); return fract((p3.x + p3.y) * p3.z); }
+float vnoise(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1, 0)), f.x), mix(hash12(i + vec2(0, 1)), hash12(i + vec2(1, 1)), f.x), f.y); }
+float fbm(vec2 p) { return 0.55 * vnoise(p) + 0.3 * vnoise(p * 2.13 + 7.1) + 0.15 * vnoise(p * 4.7 + 3.3); }
+vec3 skyGlow(float az, float el) {
+  vec3 s = vec3(0.0);
+  for (int i = 0; i < 4; i++) {
+    float da = az - uGlow[i].x; da = mod(da + PI, 2.0 * PI) - PI;
+    float w = uGlow[i].y;
+    float hz = exp(-da * da / (w * w));
+    float ev = max(el, 0.0);
+    s += uGlowC[i] * uGlow[i].w * hz * (exp(-ev / 0.06) * 0.7 + exp(-ev / 0.35) * 0.3);
+  }
+  return s;
+}
+vec3 snowAmb(vec2 p) {
+  vec3 e = uSkyNat * 2.2;
+  for (int i = 0; i < 4; i++) { vec2 d = p - uPool[i].xy; e += uPoolC[i] * uPool[i].w * exp(-dot(d, d) / (uPool[i].z * uPool[i].z)); }
+  return e;
+}
+void main() {
+  vec3 v = rayDir(gl_FragCoord.xy);
+  float az = atan(v.x, v.y), el = asin(clamp(v.z, -1.0, 1.0));
+  vec3 eye = vec3(0.0, 0.0, uZ0);
+  float hm = mount(az), hb = browEl(az);
+  vec3 sky = uSkyNat * (0.6 + 0.6 * exp(-max(el, 0.0) / 0.25)) + skyGlow(az, el);
+  vec3 col;
+  if (el > hm) {
+    col = sky;
+    // stars, dimmed by airmass
+    float cell = 0.0045;
+    vec2 g = vec2(az, el) / cell; vec2 gi = floor(g);
+    float h = hash12(gi + 17.0);
+    if (h > 0.9) {
+      vec2 sp = gi + vec2(hash12(gi + 3.1), hash12(gi + 9.7)) * 0.8 + 0.1;
+      vec2 dd = (g - sp) * cell; dd.x *= cos(el);
+      float mag = pow(hash12(gi + 5.5), 9.0);
+      float am = 1.0 / max(sin(el) + 0.15 * pow(max(el, 0.0) + 0.04, 0.3), 0.04);
+      float tw = 0.75 + 0.25 * sin(uTime * (3.0 + 6.0 * hash12(gi)) + h * 40.0);
+      float spr = uPix * 0.6;
+      float sE = 3.5e-8 * (0.02 + mag) * exp(-0.12 * am) * tw;
+      col += vec3(0.9 + 0.2 * hash12(gi + 1.0), 0.95, 1.05 - 0.2 * hash12(gi + 2.0)) * sE * exp(-dot(dd, dd) / (2.0 * spr * spr)) / (2.0 * PI * spr * spr);
+    }
+    // the winter milky way, faint
+    vec3 mwp = normalize(vec3(0.55, -0.35, 0.76));
+    float b = dot(v, mwp);
+    col += vec3(0.85, 0.9, 1.0) * 0.7e-4 * exp(-b * b / 0.02) * (0.6 + 0.6 * fbm(vec2(az, el) * 22.0)) * smoothstep(0.0, 0.2, el);
+    // the moon
+    if (uMoonOn > 0.5) {
+      float cm = dot(v, uMoonDir), r = acos(clamp(cm, -1.0, 1.0));
+      float R = 0.0045;
+      float disc = smoothstep(R + uPix * 0.7, R - uPix * 0.7, r);
+      col += uMoonCol * (disc / (PI * R * R) + 0.012 * exp(-r / 0.04) / (2.0 * PI * 0.04 * 0.04) + 0.0015 * exp(-r / 0.3) / (2.0 * PI * 0.09));
+    }
+  } else if (el > 0.0 || el > hb) {
+    if (el > 0.0) {
+      // mountainside: snow and forest, hazed by the distance
+      float dist = 12000.0 + 2500.0 * sin(az * 3.0);
+      float f = fbm(vec2(az * 60.0, el * 260.0));
+      float forest = smoothstep(0.45, 0.62, f) * (1.0 - smoothstep(hm - 0.008, hm, el) * 0.6);
+      vec3 amb = uSkyNat * 2.0 + skyGlow(az, 0.0) * 1.6;
+      if (uMoonOn > 0.5) amb += uMoonCol * max(uMoonDir.z, 0.0) * 0.6;
+      vec3 snow = amb * 0.8 / PI * mix(1.0, 0.08, forest);
+      // the floodlit run
+      float da = az - uSki.x;
+      float track = exp(-pow(da - 0.002 * sin((el - uSki.y) / (uSki.z - uSki.y) * 9.0), 2.0) / (2.0 * 0.0016 * 0.0016));
+      snow += vec3(0.95, 0.97, 1.0) * uSki.w * track * smoothstep(uSki.y - 0.002, uSki.y + 0.001, el) * smoothstep(uSki.z + 0.003, uSki.z - 0.001, el);
+      float ht = 1.0 - exp(-dist / 30000.0);
+      col = mix(snow, sky, ht);
+    } else {
+      // valley floor
+      float r = uZ0 / tan(-el);
+      vec2 p = v.xy / length(v.xy) * r;
+      float f = fbm(p / 260.0), hedge = fbm(p / 70.0 + 3.0);
+      float forest = smoothstep(0.55, 0.7, f) + 0.5 * smoothstep(0.62, 0.7, hedge);
+      vec3 e = snowAmb(p);
+      if (uMoonOn > 0.5) e += uMoonCol * max(uMoonDir.z, 0.0) * 0.6;
+      vec3 snow = e * 0.8 / PI * mix(1.0, 0.1, clamp(forest, 0.0, 1.0));
+      col = mix(snow, sky, 1.0 - exp(-r / 26000.0));
+    }
+  } else {
+    // the near slope
+    float t = groundT(v);
+    vec3 p = eye + v * t;
+    vec3 e = uSkyNat * 2.2 + skyGlow(az, 0.05) * 1.2;
+    if (uMoonOn > 0.5) e += uMoonCol * max(uMoonDir.z, 0.0) * 0.6;
+    vec3 ld = uNearP - p; float d2 = dot(ld, ld); vec3 ldn = ld * inversesqrt(d2);
+    float cosz = max(ldn.z * 0.998 + 0.06 * dot(ldn.xy, -normalize(p.xy)), 0.0);
+    float sa = -ldn.z; // elevation of the direction leaving the lamp
+    float Ic = 0.06 + 0.94 * smoothstep(0.03, 0.5, -sa);
+    e += uNearC * uNearI * Ic * cosz / d2;
+    float sast = 0.85 + 0.3 * fbm(p.xy * vec2(0.35, 1.1));
+    col = e * 0.82 / PI * sast;
+    // a few glints of the snow surface catching the lamp
+    vec2 gc = floor(p.xy * 9.0);
+    float hh = hash12(gc + floor(uTime * 0.5));
+    col += uNearC * uNearI / d2 * 3e-3 * step(0.996, hh) * smoothstep(60.0, 5.0, t);
+  }
+  o = vec4(col, 1.0);
+}`;
+
+// ---- 2: pillars, one instance per light ----
+const PVS = `#version 300 es
+${COMMON}
+in vec2 aC; in vec4 aP; in vec3 aCol; in vec4 aI;
+flat out vec4 vP; flat out vec3 vCol; flat out vec4 vI; flat out float vId;
+void main() {
+  vP = aP; vCol = aCol; vI = aI; vId = float(gl_InstanceID);
+  vec3 S = aP.xyz; float az0, lo, hi, D = 1e7;
+  float m = 9.0 * uSig + 0.004;
+  if (aP.w < 0.5) {
+    vec3 rel = S - vec3(0.0, 0.0, uZ0);
+    D = max(length(rel.xy), 1.0);
+    az0 = atan(rel.x, rel.y);
+    lo = atan((-S.z - uZ0) / D) - m - 0.002;
+    hi = atan((2.5 * uH - S.z - uZ0) / D) + 2.0 * m;
+  } else {
+    float me = asin(S.z); az0 = atan(S.x, S.y);
+    lo = -me - 2.5 * m - 0.01; hi = max(-me + 2.5 * m + 0.01, me - 0.03);
+  }
+  float el = clamp(mix(lo, hi, aC.y), -1.45, 1.45);
+  float w = 0.0018 + 2.0 * 4.5 * uSig * (abs(tan(el)) + 0.02) + 2.0 / D + uPix * 2.0;
+  float az = az0 + aC.x * w / max(cos(el), 0.05);
+  gl_Position = proj(vec3(sin(az) * cos(el), cos(az) * cos(el), sin(el)));
+}`;
+const PFS = `#version 300 es
+${COMMON}
+flat in vec4 vP; flat in vec3 vCol; flat in vec4 vI; flat in float vId;
+uniform vec3 uWind; uniform float uFrame;
+out vec4 o;
+float fres(float c) { // unpolarised Fresnel for ice, n = 1.31, with the slab's back face
+  c = clamp(c, 0.0, 1.0); float n = 1.31; float s2 = 1.0 - c * c; float ct = sqrt(max(0.0, 1.0 - s2 / (n * n)));
+  float rs = (c - n * ct) / (c + n * ct), rp = (n * c - ct) / (n * c + ct);
+  float R = 0.5 * (rs * rs + rp * rp); return 2.0 * R / (1.0 + R);
+}
+float dens(vec3 x) {
+  float z = x.z / (uH * (1.0 + 0.16 * sin(x.x / 1300.0 + 0.4 * sin(x.y / 900.0)) * sin(x.y / 1700.0 + 1.0) + 0.06 * sin(x.x / 380.0 - x.y / 520.0)));
+  float prof = exp(-z * 1.2) * smoothstep(1.0, 0.82, z) * smoothstep(-0.02, 0.03, z);
+  vec3 q = x - uWind * uTime;
+  float s1 = sin(q.x / 173.0 + sin(q.y / 311.0)) * sin(q.y / 137.0 + 1.3 * sin(q.z / 41.0 + q.x / 517.0));
+  float s2 = sin(q.x / 47.0 - q.z / 23.0 + 2.0 * sin(q.y / 89.0)) * sin(q.y / 59.0 + q.z / 31.0);
+  return prof * clamp(0.85 + 0.45 * s1 + 0.25 * s2, 0.15, 2.0);
+}
+void main() {
+  vec3 v = rayDir(gl_FragCoord.xy);
+  vec3 eye = vec3(0.0, 0.0, uZ0);
+  float vh = max(length(v.xy), 1e-4), E = v.z / vh;
+  float t1 = v.z > 1e-5 ? (uH * 1.25 - uZ0) / v.z : 1e7;
+  t1 = min(t1, groundT(v));
+  vec3 S = vP.xyz; bool dirl = vP.w > 0.5;
+  float ta = 0.0, tb = t1;
+  if (!dirl) {
+    vec2 rel = S.xy; float D = length(rel);
+    tb = min(tb, D / vh * 1.01);
+    float Da = dot(rel, v.xy) / vh;
+    if (abs(v.z) > 2e-5) {
+      float h = 0.5 * (S.z + uZ0 + Da * E);
+      float ts = (h - uZ0) / v.z;
+      float rs = ts * vh;
+      float dr = 5.5 * uSig * max(Da - rs, 1.0) / max(abs(E), 1e-3) + 3.0;
+      ta = max(ta, ts - dr / vh); tb = min(tb, ts + dr / vh);
+    }
+  } else { tb = min(tb, 30000.0); }
+  if (tb <= ta) discard;
+  const int N = 14;
+  float jit = hash12(gl_FragCoord.xy + vec2(vId * 7.13, uFrame * 1.618));
+  float dt = (tb - ta) / float(N);
+  float s2i = 1.0 / (2.0 * uSig * uSig), pn = 1.0 / (2.0 * PI * uSig * uSig);
+  float beta = uNA * 0.35 + 2.5e-5;
+  float acc = 0.0;
+  for (int k = 0; k < N; k++) {
+    float t = ta + (float(k) + fract(jit + float(k) * 0.618034)) * dt;
+    vec3 x = eye + v * t;
+    vec3 din; float Ein;
+    if (dirl) { din = -S; Ein = vI.x; }
+    else { vec3 Lr = x - S; float d = length(Lr); din = Lr / d; Ein = lampI(vI, din.z) / (d * d) * exp(-beta * d); }
+    vec3 hv = normalize(-v - din);
+    float ct = abs(hv.z);
+    float tau2 = 2.0 * (1.0 - ct);
+    float p = pn * exp(-tau2 * s2i);
+    if (p < 1e-4) continue;
+    acc += uNA * dens(x) * fres(abs(dot(hv, -v))) * p * 0.25 * Ein * exp(-beta * t);
+  }
+  o = vec4(vCol * acc * dt, 1.0);
+}`;
+
+// ---- 3: the lights themselves ----
+const SVS = `#version 300 es
+${COMMON}
+in vec4 aP; in vec3 aCol; in vec4 aI;
+out vec3 vE; out float vSz, vSh;
+uniform float uHaloAng, uK;
+void main() {
+  vec3 eye = vec3(0.0, 0.0, uZ0);
+  vec3 d = aP.xyz - eye; float dist = length(d); vec3 n = d / dist;
+  float az = atan(n.x, n.y), el = asin(n.z);
+  float hidden = (aP.w > 0.5 || el < browEl(az) || (el < mount(az) && dist > 9500.0 && el > 0.0 && false)) ? 1.0 : 0.0;
+  float I = lampI(aI, -n.z);
+  float beta = uNA * 0.35 + 2.5e-5;
+  vE = aCol * I / (dist * dist) * exp(-beta * dist);
+  vSh = clamp(uHaloAng / uPix, 1.5, 40.0);
+  float Lh = dot(vE, vec3(0.2126, 0.7152, 0.0722)) / (uPix * uPix) * 0.07 / (2.0 * PI * vSh * vSh) * uK;
+  float sz = clamp(2.0 * vSh * sqrt(2.0 * log(max(Lh / 0.004, 2.0))) + 4.0, 5.0, 200.0);
+  vSz = sz;
+  vec4 c = proj(n);
+  if (hidden > 0.5) c = vec4(0.0, 0.0, 2.0, 1.0);
+  gl_Position = c; gl_PointSize = sz;
+}`;
+const SFS = `#version 300 es
+${COMMON}
+in vec3 vE; in float vSz, vSh;
+out vec4 o;
+void main() {
+  vec2 q = (gl_PointCoord - 0.5) * vSz; float r2 = dot(q, q);
+  float sc = 0.75;
+  float win = 1.0 - smoothstep(0.6, 1.0, sqrt(r2) / (0.5 * vSz));
+  float k = 0.93 * exp(-r2 / (2.0 * sc * sc)) / (2.0 * PI * sc * sc) + 0.07 * win * exp(-r2 / (2.0 * vSh * vSh)) / (2.0 * PI * vSh * vSh);
+  o = vec4(vE * k / (uPix * uPix), 1.0);
+}`;
+
+// ---- 4: temporal accumulation ----
+const AFS = `#version 300 es
+precision highp float;
+uniform sampler2D uCur, uPrev; uniform float uA;
+out vec4 o;
+void main() { ivec2 p = ivec2(gl_FragCoord.xy); o = mix(texelFetch(uPrev, p, 0), texelFetch(uCur, p, 0), uA); }`;
+
+// ---- 5: trees, and the sensor ----
+const OFS = `#version 300 es
+${COMMON}
+uniform sampler2D uTex; uniform float uK;
+uniform vec4 uTree[36]; uniform int uNT;
+uniform vec3 uNearP, uNearC; uniform float uNearI; uniform vec3 uTreeAmb;
+out vec4 o;
+vec3 aces(vec3 x) { return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+void main() {
+  vec3 c = texelFetch(uTex, ivec2(gl_FragCoord.xy), 0).rgb;
+  vec3 v = rayDir(gl_FragCoord.xy);
+  float az = atan(v.x, v.y), el = asin(clamp(v.z, -1.0, 1.0));
+  float cover = 0.0; vec3 tc = vec3(0.0); float best = 1e9;
+  for (int i = 0; i < 36; i++) {
+    if (i >= uNT) break;
+    vec4 T = uTree[i];
+    float d = T.y;
+    float zb = -1.6 - uSlope * d;
+    float e0 = atan(zb / d), e1 = atan((zb + T.z) / d);
+    if (el < e0 - 0.002 || el > e1) continue;
+    float da = az - T.x; da = mod(da + PI, 2.0 * PI) - PI; da *= cos(el);
+    float y = clamp((tan(el) * d - zb) / T.z, 0.0, 1.0);
+    float tiers = 11.0 + floor(T.w * 8.0);
+    float yy = y * tiers + T.w * 3.0 + 0.25 * sin(y * 23.0 + T.w * 9.0);
+    float ft = fract(yy);
+    float tw = 0.75 + 0.5 * hash12(vec2(floor(yy), T.w * 100.0));
+    float hwm = pow(1.0 - y, 0.9) * 0.2 * T.z * (0.5 + 0.5 * pow(ft, 1.6) * tw) * (0.9 + 0.2 * sin(y * 37.0 + T.w * 20.0));
+    hwm += 0.12 * step(y, 0.08);
+    float jag = 0.05 * T.z * (1.0 - y) * (sin(da * d * 11.0 + y * 70.0) * 0.5 + 0.5) * (0.4 + ft);
+    float hw = (hwm - jag) / d;
+    float aa = uPix * 1.2;
+    float m = smoothstep(hw + aa, hw - aa, abs(da)) * smoothstep(1.0, 0.985, y);
+    if (m > 0.0 && d < best + 400.0) {
+      // snow on the top of each tier, lit faintly by the sky and by the lamp on the lane
+      vec3 P = vec3(sin(T.x) * d, cos(T.x) * d, uZ0 + zb + y * T.z);
+      vec3 ld = uNearP - P; float d2 = dot(ld, ld);
+      float sa = -ld.z / sqrt(d2);
+      float lamp = uNearI / d2 * (0.06 + 0.94 * smoothstep(0.03, 0.5, -sa)) * 0.5;
+      float snowy = smoothstep(0.55, 0.95, ft) * (0.6 + 0.4 * sin(da * d * 3.0 + y * 13.0));
+      vec3 alb = mix(vec3(0.012, 0.016, 0.014), vec3(0.55, 0.58, 0.62), snowy * 0.45);
+      vec3 col = alb / PI * (uTreeAmb + uNearC * lamp);
+      if (d < best) { tc = mix(tc, col, m); best = d; cover = max(cover, m); }
+      else { cover = max(cover, m); }
+    }
+  }
+  c = mix(c, tc, cover);
+  vec3 x = aces(c * uK);
+  x = pow(x, vec3(1.0 / 2.2));
+  x += (hash12(gl_FragCoord.xy + fract(uTime) * 91.0) - 0.5) / 255.0;
+  o = vec4(x, 1.0);
+}`;
+
+const BG = prog(FSQ, BGFS), PI_ = prog(PVS, PFS), SP = prog(SVS, SFS), AC = prog(FSQ, AFS), OUT = prog(FSQ, OFS);
+
+// buffers
+const STRIDE = 11, MAXL = L.length + 1;
+const inst = new Float32Array(MAXL * STRIDE);
+const ibuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, ibuf); gl.bufferData(gl.ARRAY_BUFFER, inst.byteLength, gl.DYNAMIC_DRAW);
+const cbuf = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, cbuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, 0, 1, 0, -1, 1, 1, 1]), gl.STATIC_DRAW);
+function attrs(p, divisor) {
+  const bind = (name, size, off) => { const loc = gl.getAttribLocation(p, name); if (loc < 0) return; gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, size, gl.FLOAT, false, STRIDE * 4, off * 4); gl.vertexAttribDivisor(loc, divisor); };
+  gl.bindBuffer(gl.ARRAY_BUFFER, ibuf); bind('aP', 4, 0); bind('aCol', 3, 4); bind('aI', 4, 7);
+}
+const pvao = gl.createVertexArray(); gl.bindVertexArray(pvao);
+{ const loc = gl.getAttribLocation(PI_.p, 'aC'); gl.bindBuffer(gl.ARRAY_BUFFER, cbuf); gl.enableVertexAttribArray(loc); gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0); }
+attrs(PI_.p, 1);
+const svao = gl.createVertexArray(); gl.bindVertexArray(svao); attrs(SP.p, 0);
+const evao = gl.createVertexArray();
+gl.bindVertexArray(null);
+
+let W = 0, H = 0, DPR = 1, rtCur = null, rtAcc = [null, null], accI = 0, accValid = false;
+function mkRT() {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA16F, W, H, 0, gl.RGBA, gl.HALF_FLOAT, null);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); return { t, f };
+}
+function freeRT(r) { if (r) { gl.deleteTexture(r.t); gl.deleteFramebuffer(r.f); } }
+function resize() {
+  DPR = Math.min(window.devicePixelRatio || 1, 1.5);
+  const w = Math.round(innerWidth * DPR), h = Math.round(innerHeight * DPR);
+  if (w === W && h === H) return;
+  W = cv.width = w; H = cv.height = h;
+  freeRT(rtCur); freeRT(rtAcc[0]); freeRT(rtAcc[1]);
+  rtCur = mkRT(); rtAcc = [mkRT(), mkRT()]; accValid = false;
+}
+addEventListener('resize', resize);
+
+// ---------------- state ----------------
+const SIGS = [0.3, 0.7, 1.5, 3.0];            // degrees of plate tilt (rms per axis)
+const WINDS = [{ n:'still air', f:0, v:0.3 }, { n:'a light breeze', f:0.8, v:2.5 }, { n:'a fresh wind', f:2.2, v:7 }];
+const DENS = [{ NA:1.0e-4, n:'thin' }, { NA:3.0e-4, n:'moderate' }, { NA:9.0e-4, n:'thick' }];
+const TOPS = [120, 300, 700];
+const EVS = [-1, 0, 1, 2];
+const TIMES = [1, 10];
+let sigIdx = 1, windIdx = 0, densIdx = 1, topIdx = 1, evIdx = 1, tIdx = 0, moonOn = false, paused = false, hideText = false;
+let fovV = 44 * Math.PI / 180, fovT = fovV;
+let mx = 0.5, my = 0.45, sx = 0.5, sy = 0.45, simT = 0, frameN = 0, selected = null;
+const sigEff = () => Math.hypot(SIGS[sigIdx], WINDS[windIdx].f) * Math.PI / 180;
+const MOON = (() => { const az = 0.95, el = 0.058; return { az, el, dir: [Math.sin(az) * Math.cos(el), Math.cos(az) * Math.cos(el), Math.sin(el)] }; })();
+const MOONE = 0.0035; // lux after ~14 airmasses of extinction, a gibbous moon
+
+function camera() {
+  const yaw = (sx - 0.5) * 1.25, pitch = 0.1 + (0.45 - sy) * 0.42;
+  const f = [Math.sin(yaw) * Math.cos(pitch), Math.cos(yaw) * Math.cos(pitch), Math.sin(pitch)];
+  const r = [Math.cos(yaw), -Math.sin(yaw), 0];
+  const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+  return { f, r, u, tan: Math.tan(fovV / 2), asp: W / H };
+}
+function project(c, p) {
+  const d = [p[0], p[1], p[2] - Z0], l = Math.hypot(...d), n = d.map(x => x / l);
+  const z = n[0] * c.f[0] + n[1] * c.f[1] + n[2] * c.f[2]; if (z < 0.05) return null;
+  const x = (n[0] * c.r[0] + n[1] * c.r[1]) / z / (c.tan * c.asp), y = (n[0] * c.u[0] + n[1] * c.u[1] + n[2] * c.u[2]) / z / c.tan;
+  return [(x * 0.5 + 0.5) * innerWidth, (0.5 - y * 0.5) * innerHeight];
+}
+
+// ---------------- per-frame lights ----------------
+const KIND = { street:'street lamp', window:'lit window', flood:'sports-field floodlight', hwy:'highway lamp', grow:'greenhouse roof', farm:'farmyard lamp', ski:'ski-run floodlight', beacon:'aviation beacon on the radio mast', near:'old lamp on the lane', car:'car on the highway' };
+function fillInstances(t) {
+  let n = 0;
+  for (const c of CARS) {
+    const s = ((c.s + c.v * t) % 12000 + 18000) % 12000 - 6000, l = L[c.i];
+    l.x = s; l.y = hwy(s); l.z = 1.2;
+  }
+  for (const l of L) {
+    const o = n * STRIDE, sp = SPD[l.spd];
+    let I0 = l.I0;
+    if (l.kind === 'beacon') I0 *= (t % 1.5) < 0.5 ? 1 : 0.0;
+    if (l.kind === 'window') I0 *= 0.7 + 0.3 * Math.sin(l.r * 50 + t * 0.01);
+    inst[o] = l.x; inst[o + 1] = l.y; inst[o + 2] = l.z; inst[o + 3] = 0;
+    inst[o + 4] = sp.rgb[0]; inst[o + 5] = sp.rgb[1]; inst[o + 6] = sp.rgb[2];
+    inst[o + 7] = I0; inst[o + 8] = l.k0; inst[o + 9] = l.k1; inst[o + 10] = l.kb; n++;
+  }
+  if (moonOn) {
+    const o = n * STRIDE, c = SPD.moon.rgb;
+    inst.set([MOON.dir[0], MOON.dir[1], MOON.dir[2], 1, c[0], c[1], c[2], MOONE, 0, 0, 0], o); n++;
+  }
+  gl.bindBuffer(gl.ARRAY_BUFFER, ibuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst, 0, n * STRIDE);
+  return n;
+}
+
+// sky glow and snow pools, summed from the lights
+function glowParams() {
+  const groups = [
+    { f: l => ['street', 'window', 'flood'].includes(l.kind) && Math.hypot(l.x - TC[0], l.y - TC[1]) < 2200, c: TC, R: 1300 },
+    { f: l => l.kind === 'grow', c: GH, R: 420 },
+    { f: l => Math.hypot(l.x - VC[0], l.y - VC[1]) < 900, c: VC, R: 520 },
+    { f: l => l.kind === 'hwy', c: [600, hwy(600)], R: 2600 }];
+  const glow = [], glowC = [], pool = [], poolC = [];
+  for (const g of groups) {
+    let flux = 0, up = 0; const rgb = [0, 0, 0];
+    for (const l of L) if (g.f(l)) {
+      const F = l.I0 * 3.8;                                   // downward lumens, roughly
+      const U = l.I0 * (l.k0 * 3.1 + l.k1 * 1.6 * 0.8);      // upward lumens: direct, plus what the snow returns
+      flux += F; up += U; const c = SPD[l.spd].rgb; for (let i = 0; i < 3; i++) rgb[i] += c[i] * U;
+    }
+    const s = Math.max(1e-9, rgb[0] * 0.2126 + rgb[1] * 0.7152 + rgb[2] * 0.0722);
+    const col = rgb.map(v => v / s);
+    const d = Math.hypot(g.c[0], g.c[1]), az = Math.atan2(g.c[0], g.c[1]);
+    glow.push(az, Math.max(0.15, Math.atan(g.R * 2.2 / d)), d, up * 2.2e-11 * (DENS[densIdx].NA / 3e-4) ** 0.5);
+    glowC.push(...col);
+    pool.push(g.c[0], g.c[1], g.R * 1.1, flux / (Math.PI * g.R * g.R) * 0.06);
+    poolC.push(...col);
+  }
+  return { glow, glowC, pool, poolC };
+}
+let GP = glowParams();
+
+// ---------------- HUD ----------------
+function fmtD(m) { return m >= 1000 ? (m / 1000).toFixed(1) + ' km' : Math.round(m) + ' m'; }
+function deg(r) { return (r * 180 / Math.PI).toFixed(1) + '°'; }
+function upShare() {
+  // share of the pillar light that leaves the snow rather than the lamp, for a ray 3 degrees up
+  let d = 0, s = 0; const sa = Math.sin(8 * Math.PI / 180), t = Math.min(1, Math.max(0, (sa - 0.03) / 0.27)), ob = t * t * (3 - 2 * t);
+  for (const l of L) if (l.kind === 'street' || l.kind === 'hwy') { d += l.I0 * l.k0; s += l.I0 * l.k1 * sa * ob; }
+  return s / (d + s);
+}
+function updateHud() {
+  const H_ = TOPS[topIdx], NA = DENS[densIdx].NA, vis = 3.912 / (NA * 1.0 + 2.5e-5);
+  document.getElementById('cap').textContent =
+    `light pillars over a valley at −19 °C: ice plates floating face-down, each a level mirror · the town: ${ERAS[era]} · ${WINDS[windIdx].n}` + (moonOn ? ' · moon up' : '') + (TIMES[tIdx] > 1 ? ' · time-lapse' : '') + (paused ? ' · held' : '');
+  document.getElementById('l1').textContent =
+    `plates tilted ${SIGS[sigIdx]}° rms${WINDS[windIdx].f ? ` + ${WINDS[windIdx].f}° of wind flutter` : ''} · ${DENS[densIdx].n} diamond dust, plate face ${(NA * 1e4).toFixed(1)} cm² per m³, visibility ~${fmtD(vis)} · inversion top ${H_} m, eye at ${Z0} m · ${L.length} lights`;
+  const sh = upShare();
+  document.getElementById('l2').textContent =
+    `a level mirror at height h shows a lamp at height 2h: every pillar ends at the same ceiling, atan((2H − z − ${Z0}) / D) · near the horizon pillars are threads (sideways throw 2τ·tan e) · of the street lamps' light 8° up, ${Math.round(sh * 100)}% comes off the lit snow, ${Math.round((1 - sh) * 100)}% straight from the lamps`;
+  let l3 = '', l4 = '';
+  if (selected) {
+    const l = selected, D = Math.hypot(l.x, l.y), sp = SPD[l.spd];
+    const top = Math.atan((2 * H_ - l.z - Z0) / D), base = Math.atan((l.z - Z0) / D);
+    l3 = `${KIND[l.kind]}: ${sp.name}, chromaticity x ${sp.xy[0].toFixed(3)} y ${sp.xy[1].toFixed(3)} · ${fmtD(D)} away at ${deg(base)} · its pillar reaches ${deg(top)}` + (top < base ? ' (the inversion is below it: no pillar)' : '');
+    const up3 = l.I0 * (l.k0 + l.kb);
+    l4 = `peak ${Math.round(l.I0).toLocaleString('en-US')} cd downward, ~${Math.round(up3).toLocaleString('en-US')} cd just above the horizontal (${l.k0 + l.kb > 0 ? 'leaking past the fitting' : 'none: a full cut-off, its pillar is the snow it lights'}) · at ${fmtD(D)} that is ${(up3 / (D * D) * 1e3).toFixed(3)} mlx at the crystals`;
+  } else {
+    l3 = `zoom ${Math.round(fovV * 180 / Math.PI)}° · exposure ${EVS[evIdx] > 0 ? '+' : ''}${EVS[evIdx]} EV · click a light to ask it about its pillar`;
+    l4 = moonOn ? `the moon is ${deg(MOON.el)} up: its pillar is a sub-moon ${deg(MOON.el)} below the horizon, the same mirrors seen from above` : `the brightest columns are the greenhouses: crops lit all night, leaking it through glass roofs in red and blue`;
+  }
+  document.getElementById('l3').textContent = l3;
+  document.getElementById('l4').textContent = l4;
+}
+
+// ---------------- input ----------------
+let downAt = null;
+cv.addEventListener('pointermove', e => { mx = e.clientX / innerWidth; my = e.clientY / innerHeight; });
+cv.addEventListener('pointerdown', e => { downAt = [e.clientX, e.clientY]; });
+cv.addEventListener('pointerup', e => {
+  if (e.pointerType !== 'mouse') { mx = e.clientX / innerWidth; my = e.clientY / innerHeight; }
+  const c = camera(); let best = null, bd = 28;
+  for (const l of L) {
+    const p = project(c, [l.x, l.y, l.z]); if (!p) continue;
+    const D = Math.hypot(l.x, l.y), el = Math.atan2(l.z - Z0, D);
+    const d = Math.hypot(p[0] - e.clientX, p[1] - e.clientY) - Math.log10(l.I0) * 2;
+    if (d < bd) { bd = d; best = l; }
+  }
+  selected = best; updateHud();
+});
+cv.addEventListener('wheel', e => { fovT = Math.max(8, Math.min(75, fovT * 180 / Math.PI * (e.deltaY > 0 ? 1.12 : 1 / 1.12))) * Math.PI / 180; e.preventDefault(); }, { passive:false });
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '4') sigIdx = +k - 1;
+  else if (k === 'w') windIdx = (windIdx + 1) % WINDS.length;
+  else if (k === 'd') { densIdx = (densIdx + 1) % DENS.length; GP = glowParams(); }
+  else if (k === 'u') topIdx = (topIdx + 1) % TOPS.length;
+  else if (k === 'l') { era = 1 - era; applyEra(); GP = glowParams(); }
+  else if (k === 'm') moonOn = !moonOn;
+  else if (k === 'e') evIdx = (evIdx + 1) % EVS.length;
+  else if (k === 't') tIdx = (tIdx + 1) % TIMES.length;
+  else if (k === 'h') hideText = !hideText;
+  else if (k === ' ') { paused = !paused; e.preventDefault(); }
+  else return;
+  accValid = false;
+  for (const id of ['hud', 'hint']) document.getElementById(id).style.display = hideText ? 'none' : 'block';
+  updateHud();
+});
+
+// ---------------- loop ----------------
+let last = performance.now(), hudT = 0, lastCam = '';
+resize();
+function frame(now) {
+  resize();
+  const rdt = Math.min(0.05, (now - last) / 1000); last = now;
+  if (!paused) simT += rdt * TIMES[tIdx];
+  sx += (mx - sx) * (1 - Math.exp(-rdt / 0.5)); sy += (my - sy) * (1 - Math.exp(-rdt / 0.5));
+  fovV = Math.exp(Math.log(fovV) + (Math.log(fovT) - Math.log(fovV)) * (1 - Math.exp(-rdt / 0.2)));
+  const c = camera(), pix = 2 * c.tan / H;
+  const camKey = [sx, sy, fovV].map(v => v.toFixed(4)).join();
+  const moved = camKey !== lastCam; lastCam = camKey;
+  const nInst = fillInstances(simT);
+  const sig = sigEff(), Hh = TOPS[topIdx], NA = DENS[densIdx].NA, wind = WINDS[windIdx];
+  const K = 260 * Math.pow(2, EVS[evIdx]);
+  const near = L.find(l => l.kind === 'near'), nearC = SPD[near.spd].rgb;
+  const skyNat = [0.55e-4, 0.7e-4, 1.05e-4].map(v => v * (moonOn ? 3.5 : 1));
+  const setCommon = U => {
+    gl.uniform2f(U.uRes, W, H); gl.uniform3fv(U.uF, c.f); gl.uniform3fv(U.uR, c.r); gl.uniform3fv(U.uU, c.u);
+    gl.uniform1f(U.uTan, c.tan); gl.uniform1f(U.uAsp, c.asp); gl.uniform1f(U.uPix, pix);
+    gl.uniform1f(U.uZ0, Z0); gl.uniform1f(U.uH, Hh); gl.uniform1f(U.uSig, sig); gl.uniform1f(U.uNA, NA);
+    gl.uniform1f(U.uTime, simT); gl.uniform1f(U.uSlope, SLOPE);
+  };
+  // 1: background
+  gl.bindFramebuffer(gl.FRAMEBUFFER, rtCur.f); gl.viewport(0, 0, W, H); gl.disable(gl.BLEND);
+  gl.useProgram(BG.p); gl.bindVertexArray(evao); setCommon(BG.U);
+  gl.uniform3fv(BG.U.uSkyNat, skyNat);
+  gl.uniform3fv(BG.U.uMoonDir, MOON.dir); gl.uniform3fv(BG.U.uMoonCol, SPD.moon.rgb.map(v => v * MOONE)); gl.uniform1f(BG.U.uMoonOn, moonOn ? 1 : 0);
+  gl.uniform4fv(BG.U.uGlow, GP.glow); gl.uniform3fv(BG.U.uGlowC, GP.glowC); gl.uniform4fv(BG.U.uPool, GP.pool); gl.uniform3fv(BG.U.uPoolC, GP.poolC);
+  gl.uniform3f(BG.U.uNearP, near.x, near.y, near.z); gl.uniform3fv(BG.U.uNearC, nearC); gl.uniform1f(BG.U.uNearI, near.I0);
+  gl.uniform4f(BG.U.uSki, -0.42, Math.atan2(90 - Z0, 10200), Math.atan2(450 - Z0, 9600), 2.6e-4);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  // 2: pillars
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
+  gl.useProgram(PI_.p); gl.bindVertexArray(pvao); setCommon(PI_.U);
+  gl.uniform3f(PI_.U.uWind, -0.7 * wind.v, 0.4 * wind.v, -0.05); gl.uniform1f(PI_.U.uFrame, frameN % 997);
+  if (Hh > 0) gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, nInst);
+  // 3: the lamps
+  gl.useProgram(SP.p); gl.bindVertexArray(svao); setCommon(SP.U);
+  gl.uniform1f(SP.U.uHaloAng, 0.0035); gl.uniform1f(SP.U.uK, K);
+  gl.drawArrays(gl.POINTS, 0, nInst);
+  gl.disable(gl.BLEND);
+  // 4: accumulate
+  const prev = rtAcc[accI], next = rtAcc[1 - accI];
+  gl.bindFramebuffer(gl.FRAMEBUFFER, next.f);
+  gl.useProgram(AC.p); gl.bindVertexArray(evao);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, rtCur.t); gl.uniform1i(AC.U.uCur, 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, prev.t); gl.uniform1i(AC.U.uPrev, 1);
+  gl.uniform1f(AC.U.uA, (!accValid || moved) ? 1 : (paused ? 0.12 : 0.3));
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  accI = 1 - accI; accValid = true;
+  // 5: trees and the sensor
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
+  gl.useProgram(OUT.p); gl.bindVertexArray(evao); setCommon(OUT.U);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, next.t); gl.uniform1i(OUT.U.uTex, 0);
+  gl.uniform1f(OUT.U.uK, K);
+  gl.uniform4fv(OUT.U.uTree, TREES.flat()); gl.uniform1i(OUT.U.uNT, TREES.length);
+  gl.uniform3f(OUT.U.uNearP, near.x, near.y, near.z); gl.uniform3fv(OUT.U.uNearC, nearC); gl.uniform1f(OUT.U.uNearI, near.I0);
+  gl.uniform3fv(OUT.U.uTreeAmb, skyNat.map(v => v * 3));
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  frameN++;
+  hudT += rdt; if (hudT > 0.5) { hudT = 0; updateHud(); }
+  requestAnimationFrame(frame);
+}
+window.COLDCOLUMNS = { L, SPD, set: o => { if ('mx' in o) mx = sx = o.mx; if ('my' in o) my = sy = o.my; if ('fov' in o) fovV = fovT = o.fov * Math.PI / 180; if ('moon' in o) moonOn = o.moon; if ('era' in o) { era = o.era; applyEra(); GP = glowParams(); } if ('sig' in o) sigIdx = o.sig; if ('top' in o) topIdx = o.top; if ('ev' in o) evIdx = o.ev; if ('dens' in o) { densIdx = o.dens; GP = glowParams(); } accValid = false; updateHud(); } };
+updateHud();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
