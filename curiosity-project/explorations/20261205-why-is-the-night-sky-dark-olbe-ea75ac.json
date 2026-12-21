@@ -1,0 +1,48 @@
+{
+  "id": "20261205-why-is-the-night-sky-dark-olbe-ea75ac",
+  "date": "2026-12-05T10:09:58.812440",
+  "title": "Why Is the Night Sky Dark? Olbers' Paradox",
+  "question": "If the universe is vast and full of stars, why isn't every direction in the sky blazing with light?",
+  "summary": "A simple question about the darkness between the stars turns out to be evidence that the universe has a finite age, and that the sky really is glowing, just in microwaves.",
+  "content": "\n<p>On any clear night, look up and notice something so obvious it took astronomers three centuries to take seriously: the sky between the stars is dark. If the universe were infinite, eternal, and evenly filled with stars, every line of sight would eventually end on the surface of a star. The whole sky should blaze as bright as the face of the Sun. It doesn't. That simple observation, known as Olbers' paradox, turns out to be one of the cheapest and deepest pieces of evidence we have about the shape of cosmic history.</p>\n\n<h2>The Argument That Shouldn't Fail</h2>\n<p>The reasoning is elegant. Divide space into thin concentric shells around Earth. A distant shell holds more stars than a near one (the number grows with the square of the distance), but each of those stars looks dimmer (brightness falls with the square of the distance). The two effects cancel exactly: every shell contributes the same amount of light. Add infinitely many shells and you get infinite brightness, or, once nearer stars block farther ones, a sky uniformly as bright as a stellar surface. Kepler worried about this in 1610; Halley and de Ch\u00e9seaux sharpened it; Heinrich Olbers popularized it in 1823. The logic is airtight. So one of the premises must be wrong.</p>\n\n<h2>Failed Escapes</h2>\n<p>The first instinct was to blame dust: perhaps interstellar clouds absorb the missing light. But this cannot work. Dust that absorbs starlight for long enough heats up until it glows as brightly as the light it absorbs. In an eternal universe, the absorber becomes a radiator. Another idea was that stars are arranged hierarchically, in clusters of clusters, so the average density falls off with distance. This is possible in principle, but it requires a very contrived structure, and large-scale surveys show the universe becomes smooth on scales above a few hundred million light-years.</p>\n\n<h2>The Real Answer: The Universe Has an Age</h2>\n<p>Strangely, the first person to state the correct answer was not an astronomer but Edgar Allan Poe. In his 1848 prose poem <em>Eureka</em>, he suggested that the voids we see are regions from which light has not yet had time to reach us. Lord Kelvin later made the argument quantitative. The universe is about 13.8 billion years old, so we can only see light from within a finite volume, the observable universe. Within that volume there are simply not enough stars to cover the sky. Most lines of sight pass between galaxies and run back to a time before any stars existed.</p>\n<p>The finiteness of stellar lifetimes reinforces this. Even if you could wait forever, stars burn out. Calculations by Edward Harrison showed that the total energy available from all the stars is far too small to fill space with sunlike brightness. A bright sky would need far more fuel than the cosmos has.</p>\n\n<h2>Expansion and the Afterglow</h2>\n<p>Cosmic expansion adds a second effect. Light from distant galaxies is redshifted: its wavelengths are stretched and its energy diluted. This weakens the contribution of the most distant shells. But the deepest twist is this: if you follow a dark line of sight all the way back, it does end on a glowing surface. It ends on the hot plasma of the early universe, which filled all of space roughly 380,000 years after the Big Bang. The sky really is uniformly bright, just as Olbers' argument predicted. That light has been stretched by a factor of about 1,100, from a yellow-white glow near 3,000 kelvin down to microwaves at 2.7 kelvin. The dark night sky is the cosmic microwave background, redshifted out of sight.</p>\n\n<h2>Why It Matters</h2>\n<p>Olbers' paradox shows how a naive, everyday observation can constrain cosmology. Long before telescopes measured redshifts or radio antennas picked up the microwave background, the darkness of the night was quietly telling us that the universe is not infinitely old and unchanging. Sometimes the most important data are the things we have stopped noticing.</p>\n",
+  "tags": [
+    "cosmology",
+    "physics",
+    "astronomy",
+    "paradox",
+    "history-of-science"
+  ],
+  "perspectives": [
+    {
+      "title": "Cosmology Perspective",
+      "description": "The darkness is a direct consequence of a finite cosmic age and an expanding universe. We see only a limited observable volume, and light from its edge is heavily redshifted."
+    },
+    {
+      "title": "Thermodynamics Perspective",
+      "description": "Stars have finite fuel. Even ignoring age, the total energy all the stars could ever produce is far too small to bring space to stellar-surface temperatures. Absorbing dust can't help because it would heat up and glow."
+    },
+    {
+      "title": "History of Science Perspective",
+      "description": "The paradox lingered from Kepler to Olbers to Kelvin. Its correct resolution first appeared in a work of literature by Edgar Allan Poe, showing how intuition can run ahead of formal theory."
+    },
+    {
+      "title": "Philosophy of Science Perspective",
+      "description": "A trivially observable fact refuted the elegant model of an infinite, eternal, static universe. It shows the value of taking 'obvious' observations seriously and checking each hidden assumption."
+    }
+  ],
+  "connections": [
+    "The cosmic microwave background",
+    "Cosmological redshift and Hubble expansion",
+    "The observable universe and particle horizons",
+    "Stellar nucleosynthesis and stellar lifetimes",
+    "Thermal equilibrium and blackbody radiation",
+    "Steady-state versus Big Bang cosmology",
+    "Fractal and hierarchical models of matter distribution"
+  ],
+  "openQuestions": [
+    "If the universe is spatially infinite, how should we think about the infinitely many regions we can never see?",
+    "As accelerating expansion carries distant galaxies beyond our horizon, will far-future astronomers be able to work out the universe's history at all?",
+    "What fraction of the sky's total extragalactic light comes from sources we have still not detected?",
+    "Are there other everyday observations that quietly encode deep facts about cosmology?"
+  ]
+}
