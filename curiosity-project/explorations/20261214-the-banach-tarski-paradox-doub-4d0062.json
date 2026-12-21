@@ -1,0 +1,48 @@
+{
+  "id": "20261214-the-banach-tarski-paradox-doub-4d0062",
+  "date": "2026-12-14T10:10:26.351094",
+  "title": "The Banach-Tarski Paradox: Doubling a Ball From Nothing",
+  "question": "How can a ball be cut into finitely many pieces and reassembled into two identical copies of itself?",
+  "summary": "A theorem that seems to create volume from nothing exposes the strange consequences of the Axiom of Choice, non-measurable sets, and the geometry of rotations.",
+  "content": "\n<p>In 1924 Stefan Banach and Alfred Tarski proved something that sounds like a magic trick: a solid ball in three-dimensional space can be cut into finitely many pieces (five suffice) which, moved only by rotations and translations, reassemble into two solid balls each identical to the original. No stretching, no gaps. Volume appears to double from nothing.</p>\n\n<h2>Where the Trick Hides</h2>\n<p>The pieces are not pieces in any physical sense. They are infinitely scattered clouds of points so pathological that they have no well-defined volume at all. The proof works because \"volume\" is only defined for <em>measurable</em> sets, and the Banach-Tarski pieces are deliberately non-measurable. Rotations preserve volume for sets that have one; for these sets, the question simply has no answer, so no contradiction arises.</p>\n\n<p>The engine of the proof is a free group: two rotations of the sphere about different axes by irrational angles that never undo each other. Every word built from these rotations is distinct, and the group can be split into parts that, after shifting, reproduce the whole group twice over. The paradox is that self-similarity of an infinite group, transplanted onto the points of a ball.</p>\n\n<h2>The Role of the Axiom of Choice</h2>\n<p>To build the pieces you must choose one point from each of uncountably many orbits, with no rule telling you which. That step requires the Axiom of Choice. Without it, there are consistent models of set theory in which every set of reals is measurable and Banach-Tarski fails. So the theorem is less a fact about balls than a fact about which axioms we accept.</p>\n\n<p>Most mathematicians accept Choice because it makes enormous swathes of mathematics work: every vector space has a basis, every product of compact spaces is compact. Banach-Tarski is the price. It shows that Choice guarantees the existence of objects that can never be described, constructed or drawn.</p>\n\n<h2>Why Dimension Matters</h2>\n<p>The paradox is impossible in one or two dimensions. You cannot double a disk this way, because the group of rigid motions of the plane is \"amenable\": it admits a finitely additive notion of area that every motion respects. In three dimensions, the rotation group contains a free group and amenability fails. A deep algebraic property of symmetry groups decides whether volume can be paradoxical.</p>\n\n<h2>What It Teaches</h2>\n<p>Banach-Tarski is not a recipe for duplicating gold. Matter is made of finitely many atoms, and physical cuts produce measurable shapes. What it reveals is that our intuitions about size are tied to measurability, and that the continuum we use to model space contains far stranger objects than physics ever touches. It raises a pointed question: if our best mathematics of space permits this, how literally should we take the real numbers as a description of reality?</p>\n",
+  "tags": [
+    "mathematics",
+    "infinity",
+    "set-theory",
+    "geometry",
+    "paradox"
+  ],
+  "perspectives": [
+    {
+      "title": "Set Theory Perspective",
+      "description": "The paradox depends on the Axiom of Choice; in models without it, such as Solovay's, every set of reals is measurable and the decomposition cannot exist."
+    },
+    {
+      "title": "Group Theory Perspective",
+      "description": "The free group on two generators is paradoxically decomposable, and its presence inside the 3D rotation group is what makes the trick possible. Amenability marks the boundary."
+    },
+    {
+      "title": "Physics Perspective",
+      "description": "Physical matter is discrete and physical cuts are measurable, so the paradox has no physical realisation, but it questions whether the mathematical continuum faithfully models space."
+    },
+    {
+      "title": "Philosophy of Mathematics Perspective",
+      "description": "Does a set that can be proven to exist but never be described really exist? Banach-Tarski sharpens the debate between Platonists and constructivists."
+    }
+  ],
+  "connections": [
+    "Cantor's infinities and cardinality",
+    "The Axiom of Choice and Zorn's lemma",
+    "Measure theory and Lebesgue integration",
+    "Amenable groups and von Neumann",
+    "Hilbert's Hotel",
+    "Constructive mathematics",
+    "G\u00f6del's independence results"
+  ],
+  "openQuestions": [
+    "Should mathematics adopt axioms that make every set measurable, at the cost of Choice?",
+    "Is the real-number continuum a description of physical space or merely a convenient idealisation?",
+    "What does it mean for a mathematical object to exist if it can never be constructed?",
+    "Are there physically meaningful analogues of paradoxical decompositions in quantum or information theory?"
+  ]
+}
