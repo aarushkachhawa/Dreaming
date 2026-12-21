@@ -1,0 +1,46 @@
+{
+  "id": "20261204-olbers-paradox-why-is-the-nigh-661ad0",
+  "date": "2026-12-04T10:09:57.894789",
+  "title": "Olbers' Paradox: Why Is the Night Sky Dark?",
+  "question": "If the universe is vast and full of stars, why isn't every point of the night sky blazing with light?",
+  "summary": "A seemingly childish question turns out to be evidence that the universe has a finite age and is expanding, and the sky is in fact glowing, just in microwaves we cannot see.",
+  "content": "\n<h2>A Question a Child Could Ask</h2>\n<p>Why is the night sky dark? It sounds like a question with an obvious answer: the Sun has set. But in the 1820s Heinrich Olbers sharpened an older worry of Kepler and Halley into a genuine paradox. If the universe is infinite, eternal, and evenly filled with stars, then every line of sight from your eye must eventually end on the surface of some star. Distant stars look fainter, but there are more of them: the number in a thin shell grows with the square of the distance, exactly cancelling the inverse-square dimming. Every shell contributes equally, and infinitely many shells should make the whole sky blaze as bright as the surface of the Sun.</p>\n\n<h2>The Wrong Answers</h2>\n<p>The first instinct is dust: perhaps interstellar gas absorbs the distant light. But absorbing matter heats up, and in an eternal universe it would eventually glow as brightly as the starlight it swallows. Another instinct is that stars cluster into galaxies, leaving gaps. Clustering changes the statistics but not the conclusion; in an infinite, ageless cosmos, every gap is eventually filled by something further away.</p>\n\n<h2>The Real Answer: The Universe Has a History</h2>\n<p>The resolution, first glimpsed oddly enough by Edgar Allan Poe in his 1848 prose-poem <em>Eureka</em> and made rigorous in the twentieth century, is that the universe is not eternal. Stars have existed for only about 13 billion years, and light travels at a finite speed. When we look outward we look backward in time, and our sight lines run out of stars before they hit one. The observable universe is a finite bubble, and the darkness between stars is the visible edge of cosmic time.</p>\n<p>Expansion adds a second effect. Light from distant galaxies is stretched to longer wavelengths, losing energy as it travels. Calculations by Edward Harrison suggest that finite age is the dominant factor and redshift the lesser one, but both conspire to keep the night dark.</p>\n\n<h2>The Sky Is Actually Glowing</h2>\n<p>There is a beautiful twist. Look far enough back and the sight lines do end on a glowing surface: the hot plasma that filled the universe 380,000 years after the Big Bang. That surface once shone at around 3,000 kelvin, roughly the color of a dim star. Olbers was, in a sense, right: every direction ends on something bright. But expansion has stretched that light by a factor of about 1,100 into microwaves, the cosmic microwave background. The whole sky glows uniformly; our eyes simply cannot see it.</p>\n\n<h2>Why It Matters</h2>\n<p>Olbers' paradox is a model of how a simple observation can carry cosmological weight. Long before telescopes measured redshifts, the darkness outside your window contained evidence that the universe either had a beginning or was not static. It is one of the rare cases where the most ordinary experience, nightfall, is a direct measurement of the shape and age of everything.</p>\n",
+  "tags": [
+    "cosmology",
+    "physics",
+    "astronomy",
+    "paradox",
+    "history of science"
+  ],
+  "perspectives": [
+    {
+      "title": "Cosmological Perspective",
+      "description": "The dark sky is a direct consequence of a finite cosmic age: light from beyond roughly 13 billion light-years has not had time to reach us, so sight lines run out of stars."
+    },
+    {
+      "title": "Thermodynamic Perspective",
+      "description": "Absorbing dust cannot solve the paradox because in an eternal universe everything would reach thermal equilibrium with starlight. Darkness signals a universe far from equilibrium."
+    },
+    {
+      "title": "Literary Perspective",
+      "description": "Edgar Allan Poe proposed the correct resolution in 1848, arguing intuitively that light from the most distant stars had not yet reached us, a striking case of imagination outrunning instruments."
+    },
+    {
+      "title": "Observational Perspective",
+      "description": "The cosmic microwave background shows that every direction does end on a once-glowing surface; redshift by a factor of about 1,100 moved its light out of the visible band."
+    }
+  ],
+  "connections": [
+    "The cosmic microwave background",
+    "Cosmological redshift and the expansion of space",
+    "The finite speed of light as a time machine",
+    "Thermodynamic equilibrium and heat death",
+    "Infinite series and convergence",
+    "The observable universe horizon"
+  ],
+  "openQuestions": [
+    "If the universe were infinitely old but expanding steadily, as the old steady-state theory proposed, would the paradox still be resolved?",
+    "Will the far-future sky become darker still as accelerating expansion pushes galaxies beyond our horizon?",
+    "How many other everyday observations quietly encode deep cosmological facts?"
+  ]
+}
