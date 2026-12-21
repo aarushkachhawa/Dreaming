@@ -1,0 +1,48 @@
+{
+  "id": "20261210-olbers-paradox-why-is-the-nigh-fe812a",
+  "date": "2026-12-10T10:10:05.638193",
+  "title": "Olbers' Paradox: Why Is the Night Sky Dark?",
+  "question": "If the universe is vast and full of stars, why isn't every point of the night sky blazing with light?",
+  "summary": "How the simplest observation in astronomy, that night is dark, turns out to be evidence that the universe had a beginning.",
+  "content": "\n<p>Look up at a clear night sky and the answer to one of cosmology's deepest puzzles is staring back at you: it is dark. That fact seems too obvious to deserve explanation. Yet in the 1820s Heinrich Olbers sharpened an old worry into a paradox: if the universe is infinite, eternal, and evenly filled with stars, then every line of sight should eventually end on the surface of a star. The whole sky should blaze as bright as the face of the Sun.</p>\n\n<h2>The Argument</h2>\n<p>Imagine the universe as a series of concentric shells around Earth. A distant shell's stars each look dimmer, falling off as the square of distance. But the shell's area grows as the square of distance too, so it contains proportionally more stars. The two effects cancel: every shell contributes the same amount of light. Add infinitely many shells and you get infinite brightness, or, once nearer stars block farther ones, a sky uniformly as bright as a stellar surface. Kepler, Halley, and de Ch\u00e9seaux all wrestled with versions of this argument long before Olbers.</p>\n\n<h2>Wrong Answers That Seemed Right</h2>\n<p>The natural first fix is dust: interstellar clouds absorb the distant light. But in an eternal universe the dust would absorb energy until it heated up and glowed just as brightly as the stars themselves. Absorption only moves the problem around. Another idea was that stars cluster hierarchically, thinning out on larger scales, but observations of the large-scale universe show it becomes smooth, not ever more sparse.</p>\n\n<h2>The Real Answer: A Universe With a Beginning</h2>\n<p>Strangely, the first person to state the correct resolution was Edgar Allan Poe, in his 1848 prose poem <em>Eureka</em>: the darkness exists because light from the most distant regions has not yet had time to reach us. Modern cosmology confirms this intuition. The universe has a finite age, about 13.8 billion years, so we can only see light from within a finite horizon. Stars also have finite lifetimes; there is not enough energy in all the matter in the observable universe to fill space with starlight at stellar-surface brightness. Lord Kelvin worked out a version of this energy argument in 1901.</p>\n<p>Expansion adds a second effect. Light from distant galaxies is redshifted, stretched to longer wavelengths and lower energies as space expands. The farther the source, the more its light is drained.</p>\n\n<h2>The Sky Is Actually Glowing</h2>\n<p>Here is the beautiful twist: in one sense Olbers was right. In every direction, our line of sight does end on a glowing surface: the cosmic microwave background, the afterglow of the hot early universe when it was as bright and hot as a star's surface, about 3000 kelvin. Expansion has stretched that light by a factor of about 1100, down to 2.7 kelvin microwaves. The sky is uniformly glowing; we just lack the eyes to see it. The darkness of night is a photograph of cosmic history, redshifted out of view.</p>\n\n<h2>Why It Matters</h2>\n<p>Olbers' paradox is a model of how a simple observation can carry enormous theoretical weight. Before telescopes measured galaxy redshifts, before Hubble or Lema\u00eetre, anyone reasoning carefully about a dark sky could have deduced that the universe cannot be infinitely old, static, and uniform all at once. The night sky is evidence for the Big Bang hiding in plain sight.</p>\n",
+  "tags": [
+    "cosmology",
+    "physics",
+    "astronomy",
+    "paradox",
+    "history-of-science"
+  ],
+  "perspectives": [
+    {
+      "title": "Cosmology Perspective",
+      "description": "A finite age gives the universe an observable horizon, and expansion redshifts distant light. Together they explain the darkness and predict the cosmic microwave background."
+    },
+    {
+      "title": "Thermodynamics Perspective",
+      "description": "Kelvin's energy argument: stars burn for finite times and there is simply not enough fuel to bring the universe to thermal equilibrium at stellar temperatures. Darkness is a sign of disequilibrium."
+    },
+    {
+      "title": "History of Science Perspective",
+      "description": "The paradox lingered for centuries because the static, eternal universe was an unexamined assumption. Its resolution shows how hidden premises can survive in plain sight."
+    },
+    {
+      "title": "Literary Perspective",
+      "description": "Poe's Eureka offered the correct answer through speculative intuition decades before physics could support it, a striking case of imagination running ahead of evidence."
+    }
+  ],
+  "connections": [
+    "The Big Bang and the age of the universe",
+    "Cosmic microwave background radiation",
+    "Redshift and Hubble's law",
+    "Cosmological horizons and the observable universe",
+    "Entropy and the arrow of time",
+    "The Fermi paradox and other arguments from absence",
+    "Stellar lifetimes and nucleosynthesis"
+  ],
+  "openQuestions": [
+    "As dark energy accelerates expansion, distant galaxies will vanish beyond our horizon. Would future astronomers still be able to deduce the Big Bang?",
+    "What other everyday observations secretly encode deep facts about the cosmos?",
+    "If the universe beyond our horizon is infinite, does it make sense to speak of what lies there?",
+    "How should we weigh intuitive arguments like Poe's that turn out right for partly wrong reasons?"
+  ]
+}
