@@ -1,0 +1,14 @@
+{
+  "id": "20261220-benford-s-law-why-nature-prefe-6cf4a1",
+  "date": "2026-12-20T10:10:33.082879",
+  "title": "Benford's Law: Why Nature Prefers the Number 1",
+  "question": "Why do so many real-world numbers begin with the digit 1, far more often than chance would suggest?",
+  "summary": "A look at Benford's Law, the surprising logarithmic pattern in leading digits, why scale invariance and multiplicative growth produce it, where it fails, and how it catches fraud.",
+  "tags": [
+    "mathematics",
+    "statistics",
+    "probability",
+    "forensics",
+    "logarithms"
+  ]
+}
