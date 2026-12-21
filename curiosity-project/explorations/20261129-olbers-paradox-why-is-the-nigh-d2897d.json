@@ -1,0 +1,48 @@
+{
+  "id": "20261129-olbers-paradox-why-is-the-nigh-d2897d",
+  "date": "2026-11-29T10:10:10.291026",
+  "title": "Olbers' Paradox: Why Is the Night Sky Dark?",
+  "question": "If the universe is vast and full of stars, why isn't every point of the night sky blazing with light?",
+  "summary": "How the simple fact that night is dark rules out an infinite, eternal, static universe, and points toward a cosmos with a beginning.",
+  "content": "\n<p>Step outside on a clear night and you are looking at the answer to one of the deepest questions in cosmology. The sky is dark. That seems too obvious to need explaining, until you try. If the universe were infinite, eternal and evenly filled with stars, then every line of sight would eventually end on the surface of a star. The whole sky would glow as brightly as the face of the Sun. It doesn't. Why not?</p>\n\n<h2>The Paradox</h2>\n<p>The puzzle is named after Heinrich Olbers, who stated it in 1823, though Kepler, Halley and others had worried about it earlier. The argument is simple geometry. Picture the universe as a set of nested shells around Earth. A shell twice as far away looks four times dimmer per star, but it has four times as much area and so four times as many stars. Every shell contributes the same amount of light. Add up infinitely many shells and you get infinite brightness, or, once nearer stars block farther ones, a sky blazing uniformly at about 5,000 degrees.</p>\n<p>So the dark night sky is evidence. At least one of the assumptions behind the argument has to be wrong: that space is infinite, that it is eternal, that stars are spread evenly, or that it is static.</p>\n\n<h2>Wrong Answers That Seemed Right</h2>\n<p>The first answer people reach for is dust: interstellar clouds absorb the distant light. That fails. Over infinite time the dust would soak up energy until it glowed as brightly as the stars it was blocking. Another idea was that stars are arranged hierarchically, in clusters of clusters that thin out with distance, so that the shells are not really full. That is a possible fix, but large-scale surveys show the universe becomes smooth at scales above a few hundred million light-years.</p>\n\n<h2>The Real Answer: A Universe With a Beginning</h2>\n<p>The main resolution, strangely first suggested by Edgar Allan Poe in his 1848 prose poem <em>Eureka</em>, is that the universe has a finite age. Light travels at a finite speed, so we can only see out to the distance light has covered in about 13.8 billion years. Beyond that horizon, starlight has not reached us yet. The shells stop. And stars do not live forever either: there has never been enough time, or enough stellar fuel, to fill every line of sight with light.</p>\n<p>Lord Kelvin worked out the numbers in 1901. To make the sky bright you would need to see stars out to roughly 10<sup>23</sup> light-years, far beyond any plausible age of the cosmos. The darkness of night is, in a real sense, a measurement that the universe is young.</p>\n\n<h2>Expansion Adds a Second Darkness</h2>\n<p>Cosmic expansion makes the sky darker still. Light from distant galaxies is stretched to longer wavelengths as it travels, and redshifted photons carry less energy and arrive less often. The brightest light of all, the afterglow of the Big Bang, was once as hot as a star's surface, which fits Olbers' picture neatly: in every direction we do see a glowing wall. But expansion has stretched that wall's light by a factor of about 1,100, cooling it to 2.7 kelvin. The sky really does glow everywhere, just in microwaves our eyes cannot see.</p>\n\n<h2>Why It Matters</h2>\n<p>Olbers' paradox is a model of good scientific reasoning. An everyday observation, joined to careful logic, rules out a whole class of cosmologies, the infinite, static, eternal universe that Newton assumed. Long before telescopes found the Big Bang, the darkness between the stars was hinting that the cosmos had a history.</p>\n",
+  "tags": [
+    "cosmology",
+    "physics",
+    "astronomy",
+    "paradox",
+    "big-bang"
+  ],
+  "perspectives": [
+    {
+      "title": "Cosmology",
+      "description": "A finite cosmic age sets an observable horizon. We see only the light that has had time to reach us, so the shells of stars end long before they could fill the sky."
+    },
+    {
+      "title": "Thermodynamics",
+      "description": "Stars burn finite fuel. Even an eternal universe could not keep the energy budget needed to light every sightline, and absorbing dust would eventually heat up and glow too."
+    },
+    {
+      "title": "History of Science",
+      "description": "Kepler, Halley, Olbers, Poe and Kelvin each took a turn at the puzzle. The answer came together over three centuries, a reminder that obvious observations can hold deep truths."
+    },
+    {
+      "title": "Philosophy of Science",
+      "description": "The paradox shows how a single everyday observation, joined to rigorous logic, can rule out an entire worldview without any new instrument."
+    }
+  ],
+  "connections": [
+    "The cosmic microwave background",
+    "Cosmological redshift and Hubble expansion",
+    "The observable universe and particle horizons",
+    "Stellar lifetimes and nucleosynthesis",
+    "Newton's infinite static universe",
+    "Edgar Allan Poe's Eureka",
+    "The cosmological principle"
+  ],
+  "openQuestions": [
+    "Will accelerating expansion eventually leave future astronomers with an empty sky, unable to see other galaxies at all?",
+    "What does the darkness of the sky tell us about what lies beyond the observable horizon, if anything?",
+    "Could a universe with different laws have a bright night sky, and could life evolve under it?",
+    "How much of the extragalactic background light comes from sources we have never directly seen?"
+  ]
+}
