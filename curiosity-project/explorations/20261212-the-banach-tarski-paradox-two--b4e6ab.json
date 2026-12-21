@@ -1,0 +1,52 @@
+{
+  "id": "20261212-the-banach-tarski-paradox-two--b4e6ab",
+  "date": "2026-12-12T10:10:52.526146",
+  "title": "The Banach\u2013Tarski Paradox: Two Balls from One",
+  "question": "How can mathematics prove that a ball can be cut into pieces and reassembled into two balls of the same size?",
+  "summary": "An exploration of the theorem that splits one sphere into two identical copies, and of what it reveals about non-measurable sets, free groups and the Axiom of Choice.",
+  "content": "\n<p>Take a solid ball. Cut it into five pieces. Move those pieces around with only rotations and shifts, never stretching or bending them, and reassemble them into two solid balls, each exactly the same size as the original. This is the Banach\u2013Tarski paradox, proved in 1924 by Stefan Banach and Alfred Tarski. It is not a trick or an error. It is a theorem of standard mathematics, and it tells us something odd about the foundations we build on.</p>\n\n<h2>How Can Volume Double?</h2>\n<p>The catch is in the word \"pieces.\" The pieces in the proof are not chunks you could carve with a knife. They are infinitely scattered clouds of points, so intricate that they have no well-defined volume at all. Volume is only conserved for sets that can be measured, and these sets cannot. Once you allow non-measurable pieces, the usual reasoning that \"the parts add up to the whole\" stops applying.</p>\n\n<h2>The Engine: A Paradoxical Group</h2>\n<p>The heart of the proof is a fact about rotations. Choose two rotations of a sphere, A and B, about different axes by angles that are irrational multiples of a full turn. Every finite sequence of them, such as A B B A\u207b\u00b9 B\u207b\u00b9, gives a distinct rotation. These sequences form a free group, and a free group can be split into pieces that, after shifting, recreate two copies of the whole. Words starting with A, together with words starting with A\u207b\u00b9 \"multiplied back,\" cover everything, and the same holds for B. By having this group act on the points of a sphere, the self-copying structure is transferred from abstract symbols to geometry.</p>\n\n<h2>The Axiom of Choice</h2>\n<p>To transfer the structure, the proof must pick one point from each of uncountably many orbits of the rotation group, with no rule for which one to pick. That step uses the Axiom of Choice, which says such selections always exist. Without Choice, Banach\u2013Tarski cannot be proved; in fact, Robert Solovay showed it is consistent (given a large-cardinal assumption) that every set of real numbers is measurable, which makes the paradox impossible. So the theorem is really a statement about what Choice commits us to. Most mathematicians accept Choice anyway, because it is needed for many useful results, such as every vector space having a basis.</p>\n\n<h2>Why Only in Three Dimensions?</h2>\n<p>In one and two dimensions the paradox fails: there are finitely additive ways to measure every set of points on a line or plane that respect rotations and shifts. The difference is that the rotation group of the plane is commutative, and commutative groups are \"amenable,\" which means they cannot contain the free group needed for the duplication. In three dimensions rotations do not commute, and the free group fits inside. This idea of amenability, which John von Neumann introduced while studying the paradox, became a major topic in group theory.</p>\n\n<h2>What It Teaches</h2>\n<p>Banach\u2013Tarski does not mean you can duplicate gold. Physical matter consists of finitely many atoms, and no physical process can choose an unmeasurable set. What the paradox shows is that our formal idea of a \"set of points\" is much richer and stranger than our intuition about solid objects. It is a reminder that axioms chosen for convenience in one area can have surprising consequences in another, and that intuition about space is a guide, not a proof.</p>\n",
+  "tags": [
+    "mathematics",
+    "set-theory",
+    "geometry",
+    "infinity",
+    "paradox"
+  ],
+  "perspectives": [
+    {
+      "title": "Set Theory Perspective",
+      "description": "The paradox depends on the Axiom of Choice. Models of set theory without Choice can make every set measurable, so Banach\u2013Tarski is really a test of which axioms we accept."
+    },
+    {
+      "title": "Group Theory Perspective",
+      "description": "The rotation group in three dimensions contains a free group, which is self-similar in a way that allows duplication. Von Neumann's notion of amenability explains exactly when such paradoxes can and cannot happen."
+    },
+    {
+      "title": "Measure Theory Perspective",
+      "description": "Volume cannot be defined for every set of points in a way that respects rigid motions. The paradox shows why measure theory restricts itself to measurable sets."
+    },
+    {
+      "title": "Physics Perspective",
+      "description": "Real objects are made of finitely many atoms and cannot be split into non-measurable sets, so the theorem says nothing about duplicating matter. It does warn that idealized continuum models can carry hidden assumptions."
+    },
+    {
+      "title": "Philosophy Perspective",
+      "description": "Is a theorem that clashes this hard with intuition a discovery about mathematical reality, or evidence that one of our axioms is wrong? The answer depends on whether one sees mathematics as discovered or invented."
+    }
+  ],
+  "connections": [
+    "The Axiom of Choice and Zermelo\u2013Fraenkel set theory",
+    "Vitali's non-measurable set",
+    "Cantor's different sizes of infinity",
+    "Free groups and amenable groups",
+    "Lebesgue measure and integration",
+    "Hilbert's hotel",
+    "G\u00f6del and the independence of axioms"
+  ],
+  "openQuestions": [
+    "Should mathematics keep the Axiom of Choice given that it implies such counterintuitive results?",
+    "Is there a principled way to decide which axioms are true, rather than merely useful?",
+    "Do continuum models in physics ever rely on non-measurable constructions in ways that matter?",
+    "What is the deepest reason that non-commutativity makes paradoxical decompositions possible?"
+  ]
+}
