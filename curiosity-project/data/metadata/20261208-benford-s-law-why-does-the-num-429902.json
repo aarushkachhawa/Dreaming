@@ -1,0 +1,14 @@
+{
+  "id": "20261208-benford-s-law-why-does-the-num-429902",
+  "date": "2026-12-08T10:10:09.376540",
+  "title": "Benford's Law: Why Does the Number 1 Lead the Way?",
+  "question": "Why do real-world numbers start with the digit 1 almost a third of the time, and how can that unmask fraud?",
+  "summary": "An exploration of Benford's Law, the surprising first-digit distribution found in rivers, populations and ledgers, why scale invariance and multiplicative growth produce it, and how forensic accountants use it to catch fabricated data.",
+  "tags": [
+    "mathematics",
+    "statistics",
+    "logarithms",
+    "forensics",
+    "patterns"
+  ]
+}
