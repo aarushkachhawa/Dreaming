@@ -1,0 +1,14 @@
+{
+  "id": "20261202-the-banach-tarski-paradox-one--d5d062",
+  "date": "2026-12-02T10:11:06.772216",
+  "title": "The Banach\u2013Tarski Paradox: One Ball Becomes Two",
+  "question": "How can a ball be cut into finitely many pieces and reassembled into two balls of the same size \u2014 and what does this say about space and infinity?",
+  "summary": "A 1924 theorem shows a solid ball can be split into five pieces and rigidly reassembled into two identical copies. Exploring non-measurable sets, the self-duplicating free group of rotations, the Axiom of Choice, and why the paradox says more about our models than about matter.",
+  "tags": [
+    "mathematics",
+    "set theory",
+    "infinity",
+    "geometry",
+    "axiom of choice"
+  ]
+}
