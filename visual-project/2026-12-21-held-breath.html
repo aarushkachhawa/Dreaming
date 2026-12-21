@@ -1,0 +1,821 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Held Breath</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:none; }
+  #hud { position:fixed; top:14px; left:16px; color:#e8e6e0; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.85);
+    pointer-events:none; user-select:none; max-width:min(780px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #cap { opacity:.7; }
+  #l3, #l4 { opacity:.8; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#e8e6e0; opacity:.6; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#e8e6e0;
+    font-family:'Courier New', monospace; font-size:13px; padding:24px; text-align:center; }
+  @media (max-width:640px){ #hud{ font-size:10px; line-height:1.4; } #l2, #l3, #l2+br, #l3+br{ display:none; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Held Breath</b><br><span id="cap"></span><br><span id="l1"></span><br><span id="l2"></span><br><span id="l3"></span><br><span id="l4"></span></div>
+<div id="hint">drag &mdash; turn&nbsp;&nbsp;|&nbsp;&nbsp;click &mdash; touch it with frost&nbsp;&nbsp;|&nbsp;&nbsp;wheel &mdash; zoom&nbsp;&nbsp;|&nbsp;&nbsp;1-3 &mdash; air temperature&nbsp;&nbsp;|&nbsp;&nbsp;B &mdash; blow a new bubble&nbsp;&nbsp;|&nbsp;&nbsp;S &mdash; swirl&nbsp;&nbsp;|&nbsp;&nbsp;T &mdash; time-lapse&nbsp;&nbsp;|&nbsp;&nbsp;E &mdash; exposure&nbsp;&nbsp;|&nbsp;&nbsp;H &mdash; hide text&nbsp;&nbsp;|&nbsp;&nbsp;space &mdash; hold</div>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+// Held breath. On the shortest day, at twenty below, a soap bubble is set down on the snow.
+// Its wall is a film of water a few hundred nanometres thick, and its colours are that thickness
+// made visible: light reflected from the film's front face and from its back face differ in path
+// by 2 n h cos(theta_t), and each wavelength is strengthened or cancelled accordingly. The film is
+// never still. Air inside is warmer than air outside, and the wall turns in slow vortices and
+// drains downward, so the colours wander in bands and eddies, thinner (gold, then silver, then
+// black) at the top and thicker (the pale greens and pinks of high orders) at the bottom.
+//
+// The water is supercooled. Where the bubble touches the snow, ice is already there, and ice
+// grows into supercooled water as dendrites: the tip of a bump runs ahead into colder liquid and
+// sheds its latent heat faster than a flat front can, so the flat front breaks into fingers and
+// the fingers into feathers. The crystal lattice is hexagonal, so the feathers branch at sixty
+// degrees. This is the Kobayashi phase-field model (1993) laid on the curved film itself:
+//   tau dphi/dt = div(eps^2 grad phi) + d/dy(eps eps' d phi/dx) - d/dx(eps eps' d phi/dy)
+//                 + phi (1 - phi) (phi - 1/2 + m(T)),   m = (alpha/pi) atan(gamma (T_eq - T))
+//   dT/dt = lap T + K dphi/dt                           eps = eps0 (1 + delta cos 6(psi - theta0))
+// where psi is the direction of the interface normal and theta0 is the orientation of each
+// grain's lattice, carried with the ice as it grows. K is the latent heat over the undercooling:
+// a colder day releases relatively less heat and the ice grows faster and denser.
+//
+// The sphere is stored as an equiangular cube map, but every derivative is taken in true distance
+// on the sphere, by sampling the field at small steps along a local tangent frame; nothing in the
+// simulation knows it is in a texture. Before the front arrives, small crystals that nucleate in
+// the film (a fleck of frost from the air, or your touch) are carried along by its swirling, like
+// snow in a globe, and stop when they grow large enough to lock to their neighbours. Each grain
+// keeps its orientation once frozen, so its facets throw the low sun back as glints at their own
+// angle; each place keeps the moment it froze and the temperature it froze at, which is how the
+// feathers stay visible after the film is all ice. Every colour of the film is computed at eleven
+// wavelengths, s and p polarisation, through the CIE 1931 matching functions.
+
+const cv = document.getElementById('c');
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false, depth:false, preserveDrawingBuffer:true });
+const fail = m => { const e = document.getElementById('err'); e.style.display = 'flex'; e.textContent = m; };
+if (!gl) { fail('This piece needs WebGL2.'); return; }
+if (!gl.getExtension('EXT_color_buffer_float')) { fail('This piece needs floating-point render targets (EXT_color_buffer_float).'); return; }
+
+// ---------------- colour science ----------------
+function gs(x, mu, s1, s2) { const t = (x - mu) / (x < mu ? s1 : s2); return Math.exp(-0.5 * t * t); }
+function cie(l) {
+  return [
+    1.056 * gs(l, 599.8, 37.9, 31.0) + 0.362 * gs(l, 442.0, 16.0, 26.7) - 0.065 * gs(l, 501.1, 20.4, 26.2),
+    0.821 * gs(l, 568.8, 46.9, 40.5) + 0.286 * gs(l, 530.9, 16.3, 31.1),
+    1.217 * gs(l, 437.0, 11.8, 36.0) + 0.681 * gs(l, 459.0, 26.0, 13.8)];
+}
+const X2R = [[3.2406, -1.5372, -0.4986], [-0.9689, 1.8758, 0.0415], [0.0557, -0.2040, 1.0570]];
+const mv = (a, v) => [0, 1, 2].map(i => a[i][0] * v[0] + a[i][1] * v[1] + a[i][2] * v[2]);
+// 11 wavelengths, each with an RGB weight such that a flat unit spectrum is white (1,1,1)
+const NL = 11, LAM = [], WRGB = [];
+{
+  // integrate finely into 11 bins so the coarse sum is faithful
+  const sum = [0, 0, 0], bins = [];
+  for (let i = 0; i < NL; i++) {
+    const l0 = 395 + i * 30, acc = [0, 0, 0];
+    for (let l = l0; l < l0 + 30; l += 1) { const c = mv(X2R, cie(l + 0.5)); for (let k = 0; k < 3; k++) acc[k] += c[k]; }
+    LAM.push(l0 + 15); bins.push(acc); for (let k = 0; k < 3; k++) sum[k] += acc[k];
+  }
+  for (const b of bins) for (let k = 0; k < 3; k++) WRGB.push(b[k] / sum[k]);
+}
+
+// ---------------- GL helpers ----------------
+function sh(type, src) {
+  const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+  if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) { const l = gl.getShaderInfoLog(s); console.error(l, src); fail('shader: ' + l); throw l; }
+  return s;
+}
+const VS = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+function prog(fs) {
+  const p = gl.createProgram();
+  gl.attachShader(p, sh(gl.VERTEX_SHADER, VS)); gl.attachShader(p, sh(gl.FRAGMENT_SHADER, fs)); gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { const l = gl.getProgramInfoLog(p); fail('link: ' + l); throw l; }
+  const U = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i), nm = a.name.replace(/\[0\]$/, ''); U[nm] = gl.getUniformLocation(p, nm); }
+  return { p, U };
+}
+function tex(w, h) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t);
+  gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, w, h);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.NEAREST], [gl.TEXTURE_MAG_FILTER, gl.NEAREST], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  return t;
+}
+function fbo(...ts) {
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  ts.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0));
+  gl.drawBuffers(ts.map((_, i) => gl.COLOR_ATTACHMENT0 + i));
+  if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { fail('framebuffer incomplete'); throw 'fbo'; }
+  return f;
+}
+
+// ---------------- the sphere as a cube ----------------
+const N = 256, HSTEP = (Math.PI / 2) / N;
+const COMMON = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+const float PI = 3.14159265358979;
+const float N = ${N.toFixed(1)};
+const int NI = ${N};
+const float HS = ${HSTEP.toFixed(8)};
+vec3 faceDir(int f, vec2 a){
+  vec2 x = tan(a * PI * 0.25);
+  vec3 d;
+  if (f == 0) d = vec3(1.0, x.y, -x.x);
+  else if (f == 1) d = vec3(-1.0, x.y, x.x);
+  else if (f == 2) d = vec3(x.x, 1.0, -x.y);
+  else if (f == 3) d = vec3(x.x, -1.0, x.y);
+  else if (f == 4) d = vec3(x.x, x.y, 1.0);
+  else d = vec3(-x.x, x.y, -1.0);
+  return normalize(d);
+}
+vec3 texelDir(vec2 fc){
+  int f = int(floor(fc.x / N));
+  vec2 uv = vec2(fc.x - float(f) * N, fc.y) / N;
+  return faceDir(f, uv * 2.0 - 1.0);
+}
+void toFace(vec3 d, out int f, out vec2 a){
+  vec3 q = abs(d); vec2 x;
+  if (q.x >= q.y && q.x >= q.z) { if (d.x > 0.0) { f = 0; x = vec2(-d.z, d.y) / q.x; } else { f = 1; x = vec2(d.z, d.y) / q.x; } }
+  else if (q.y >= q.z) { if (d.y > 0.0) { f = 2; x = vec2(d.x, -d.z) / q.y; } else { f = 3; x = vec2(d.x, d.z) / q.y; } }
+  else { if (d.z > 0.0) { f = 4; x = vec2(d.x, d.y) / q.z; } else { f = 5; x = vec2(-d.x, d.y) / q.z; } }
+  a = atan(x) * (4.0 / PI);
+}
+vec4 fetchD(sampler2D t, vec3 d){
+  int f; vec2 a; toFace(d, f, a);
+  vec2 p = clamp((a * 0.5 + 0.5) * N - 0.5, 0.0, N - 1.0);
+  vec2 i0 = floor(p), w = p - i0;
+  int ox = f * NI;
+  ivec2 b = ivec2(i0), e = min(b + 1, ivec2(NI - 1));
+  vec4 s00 = texelFetch(t, ivec2(ox + b.x, b.y), 0), s10 = texelFetch(t, ivec2(ox + e.x, b.y), 0);
+  vec4 s01 = texelFetch(t, ivec2(ox + b.x, e.y), 0), s11 = texelFetch(t, ivec2(ox + e.x, e.y), 0);
+  return mix(mix(s00, s10, w.x), mix(s01, s11, w.x), w.y);
+}
+void tframe(vec3 d, out vec3 t1, out vec3 t2){
+  vec3 c = cross(vec3(1.0, 0.0, 0.0), d);
+  if (dot(c, c) < 1e-6) c = cross(vec3(0.0, 1.0, 0.0), d);
+  t1 = normalize(c); t2 = cross(d, t1);
+}
+vec3 stepD(vec3 d, vec3 t, float h){ return normalize(d + t * h); }
+float hash13(vec3 p){ p = fract(p * 0.1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+float hash12(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+`;
+
+// initial state: S = (phi, T, cos 6 theta0, sin 6 theta0), F = (film nm, t frozen, T at freezing, grain id)
+const INIT = prog(COMMON + `
+uniform float uSeed;
+layout(location=0) out vec4 oS;
+layout(location=1) out vec4 oF;
+float vn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(mix(hash13(i), hash13(i + vec3(1,0,0)), f.x), mix(hash13(i + vec3(0,1,0)), hash13(i + vec3(1,1,0)), f.x), f.y),
+             mix(mix(hash13(i + vec3(0,0,1)), hash13(i + vec3(1,0,1)), f.x), mix(hash13(i + vec3(0,1,1)), hash13(i + vec3(1,1,1)), f.x), f.y), f.z); }
+void main(){
+  vec3 d = texelDir(gl_FragCoord.xy);
+  vec3 g = floor(d * 7.0 + uSeed);
+  float th = hash13(g + 17.0) * PI / 3.0;
+  float cap = d.y < -0.955 ? 1.0 : 0.0;
+  vec3 q = d * 2.3 + uSeed * 3.1;
+  float n = vn(q) * 0.6 + vn(q * 2.1) * 0.3 + vn(q * 4.3) * 0.1;
+  float h = 230.0 + 560.0 * (0.5 - 0.5 * d.y) + 260.0 * (n - 0.5);
+  oS = vec4(cap, 0.0, cos(6.0 * th), sin(6.0 * th));
+  oF = vec4(h, cap * 0.001, cap * 0.2, hash13(g + 3.0));
+}`);
+
+// pass 1: the anisotropic cross flux eps eps' (-phi_y, phi_x) as a world tangent vector, and eps^2
+const FLUX = prog(COMMON + `
+uniform sampler2D uS;
+uniform float uEb, uDelta, uDx;
+out vec4 o;
+void main(){
+  vec3 d = texelDir(gl_FragCoord.xy), t1, t2; tframe(d, t1, t2);
+  vec4 s = texelFetch(uS, ivec2(gl_FragCoord.xy), 0);
+  float pE = fetchD(uS, stepD(d, t1, HS)).x, pW = fetchD(uS, stepD(d, -t1, HS)).x;
+  float pN = fetchD(uS, stepD(d, t2, HS)).x, pS = fetchD(uS, stepD(d, -t2, HS)).x;
+  float gx = (pE - pW) / (2.0 * uDx), gy = (pN - pS) / (2.0 * uDx);
+  float eps = uEb, epsp = 0.0;
+  if (gx * gx + gy * gy > 1e-8) {
+    // the lattice orientation, expressed in this cell's frame: carried as (cos 6 th, sin 6 th) in a
+    // fixed global frame, so linear interpolation of it is harmless
+    vec2 cs = s.zw; float l = length(cs); cs = l > 1e-4 ? cs / l : vec2(1.0, 0.0);
+    float ps = atan(gy, gx);
+    float c6 = cos(6.0 * ps), s6 = sin(6.0 * ps);
+    float cA = c6 * cs.x + s6 * cs.y, sA = s6 * cs.x - c6 * cs.y;
+    eps = uEb * (1.0 + uDelta * cA);
+    epsp = -uEb * uDelta * 6.0 * sA;
+  }
+  vec2 C = eps * epsp * vec2(-gy, gx);
+  o = vec4(C.x * t1 + C.y * t2, eps * eps);
+}`);
+
+// pass 2: grow, diffuse heat, swirl, drain
+const STEP = prog(COMMON + `
+uniform sampler2D uS, uF, uC;
+uniform float uDt, uTau, uAlpha, uGamma, uK, uDx, uNoise, uCool, uTime, uDtA, uDrain, uDrainV, uVw, uFrame, uStepSec;
+uniform vec4 uVort[10];
+uniform vec4 uSeeds[8];
+uniform vec2 uSeedO[8];
+uniform int uNSeed;
+layout(location=0) out vec4 oS;
+layout(location=1) out vec4 oF;
+vec3 vel(vec3 d){
+  vec3 v = vec3(0.0);
+  for (int k = 0; k < 10; k++) {
+    vec3 c = uVort[k].xyz;
+    v += uVort[k].w * exp((dot(d, c) - 1.0) / uVw) * cross(c, d);
+  }
+  vec3 g = vec3(0.0, -1.0, 0.0);
+  return v + uDrainV * (g - dot(g, d) * d);
+}
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  vec3 d = texelDir(gl_FragCoord.xy), t1, t2; tframe(d, t1, t2);
+  vec4 s = texelFetch(uS, ip, 0), c0 = texelFetch(uC, ip, 0);
+  vec3 dE = stepD(d, t1, HS), dW = stepD(d, -t1, HS), dN = stepD(d, t2, HS), dS = stepD(d, -t2, HS);
+  vec4 sE = fetchD(uS, dE), sW = fetchD(uS, dW), sN = fetchD(uS, dN), sS = fetchD(uS, dS);
+  vec4 cE = fetchD(uC, dE), cW = fetchD(uC, dW), cN = fetchD(uC, dN), cS = fetchD(uC, dS);
+  float idx2 = 1.0 / (uDx * uDx);
+  float divA = (0.5 * (cE.w + c0.w) * (sE.x - s.x) + 0.5 * (cW.w + c0.w) * (sW.x - s.x)
+              + 0.5 * (cN.w + c0.w) * (sN.x - s.x) + 0.5 * (cS.w + c0.w) * (sS.x - s.x)) * idx2;
+  float divC = (dot(cE.xyz, t1) - dot(cW.xyz, t1) + dot(cN.xyz, t2) - dot(cS.xyz, t2)) / (2.0 * uDx);
+  float lapT = (sE.y + sW.y + sN.y + sS.y - 4.0 * s.y) * idx2;
+  float p = s.x;
+  float m = uAlpha / PI * atan(uGamma * (1.0 - s.y));
+  float r = hash13(vec3(gl_FragCoord.xy, uFrame)) - 0.5;
+  float dphi = uDt / uTau * (divA + divC + p * (1.0 - p) * (p - 0.5 + m + uNoise * r));
+  float dT = uDt * lapT + uK * dphi - uDt * uCool * s.y;
+
+  // how locked is this place: ice that has grown into a sheet no longer moves with the film
+  float pw = 0.2 * (p + fetchD(uS, stepD(d, t1, 5.0 * HS)).x + fetchD(uS, stepD(d, -t1, 5.0 * HS)).x
+                  + fetchD(uS, stepD(d, t2, 5.0 * HS)).x + fetchD(uS, stepD(d, -t2, 5.0 * HS)).x);
+  float mob = 1.0 - smoothstep(0.02, 0.2, pw);
+  vec3 dd = normalize(d - vel(d) * mob * uDtA);
+  vec4 sa = mob > 0.002 ? fetchD(uS, dd) : s;
+  vec4 fa = mob > 0.002 ? fetchD(uF, dd) : texelFetch(uF, ip, 0);
+
+  float pn = clamp(sa.x + dphi, 0.0, 1.0);
+  float Tn = s.y + dT;
+  vec2 cs = sa.zw;
+  float gid = fa.w;
+  // a liquid place joining a crystal takes that crystal's lattice
+  if (p < 0.5) {
+    vec4 b = sE; if (sW.x > b.x) b = sW; if (sN.x > b.x) b = sN; if (sS.x > b.x) b = sS;
+    if (b.x > 0.3 && b.x > p + 0.02) { cs = b.zw; }
+  }
+  for (int i = 0; i < 8; i++) {
+    if (i >= uNSeed) break;
+    if (dot(d, uSeeds[i].xyz) > cos(uSeeds[i].w)) { pn = 1.0; cs = uSeedO[i]; gid = fract(uSeedO[i].x * 7.13 + uSeedO[i].y * 3.7 + 0.37); }
+  }
+  float l = length(cs); if (l > 0.05) cs /= l;
+  // the film keeps draining while it is liquid, faster near the top
+  float h = fa.x;
+  h -= uDtA * uDrain * (1.0 - smoothstep(0.3, 0.7, pn)) * h * (0.35 + 0.65 * (0.5 + 0.5 * d.y));
+  h = max(h, 12.0);
+  vec4 f = vec4(h, fa.y, fa.z, gid);
+  // the moment of freezing, interpolated within the step so the record is smooth
+  if (f.y <= 0.0 && pn > 0.5) { f.y = uTime - uStepSec * clamp((pn - 0.5) / max(pn - sa.x, 1e-4), 0.0, 1.0); f.z = Tn; }
+  if (pn > 0.5 && p <= 0.5) f.w = gid;
+  oS = vec4(pn, Tn, cs);
+  oF = f;
+}`);
+
+// coverage probe: mean phi over blocks, read back now and then
+const PB = 8;
+const PROBE = prog(COMMON + `
+uniform sampler2D uS;
+out vec4 o;
+void main(){
+  ivec2 b = ivec2(gl_FragCoord.xy) * ${N / PB | 0};
+  float acc = 0.0, w = 0.0;
+  for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) {
+    ivec2 q = b + ivec2(i, j) * ${(N / PB / 4) | 0} + ${(N / PB / 8) | 0};
+    vec3 d = texelDir(vec2(q) + 0.5);
+    float a = 1.0 / pow(max(max(abs(d.x), abs(d.y)), abs(d.z)), 3.0); // solid angle of the texel, roughly
+    acc += a * texelFetch(uS, q, 0).x; w += a;
+  }
+  o = vec4(acc / w, w, 0.0, 1.0);
+}`);
+
+// ---------------- the picture ----------------
+const RENDER = prog(COMMON + `
+uniform sampler2D uS, uF;
+uniform vec2 uRes;
+uniform vec3 uRo, uFw, uRt, uUp, uSun, uEsun, uSkyAmb;
+uniform float uTan, uExp, uTime, uFocus, uRad;
+uniform vec3 uW[${NL}];
+uniform float uLam[${NL}];
+uniform vec4 uBok[40];
+uniform vec3 uBokC[40];
+out vec4 outC;
+const vec3 CEN = vec3(0.0, 0.97, 0.0);
+const float NF = 1.333;
+
+float vn2(vec2 p){ vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
+  return mix(mix(hash12(i), hash12(i + vec2(1,0)), f.x), mix(hash12(i + vec2(0,1)), hash12(i + vec2(1,1)), f.x), f.y); }
+
+// the soap film: two faces, s and p, eleven wavelengths
+vec3 filmR(float cosI, float h){
+  cosI = clamp(cosI, 0.0, 1.0);
+  float sinT2 = (1.0 - cosI * cosI) / (NF * NF), cosT = sqrt(1.0 - sinT2);
+  float rs = (cosI - NF * cosT) / (cosI + NF * cosT), rp = (NF * cosI - cosT) / (NF * cosI + cosT);
+  float rs2 = rs * rs, rp2 = rp * rp;
+  vec3 acc = vec3(0.0);
+  for (int i = 0; i < ${NL}; i++) {
+    float cd = cos(4.0 * PI * NF * h * cosT / uLam[i]);
+    float Rs = 2.0 * rs2 * (1.0 - cd) / (1.0 + rs2 * rs2 - 2.0 * rs2 * cd);
+    float Rp = 2.0 * rp2 * (1.0 - cd) / (1.0 + rp2 * rp2 - 2.0 * rp2 * cd);
+    acc += 0.5 * (Rs + Rp) * uW[i];
+  }
+  return max(acc, vec3(0.0));
+}
+
+// the trees: a dark stand of spruce, nearer behind the bubble than behind the camera
+float treeTop(float az){
+  float D = 48.0 + 110.0 * (0.5 - 0.5 * cos(az));
+  float k = 70.0, x = az * k, c = floor(x), top = 0.0;
+  // a clearing toward the sun, so it can reach the bubble
+  float clr = 1.0 - 0.75 * exp(-pow((az - ${(48*Math.PI/180).toFixed(4)}) / 0.22, 2.0));
+  for (int j = -4; j <= 4; j++) {
+    float ci = c + float(j), hr = hash12(vec2(ci, 3.7));
+    float H = (5.0 + 7.0 * hr) * clr, wdt = (2.6 + 2.2 * hash12(vec2(ci, 9.1))) * (0.6 + 0.4 * hr);
+    float u = abs(x - ci - 0.5 + 0.2 * (hash12(vec2(ci, 1.3)) - 0.5)) / wdt;
+    top = max(top, H * (1.0 - u));
+  }
+  float base = (4.0 + 2.5 * vn2(vec2(az * 6.0, 1.0))) * clr;
+  return atan(max(top, base) / D);
+}
+
+vec3 sky(vec3 rd){
+  float el = max(rd.y, 0.0);
+  float sc = dot(rd, uSun);
+  vec3 hz = vec3(0.98, 0.78, 0.62), zen = vec3(0.16, 0.29, 0.62), anti = vec3(0.62, 0.62, 0.78);
+  float sunward = 0.5 + 0.5 * dot(normalize(vec2(rd.x, rd.z) + 1e-5), normalize(uSun.xz));
+  vec3 h = mix(anti, hz, sunward * sunward);
+  vec3 c = mix(h, zen, pow(el, 0.45));
+  c *= 0.95;
+  c += vec3(1.0, 0.72, 0.42) * (0.9 * exp(-(1.0 - sc) * 9.0) + 0.25 * exp(-(1.0 - sc) * 1.8));
+  c += vec3(1.0, 0.92, 0.8) * (3.0e4 * smoothstep(0.999985, 0.999992, sc));
+  c += vec3(1.0, 0.85, 0.65) * 40.0 * pow(max(sc, 0.0), 2200.0);
+  return c;
+}
+
+vec3 forest(vec3 rd, float el, float top){
+  float az = atan(rd.x, -rd.z);
+  vec3 c = vec3(0.018, 0.026, 0.03);
+  float sunward = max(dot(normalize(vec2(rd.x, rd.z)), normalize(uSun.xz)), 0.0);
+  // snow on the branches, out of focus
+  float sn = vn2(vec2(az * 38.0, el * 52.0)) * vn2(vec2(az * 11.0, el * 15.0));
+  c += vec3(0.05, 0.06, 0.08) * smoothstep(0.2, 0.6, sn) * smoothstep(0.0, 0.04, el);
+  // backlit edges of the crowns toward the sun
+  float edge = exp(-(top - el) * 60.0);
+  c += vec3(1.0, 0.7, 0.4) * edge * pow(sunward, 6.0) * 0.9;
+  return c;
+}
+
+float sphereT(vec3 ro, vec3 rd, out float t1){
+  vec3 oc = ro - CEN; float b = dot(oc, rd), c = dot(oc, oc) - uRad * uRad, h = b * b - c;
+  if (h < 0.0) { t1 = -1.0; return -1.0; }
+  h = sqrt(h); t1 = -b + h; return -b - h;
+}
+
+vec3 ground(vec3 ro, vec3 rd, float t, bool direct){
+  vec3 p = ro + rd * t;
+  float dist = t;
+  float blur = direct ? clamp(abs(1.0 / dist - 1.0 / uFocus) * uFocus * 1.6, 0.0, 1.0) : clamp(dist * 0.08, 0.0, 1.0);
+  float a = 1.0 - blur;
+  // wind-carved ripples and grain
+  vec2 q = p.xz;
+  float e0 = vn2(q * vec2(0.9, 2.4) + vec2(0.0, vn2(q * 0.4) * 2.0));
+  float ex = vn2(q * vec2(0.9, 2.4) + vec2(0.01, vn2(q * 0.4) * 2.0)) - e0;
+  float ez = vn2((q + vec2(0.0, 0.01)) * vec2(0.9, 2.4) + vec2(0.0, vn2((q + vec2(0.0, 0.01)) * 0.4) * 2.0)) - e0;
+  vec3 n = normalize(vec3(-ex * 9.0 * a, 1.0, -ez * 9.0 * a));
+  float ndl = max(dot(n, uSun), 0.0);
+  // the bubble's shadow: a dimmer ellipse with a bright rim where the film focuses light
+  vec3 v = CEN - p; float tc = dot(v, uSun), sh = 1.0;
+  vec3 caus = vec3(0.0);
+  if (tc > 0.0) {
+    float b = length(v - uSun * tc) / uRad;
+    float soft = 0.02 + 0.004 * tc;
+    sh = 1.0 - 0.22 * smoothstep(1.0 + soft, 1.0 - soft, b);
+    caus = vec3(0.9, 0.85, 1.0) * 0.5 * exp(-pow((b - 0.97) / (0.025 + 0.004 * tc), 2.0));
+  }
+  // beyond the bubble the field lies in the shadow of the spruce
+  float lit = smoothstep(-5.0, -3.5, p.z + 0.25 * p.x + 1.2 * (vn2(p.xz * 0.15) - 0.5));
+  sh *= lit;
+  vec3 col = 0.92 * (uEsun * ndl * sh + uSkyAmb * (0.75 + 0.25 * n.y)) / PI;
+  col += uEsun * caus * 0.12 * a;
+  // ice grains catching the sun
+  if (a > 0.05) {
+    vec2 g = floor(q * 70.0);
+    float hh = hash12(g);
+    if (hh > 0.82) {
+      vec2 jit = vec2(hash12(g + 7.1), hash12(g + 3.3));
+      float rr = length(fract(q * 70.0) - jit);
+      vec3 fn = normalize(vec3(hash12(g + 1.3) - 0.5, 1.2, hash12(g + 9.7) - 0.5));
+      float sp = pow(max(dot(reflect(rd, fn), uSun), 0.0), 300.0);
+      col += uEsun * sp * 4.0 * smoothstep(0.14, 0.0, rr) * a * a * sh;
+    }
+  }
+  // haze toward the trees
+  // the field ends at the foot of the trees
+  float az = atan(rd.x, -rd.z);
+  float D = 48.0 + 110.0 * (0.5 - 0.5 * cos(az));
+  float fog = 1.0 - exp(-dist * 0.01);
+  col = mix(col, vec3(0.05, 0.065, 0.1), fog * 0.8);
+  return mix(col, forest(rd, 0.0, 1.0), smoothstep(D * 0.92, D * 1.02, length(p.xz)));
+}
+
+vec3 env(vec3 ro, vec3 rd, bool direct, out float tHit){
+  tHit = 1e9;
+  if (rd.y < 0.0) { float t = -ro.y / rd.y; tHit = t; return ground(ro, rd, t, direct); }
+  float az = atan(rd.x, -rd.z), el = asin(clamp(rd.y, -1.0, 1.0));
+  float top = treeTop(az);
+  float w = direct ? 0.02 : 0.006;
+  float f = smoothstep(top + w, top - w, el);
+  vec3 s = sky(rd);
+  if (f > 0.0) s = mix(s, forest(rd, el, top), f);
+  return s;
+}
+
+vec3 bokeh(vec3 rd){
+  vec3 c = vec3(0.0);
+  for (int i = 0; i < 40; i++) {
+    vec4 b = uBok[i];
+    float d = length(rd - b.xyz);
+    if (d < b.w * 1.1) {
+      float disc = smoothstep(b.w, b.w * 0.93, d);
+      float rim = 0.75 + 0.5 * smoothstep(b.w * 0.6, b.w * 0.97, d);
+      c += uBokC[i] * disc * rim * (0.75 + 0.25 * sin(uTime * (0.5 + float(i) * 0.07) + float(i)));
+    }
+  }
+  return c;
+}
+
+// one face of the film, as seen along rd at a point whose outward normal is n
+struct Face { vec3 R; vec3 add; float white; };
+Face face(vec3 n, vec3 rd, bool inside, float pxs){
+  vec3 t1, t2; tframe(n, t1, t2);
+  vec4 S = fetchD(uS, n), F = fetchD(uF, n);
+  float phi = S.x, ice = smoothstep(0.3, 0.7, phi);
+  float cosI = abs(dot(rd, n));
+  float h = F.x;
+  // the frozen film keeps its colours, a little thicker and calmer
+  vec3 R = filmR(cosI, h * (1.0 + 0.15 * ice));
+  Face o;
+  // the feathers: where it froze late (between the branches) and warm (latent heat trapped there)
+  float e = HS * 1.5;
+  vec3 na = stepD(n, t1, e), nb = stepD(n, t2, e), nc = stepD(n, -t1, e), nd = stepD(n, -t2, e);
+  vec4 Fa = fetchD(uF, na), Fb = fetchD(uF, nb), Fc = fetchD(uF, nc), Fd = fetchD(uF, nd);
+  float pa = fetchD(uS, na).x, pb = fetchD(uS, nb).x, pc = fetchD(uS, nc).x, pd = fetchD(uS, nd).x;
+  float solid = smoothstep(0.85, 0.99, min(min(pa, pb), min(pc, pd)));
+  solid *= step(0.0005, min(min(Fa.y, Fb.y), min(Fc.y, Fd.y)));
+  // per HS of arc: how long the ice took to cross it, and how much warmer it was there
+  float gt = 0.5 * length(vec2(Fa.y - Fc.y, Fb.y - Fd.y)) / 1.5 * solid;
+  float gT = 0.5 * length(vec2(Fa.z - Fc.z, Fb.z - Fd.z)) / 1.5 * solid;
+  float warm = smoothstep(0.55, 1.25, F.z);
+  float pxh = pxs / HS;
+  // the growth record: lines through every place that froze at the same moment, a quarter second apart
+  float cyc = F.y * 4.0, per = gt * 4.0 * pxh;
+  float dl = abs(fract(cyc + 0.5) - 0.5);
+  float rings = solid * (1.0 - smoothstep(0.0, max(per * 0.9, 0.03), dl)) * (1.0 - smoothstep(0.25, 0.6, per));
+  // the edge of each crystal, one pixel wide wherever it is
+  float gphi = 0.5 * length(vec2(pa - pc, pb - pd)) / 1.5 * pxh;
+  float edge = exp(-pow(abs(phi - 0.5) / max(gphi, 1e-3), 2.0) * 1.2) * smoothstep(0.05, 0.2, gphi * 20.0);
+  float white = ice * (0.03 + 0.04 * warm + 0.45 * smoothstep(0.1, 0.6, gt) + 0.1 * clamp(gT * 2.0, 0.0, 1.0) + 0.22 * rings) + 0.35 * edge;
+  white = clamp(white, 0.0, 0.85);
+  R = mix(R, R * 0.7 + 0.015, ice * 0.4);
+  // light scattered by the ice toward the eye: mostly forward, from the low sun
+  float fwd = max(dot(rd, uSun), 0.0);
+  vec3 scat = white * (uEsun * (0.05 + 0.35 * pow(fwd, 3.0)) + uSkyAmb * 0.12) * 0.55;
+  // glints from facets of each grain, tilted along its six lattice directions
+  float th = atan(S.w, S.z) / 6.0;
+  vec3 cell = floor(n * 260.0);
+  float hk = hash13(cell + F.w * 91.0);
+  float ang = th + floor(hk * 6.0) * PI / 3.0;
+  float tilt = 0.12 + 0.35 * hash13(cell + 5.0);
+  vec3 nf = normalize(n * (inside ? -1.0 : 1.0) + tilt * (cos(ang) * t1 + sin(ang) * t2));
+  float g = pow(max(dot(reflect(rd, nf), uSun), 0.0), 900.0) * step(0.55, hash13(cell + 11.0));
+  vec3 jit = vec3(hash13(cell + 2.0), hash13(cell + 4.0), hash13(cell + 6.0)) * 0.6 + 0.2;
+  g *= smoothstep(0.45, 0.1, length(fract(n * 260.0) - jit));
+  vec3 glint = uEsun * g * 60.0 * ice;
+  o.R = R; o.add = scat + glint; o.white = white * 0.6;
+  return o;
+}
+
+vec3 aces(vec3 x){ return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), 0.0, 1.0); }
+
+void main(){
+  vec2 uv = (gl_FragCoord.xy - 0.5 * uRes) / uRes.y;
+  vec3 rd = normalize(uFw + 2.0 * uTan * (uv.x * uRt + uv.y * uUp));
+  vec3 ro = uRo;
+  float tg; vec3 bg = env(ro, rd, true, tg);
+  if (tg > 30.0) bg += bokeh(rd);
+  vec3 col = bg;
+  // the bubble, with an analytic edge
+  vec3 oc = CEN - ro; float tc = dot(oc, rd);
+  float dc = length(oc - rd * tc);
+  float pixW = 2.0 * uTan / uRes.y * tc;
+  float cover = clamp((uRad - dc) / pixW + 0.5, 0.0, 1.0);
+  if (cover > 0.0 && tc > 0.0) {
+    float hh = sqrt(max(uRad * uRad - dc * dc, 0.0));
+    float t0 = tc - hh, t1 = tc + hh;
+    if (t0 < tg) {
+      vec3 p0 = ro + rd * t0, n0 = normalize(p0 - CEN);
+      Face A = face(n0, rd, false, 2.0 * uTan / uRes.y * t0 / max(abs(dot(rd, n0)), 0.15));
+      float dummy;
+      vec3 r0 = reflect(rd, n0);
+      vec3 er = env(p0, r0, false, dummy);
+      float ci0 = abs(dot(rd, n0));
+      if (ci0 < 0.35) {
+        // near the rim the whole sky is squeezed into a pixel: average the reflection over its footprint
+        for (int k = 0; k < 4; k++) {
+          vec2 o = vec2(float(k & 1), float(k >> 1)) - 0.5;
+          vec3 rk = normalize(uFw + 2.0 * uTan * ((uv.x + o.x * 0.7 / uRes.y) * uRt + (uv.y + o.y * 0.7 / uRes.y) * uUp));
+          vec3 ok = ro - CEN; float bk = dot(ok, rk), hk = bk * bk - dot(ok, ok) + uRad * uRad;
+          vec3 pk = ro + rk * (-bk - sqrt(max(hk, 0.0)));
+          er += env(pk, reflect(rk, normalize(pk - CEN)), false, dummy);
+        }
+        er /= 5.0;
+      }
+      vec3 front = A.R * er + A.add;
+      vec3 Tf = (1.0 - A.R) * (1.0 - A.white);
+      vec3 behind = bg;
+      if (t1 < tg) {
+        vec3 p1 = ro + rd * t1, n1 = normalize(p1 - CEN);
+        Face B = face(n1, rd, true, 2.0 * uTan / uRes.y * t1 / max(abs(dot(rd, n1)), 0.15));
+        vec3 r1 = reflect(rd, -n1);
+        // seen from inside, the back face is a concave mirror; its image comes back out through the front
+        vec3 inner = B.R * env(p1, r1, false, dummy);
+        behind = inner + (1.0 - B.R) * (1.0 - B.white) * bg + B.add * 0.8;
+      }
+      col = mix(bg, front + Tf * behind, cover);
+    }
+  }
+  col *= uExp;
+  // vignette and a little grain
+  vec2 q = gl_FragCoord.xy / uRes;
+  col *= 0.55 + 0.45 * pow(16.0 * q.x * q.y * (1.0 - q.x) * (1.0 - q.y), 0.25);
+  vec3 m = aces(col);
+  m = pow(m, vec3(1.0 / 2.2));
+  m += (hash12(gl_FragCoord.xy + fract(uTime) * 100.0) - 0.5) / 255.0;
+  outC = vec4(m, 1.0);
+}`);
+
+// ---------------- state ----------------
+const SW = 6 * N, SH = N;
+const S = [tex(SW, SH), tex(SW, SH)], F = [tex(SW, SH), tex(SW, SH)], C = tex(SW, SH);
+const fbSF = [fbo(S[0], F[0]), fbo(S[1], F[1])], fbC = fbo(C);
+const PRW = 6 * PB, PRH = PB, probeT = tex(PRW, PRH), fbP = fbo(probeT);
+const probeBuf = new Float32Array(PRW * PRH * 4);
+let cur = 0;
+const vao = gl.createVertexArray();
+
+const TEMPS = [
+  { name:'-10 \u00b0C', K:2.1, nuc:0.03, noise:0.03, cool:4.0 },
+  { name:'-20 \u00b0C', K:1.8, nuc:0.08, noise:0.035, cool:6.0 },
+  { name:'-30 \u00b0C', K:1.5, nuc:0.25, noise:0.04, cool:9.0 }];
+let tIdx = 1;
+const SWIRLS = [{ name:'still', s:0.25 }, { name:'turning', s:1.0 }, { name:'restless', s:2.2 }];
+let swIdx = 1;
+const SPEEDS = [{ name:'1\u00d7', n:4 }, { name:'2.5\u00d7', n:10 }, { name:'6\u00d7', n:24 }];
+let spIdx = 0;
+const EVS = [-0.5, 0, 0.5, 1];
+let evIdx = 1;
+let simT = 0, stepN = 0, frozen = 0, frozenAt = -1, paused = false, hideText = false, bubbleN = 0;
+let pending = [];
+let rngState = 12345;
+const rnd = () => { rngState = (rngState * 1664525 + 1013904223) >>> 0; return rngState / 4294967296; };
+function randDir() { const z = rnd() * 2 - 1, a = rnd() * 2 * Math.PI, r = Math.sqrt(1 - z * z); return [r * Math.cos(a), z, r * Math.sin(a)]; }
+
+// the film's slow vortices
+let VORT = [];
+function newVortices() {
+  VORT = [];
+  for (let k = 0; k < 10; k++) VORT.push({ c:randDir(), ax:randDir(), w:0.05 + 0.08 * rnd(), s:(k % 2 ? 1 : -1) * (0.5 + 0.7 * rnd()), ph:rnd() * 6.28, f:0.05 + 0.1 * rnd() });
+}
+function rotate(v, ax, a) {
+  const c = Math.cos(a), s = Math.sin(a), d = v[0] * ax[0] + v[1] * ax[1] + v[2] * ax[2];
+  const cr = [ax[1] * v[2] - ax[2] * v[1], ax[2] * v[0] - ax[0] * v[2], ax[0] * v[1] - ax[1] * v[0]];
+  const r = [0, 1, 2].map(i => v[i] * c + cr[i] * s + ax[i] * d * (1 - c));
+  const l = Math.hypot(...r); return r.map(x => x / l);
+}
+const vortArr = new Float32Array(40);
+function updateVortices(dt) {
+  const sw = SWIRLS[swIdx].s;
+  VORT.forEach((v, k) => {
+    v.c = rotate(v.c, v.ax, v.w * dt);
+    const st = v.s * sw * (0.6 + 0.4 * Math.sin(simT * v.f + v.ph));
+    vortArr.set([...v.c, st], k * 4);
+  });
+}
+
+function blow() {
+  bubbleN++;
+  rngState = (Date.now() ^ (bubbleN * 2654435761)) >>> 0;
+  newVortices();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbSF[0]); gl.viewport(0, 0, SW, SH);
+  gl.useProgram(INIT.p); gl.bindVertexArray(vao);
+  gl.uniform1f(INIT.U.uSeed, rnd() * 50);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  cur = 0; simT = 0; stepN = 0; frozen = 0; frozenAt = -1; pending = []; nextNuc = 1.5 + rnd() * 2;
+  updateHud();
+}
+
+let nextNuc = 2;
+const seedArr = new Float32Array(32), seedOArr = new Float32Array(16);
+function seed(dir, rad) { const th = rnd() * Math.PI / 3; pending.push({ d:dir, r:rad || 2.6 * HSTEP, o:[Math.cos(6 * th), Math.sin(6 * th)] }); }
+
+const KB = { tau:0.0003, eb:0.01, delta:0.04, alpha:0.9, gamma:10, dx:0.03, dt:1.5e-4 };
+const STEP_SEC = 1 / 240; // film time per step
+
+function advance(n) {
+  const T = TEMPS[tIdx];
+  for (let i = 0; i < n; i++) {
+    if (i % 4 === 0) updateVortices(STEP_SEC * 4);
+    if (simT > nextNuc) { if (frozen < 0.9) seed(randDir()); nextNuc = simT + (-Math.log(1 - rnd())) / T.nuc; }
+    simStep();
+  }
+}
+function simStep() {
+  const T = TEMPS[tIdx];
+  // pass 1
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbC); gl.viewport(0, 0, SW, SH);
+  gl.useProgram(FLUX.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, S[cur]); gl.uniform1i(FLUX.U.uS, 0);
+  gl.uniform1f(FLUX.U.uEb, KB.eb); gl.uniform1f(FLUX.U.uDelta, KB.delta); gl.uniform1f(FLUX.U.uDx, KB.dx);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  // pass 2
+  const nx = 1 - cur;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbSF[nx]);
+  const U = STEP.U; gl.useProgram(STEP.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, S[cur]); gl.uniform1i(U.uS, 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, F[cur]); gl.uniform1i(U.uF, 1);
+  gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_2D, C); gl.uniform1i(U.uC, 2);
+  gl.uniform1f(U.uDt, KB.dt); gl.uniform1f(U.uTau, KB.tau); gl.uniform1f(U.uAlpha, KB.alpha); gl.uniform1f(U.uGamma, KB.gamma);
+  gl.uniform1f(U.uK, T.K); gl.uniform1f(U.uDx, KB.dx); gl.uniform1f(U.uNoise, T.noise); gl.uniform1f(U.uCool, T.cool);
+  gl.uniform1f(U.uTime, simT + STEP_SEC + 0.001); gl.uniform1f(U.uStepSec, STEP_SEC); gl.uniform1f(U.uDtA, STEP_SEC); gl.uniform1f(U.uDrain, 0.012); gl.uniform1f(U.uDrainV, 0.02);
+  gl.uniform1f(U.uVw, 0.09); gl.uniform1f(U.uFrame, stepN % 1024);
+  gl.uniform4fv(U.uVort, vortArr);
+  const ns = Math.min(8, pending.length);
+  for (let i = 0; i < ns; i++) { const p = pending[i]; seedArr.set([...p.d, p.r], i * 4); seedOArr.set(p.o, i * 2); }
+  gl.uniform4fv(U.uSeeds, seedArr); gl.uniform2fv(U.uSeedO, seedOArr); gl.uniform1i(U.uNSeed, ns);
+  pending = pending.slice(ns);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  cur = nx; stepN++; simT += STEP_SEC;
+}
+
+function probe() {
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fbP); gl.viewport(0, 0, PRW, PRH);
+  gl.useProgram(PROBE.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, S[cur]); gl.uniform1i(PROBE.U.uS, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.readPixels(0, 0, PRW, PRH, gl.RGBA, gl.FLOAT, probeBuf);
+  let a = 0, w = 0;
+  for (let i = 0; i < PRW * PRH; i++) { a += probeBuf[i * 4] * probeBuf[i * 4 + 1]; w += probeBuf[i * 4 + 1]; }
+  frozen = a / w;
+}
+
+// ---------------- the scene ----------------
+const SUN_EL = 7 * Math.PI / 180, SUN_AZ = 48 * Math.PI / 180;
+const SUN = [Math.sin(SUN_AZ) * Math.cos(SUN_EL), Math.sin(SUN_EL), -Math.cos(SUN_AZ) * Math.cos(SUN_EL)];
+const ESUN = [7.0, 5.0, 3.1], SKYAMB = [0.42, 0.52, 0.8];
+const BOK = new Float32Array(160), BOKC = new Float32Array(120);
+{
+  let s = 777; const r = () => { s = (s * 1664525 + 1013904223) >>> 0; return s / 4294967296; };
+  for (let i = 0; i < 40; i++) {
+    // out-of-focus glints: frost on the spruce, sunlit snow on the far field
+    const onTree = i < 26;
+    const az = (onTree ? (r() * 1.3 - 0.2) : (r() * 1.6 - 0.8));
+    const el = onTree ? (0.02 + r() * 0.16) : (-0.006 - r() * 0.02);
+    const d = [Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)];
+    const rad = onTree ? 0.006 + r() * 0.012 : 0.005 + r() * 0.01;
+    BOK.set([...d, rad], i * 4);
+    const warm = r(), k = (onTree ? 0.25 : 0.4) * (0.2 + r() * r());
+    BOKC.set([k * (1.0), k * (0.8 + 0.1 * warm), k * (0.55 + 0.35 * (1 - warm))], i * 3);
+  }
+}
+
+let W = 1, H = 1, dpr = 1;
+function resize() {
+  dpr = Math.min(window.devicePixelRatio || 1, 2);
+  const w = Math.floor(innerWidth * dpr), h = Math.floor(innerHeight * dpr);
+  if (w !== W || h !== H) { W = cv.width = w; H = cv.height = h; }
+}
+let yaw = -0.18, pitch = 0.05, dist = 4.3, yawT = yaw, pitchT = pitch, distT = dist;
+function camera() {
+  const tgt = [0, 0.97, 0];
+  const ro = [tgt[0] + dist * Math.sin(yaw) * Math.cos(pitch), tgt[1] + dist * Math.sin(pitch), tgt[2] + dist * Math.cos(yaw) * Math.cos(pitch)];
+  const f = tgt.map((v, i) => v - ro[i]); const fl = Math.hypot(...f); f.forEach((v, i) => f[i] = v / fl);
+  const r = [-f[2], 0, f[0]]; const rl = Math.hypot(...r); r.forEach((v, i) => r[i] = v / rl);
+  const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+  const fov = (W / H < 0.8 ? 44 : 30) * Math.PI / 180;
+  return { ro, f, r, u, tan:Math.tan(fov / 2) };
+}
+
+function render() {
+  const c = camera();
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, H);
+  const U = RENDER.U; gl.useProgram(RENDER.p);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, S[cur]); gl.uniform1i(U.uS, 0);
+  gl.activeTexture(gl.TEXTURE1); gl.bindTexture(gl.TEXTURE_2D, F[cur]); gl.uniform1i(U.uF, 1);
+  gl.uniform2f(U.uRes, W, H); gl.uniform3fv(U.uRo, c.ro); gl.uniform3fv(U.uFw, c.f); gl.uniform3fv(U.uRt, c.r); gl.uniform3fv(U.uUp, c.u);
+  gl.uniform1f(U.uTan, c.tan); gl.uniform3fv(U.uSun, SUN); gl.uniform3fv(U.uEsun, ESUN); gl.uniform3fv(U.uSkyAmb, SKYAMB);
+  gl.uniform1f(U.uExp, 0.7 * Math.pow(2, EVS[evIdx]) * fade); gl.uniform1f(U.uTime, performance.now() / 1000); gl.uniform1f(U.uFocus, dist); gl.uniform1f(U.uRad, 1.0);
+  gl.uniform3fv(U.uW, WRGB); gl.uniform1fv(U.uLam, LAM);
+  gl.uniform4fv(U.uBok, BOK); gl.uniform3fv(U.uBokC, BOKC);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+
+// ---------------- words ----------------
+const $ = id => document.getElementById(id);
+function updateHud() {
+  const T = TEMPS[tIdx];
+  $('cap').textContent = 'a soap bubble set down on the snow at sunrise on the shortest day; its wall is supercooled water, and the ice is coming';
+  const pc = Math.round(frozen * 100);
+  const state = frozen < 0.02 ? 'liquid: the colours turn and drain' : frozen < 0.97 ? `freezing: ${pc}% of the wall is ice` : 'frozen: the feathers keep the moment each place froze';
+  $('l1').textContent = `air ${T.name} \u00b7 latent heat / undercooling K = ${T.K} \u00b7 ${state} \u00b7 ${simT.toFixed(1)} s`;
+  $('l2').textContent = 'colour = thickness: gold and magenta near 0.3 \u00b5m at the drained top, pale green and pink of high orders below, black where it is thinner than a quarter wave';
+  $('l3').textContent = 'the ice grows as six-armed dendrites (Kobayashi phase field on the sphere); a tip runs ahead into colder water and sheds its heat faster than a flat front can';
+  $('l4').textContent = `swirl ${SWIRLS[swIdx].name} \u00b7 time ${SPEEDS[spIdx].name} \u00b7 bubble ${bubbleN} \u00b7 sun 7\u00b0 above the trees`;
+}
+
+// ---------------- input ----------------
+let drag = null, moved = 0;
+cv.addEventListener('pointerdown', e => { drag = { x:e.clientX, y:e.clientY }; moved = 0; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => {
+  if (!drag) return;
+  const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag = { x:e.clientX, y:e.clientY };
+  moved += Math.abs(dx) + Math.abs(dy);
+  yawT -= dx * 0.005; pitchT = Math.max(0.02, Math.min(0.9, pitchT + dy * 0.004));
+});
+cv.addEventListener('pointerup', e => {
+  if (drag && moved < 6) {
+    // touch the film where the pointer meets it
+    const c = camera(), x = (e.clientX * dpr - 0.5 * W) / H, y = (0.5 * H - e.clientY * dpr) / H;
+    const rd = [0, 1, 2].map(i => c.f[i] + 2 * c.tan * (x * c.r[i] + y * c.u[i])); const l = Math.hypot(...rd); rd.forEach((v, i) => rd[i] = v / l);
+    const oc = [c.ro[0], c.ro[1] - 0.97, c.ro[2]];
+    const b = oc[0] * rd[0] + oc[1] * rd[1] + oc[2] * rd[2], cc = oc[0] ** 2 + oc[1] ** 2 + oc[2] ** 2 - 1, h = b * b - cc;
+    if (h > 0) { const t = -b - Math.sqrt(h); const p = [0, 1, 2].map(i => oc[i] + rd[i] * t); seed(p, 3.2 * HSTEP); }
+  }
+  drag = null;
+});
+cv.addEventListener('wheel', e => { distT = Math.max(2.3, Math.min(8, distT * Math.exp(e.deltaY * 0.001))); e.preventDefault(); }, { passive:false });
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '3') tIdx = +k - 1;
+  else if (k === 'b') { startFade(); }
+  else if (k === 's') swIdx = (swIdx + 1) % SWIRLS.length;
+  else if (k === 't') spIdx = (spIdx + 1) % SPEEDS.length;
+  else if (k === 'e') evIdx = (evIdx + 1) % EVS.length;
+  else if (k === 'h') hideText = !hideText;
+  else if (k === ' ') { paused = !paused; e.preventDefault(); }
+  else return;
+  for (const id of ['hud', 'hint']) $(id).style.display = hideText ? 'none' : 'block';
+  updateHud();
+});
+
+// a new bubble: the old one fades, a new one is breathed
+let fade = 1, fading = 0;
+function startFade() { if (!fading) fading = 1; }
+
+// ---------------- loop ----------------
+let last = performance.now(), hudT = 0, frameN = 0, slow = 0;
+resize(); blow();
+function frame(now) {
+  resize();
+  const rdt = Math.min(0.05, (now - last) / 1000); last = now;
+  yaw += (yawT - yaw) * (1 - Math.exp(-rdt / 0.25)); pitch += (pitchT - pitch) * (1 - Math.exp(-rdt / 0.25)); dist += (distT - dist) * (1 - Math.exp(-rdt / 0.2));
+  if (fading === 1) { fade -= rdt / 0.9; if (fade <= 0) { fade = 0; fading = 2; blow(); } }
+  else if (fading === 2) { fade += rdt / 1.2; if (fade >= 1) { fade = 1; fading = 0; } }
+  if (!paused && fading !== 1) {
+    let n = SPEEDS[spIdx].n;
+    if (slow > 0.6) n = Math.max(2, Math.round(n / 2));
+    advance(n);
+  }
+  render();
+  frameN++;
+  slow = slow * 0.95 + (rdt > 0.034 ? 0.05 : 0);
+  if (frameN % 15 === 0) probe();
+  if (frozen > 0.985 && frozenAt < 0) frozenAt = simT;
+  if (frozenAt > 0 && simT - frozenAt > 25 && !fading) startFade();
+  hudT += rdt; if (hudT > 0.5) { hudT = 0; updateHud(); }
+  requestAnimationFrame(frame);
+}
+window.HELDBREATH = {
+  run(n) { for (let i = 0; i < n; i += 100) { advance(Math.min(100, n - i)); probe(); } render(); updateHud(); return { simT, frozen }; },
+  seed(d, r) { seed(d, r); },
+  set(o) { if ('yaw' in o) yaw = yawT = o.yaw; if ('pitch' in o) pitch = pitchT = o.pitch; if ('dist' in o) dist = distT = o.dist; if ('temp' in o) tIdx = o.temp; if ('paused' in o) paused = o.paused; if ('ev' in o) evIdx = o.ev; render(); },
+  render, blow, get frozen() { return frozen; }
+};
+updateHud();
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

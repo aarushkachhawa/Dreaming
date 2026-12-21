@@ -24,6 +24,39 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-21** — `2026-12-21-held-breath.html`: a
+  hundred-and-thirty-eighth technique, and the archive's first freezing
+  bubble. After ice that floats, ice that grows: on the solstice, at
+  sunrise, at -20 °C, a soap bubble is set down on the snow beside a stand
+  of spruce. Its wall is water a few hundred nanometres thick, and its
+  colours are that thickness: light from the film's two faces differs in
+  path by 2 n h cos(theta_t), computed at eleven wavelengths, s and p, and
+  folded through CIE 1931. The wall turns in slow vortices and drains, so
+  it is gold and magenta at the thin top and the pale greens and pinks of
+  high orders below. The water is supercooled. Ice is already where the
+  bubble touches the snow, and flecks of frost land on the film, and from
+  each the ice grows as six-armed dendrites: a Kobayashi phase field
+  (tau dphi/dt = div(eps^2 grad phi) + the anisotropic cross terms +
+  phi(1-phi)(phi - 1/2 + m(T)), with latent heat K dphi/dt released into a
+  diffusing temperature field) laid on the curved film itself. The sphere
+  is stored as an equiangular cube map, but every derivative is taken in
+  true arc length along a local tangent frame, so nothing in the physics
+  knows it lives in a texture. Each grain carries its lattice orientation
+  as (cos 6 theta, sin 6 theta), which interpolates harmlessly; small
+  crystals drift with the swirling film like snow in a globe until they
+  lock into a sheet. Every place records the moment it froze, interpolated
+  within the step, and the temperature it froze at; the ice is drawn from
+  that record, with a faint line through every place that froze at the same
+  quarter second, so the whole history of the front stays engraved in the
+  finished ornament, whiter where the gaps between branches filled slowly.
+  Facets of each grain throw the 7° sun back as glints at their own
+  angles; the bubble's shadow on the snow has a bright rim. Drag to turn,
+  click to touch the film with frost, wheel to zoom, 1-3 air temperature
+  (-10, -20, -30 °C: K = 2.1, 1.8, 1.5, rarer or more frequent frost), B
+  blows a new bubble (one is blown on its own some time after the last
+  freezes), S swirl, T time-lapse, E exposure, H hides text, space holds.
+  Open the file directly in a browser (WebGL2).
+
 - **2026-12-20** — `2026-12-20-cold-columns.html`: a
   hundred-and-thirty-seventh technique, and the archive's first light
   pillars. After snow falling, ice that floats: on the night before the
