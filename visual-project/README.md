@@ -24,6 +24,32 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-22** — `2026-12-22-winter-rose.html`: a
+  hundred-and-thirty-ninth technique, and the archive's first stained glass.
+  The day after the solstice, at the latitude of Paris, the noon sun is only
+  17.7° up, and the south rose of a church throws its colours almost the
+  whole length of the nave. The window is glazed piece by piece, each with
+  its own thickness of a metal-coloured glass: cobalt's three bands for blue,
+  the copper plasmon for ruby, silver for yellow, manganese for purple,
+  copper and iron for green, each put through Beer-Lambert and the CIE 1931
+  observer (the absorption curves are fitted by hand to where those bands
+  lie, not measured). It is computed twice, under low sun and under blue sky,
+  because the window you look at is lit by one and the window on the floor by
+  the other. Nothing paints the floor: every point of stone or air looks
+  along the line to the sun, finds where it crosses the glass, and gathers a
+  small disc of window as wide as the sun's half degree makes it, so the lead
+  lines vanish within a couple of metres and the petals melt by the far end.
+  The same lookup along the line of sight makes the shafts, and lights each
+  drifting mote with the piece of glass it is behind. Thirty-six bundles of
+  sun are followed to where they land, and each landing place becomes a lamp
+  for the rest of the stone; the waxed paving holds a rough reflection of it
+  all. The sun follows its true path, so the patch crosses the floor, climbs
+  the piers and leaves; thin cloud sometimes takes the colours away and gives
+  them back. Drag to look, wheel to walk, arrows move the sun, click to raise
+  dust, 1-4 glazing (Chartres blue, ruby, grisaille, evening), N a new window
+  (8, 10, 12 or 16-fold), D clean air / dust / incense, T time, E exposure, H
+  hides text, space holds. Open the file directly in a browser (WebGL2).
+
 - **2026-12-21** — `2026-12-21-held-breath.html`: a
   hundred-and-thirty-eighth technique, and the archive's first freezing
   bubble. After ice that floats, ice that grows: on the solstice, at
