@@ -1,0 +1,603 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Unswept</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#000; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:none; }
+  #hud { position:fixed; top:14px; left:16px; color:#e8e6e0; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.85);
+    pointer-events:none; user-select:none; max-width:min(780px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #hud span { display:block; opacity:.75; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#e8e6e0; opacity:.6; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; text-shadow:0 0 6px rgba(0,0,0,0.95); }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#e8e6e0;
+    font-family:'Courier New', monospace; font-size:13px; padding:24px; text-align:center; }
+  @media (max-width:640px){ #hud{ font-size:10px; line-height:1.4; } #l3{ display:none !important; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Unswept</b><span id="cap"></span><span id="l1"></span><span id="l2"></span><span id="l3"></span></div>
+<div id="hint">click drops an impact &middot; drag look &middot; wheel zoom &middot; &larr; &rarr; move the sun &middot; &uarr; &darr; altitude &middot; 1-4 sunrise, midday, sunset, earthlight &middot; N new moon &middot; C mineral colour &middot; T time &middot; E exposure &middot; H text &middot; space holds</div>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+// Unswept. Full moon is a few hours away, and a full moon is the worst one to look at: the sun stands
+// behind you, every shadow hides under the thing that casts it, and the mountains go flat. But at the
+// moon's western limb the same hour is sunrise. This is that place, 50 N 82 W, from low orbit.
+//
+// Nothing here is sculpted. The ground starts as gentle swells 4.1 billion years ago and is then hit.
+//   when   Neukum's chronology: craters over 1 km per km2 = 5.44e-14 (exp(6.93 T) - 1) + 8.38e-4 T
+//   size   N(>D) ~ D^-1.83
+//   shape  Pike's measurements: bowls up to ~15 km across, a fifth as deep as wide; above that the walls
+//          slump into terraces, the floor goes flat and the middle rebounds into a peak
+//   ejecta a blanket thinning as (r/R)^-3, and bright rays that darken over about a billion years
+// Between the hits, the rain of impacts too small to draw is a slow diffusion that rounds every edge.
+// About 3.6 billion years ago lava floods the low ground. After that almost nothing happens, for ever.
+//
+// Light: one sun, half a degree wide, no air. Regolith is not matte: it throws light back the way it came
+// (Lommel-Seeliger plus an opposition surge). The earth hangs still in the sky, at its true two degrees,
+// always at the phase opposite to the moon's; when the sun has set it is the only lamp there is.
+
+const cv = document.getElementById('c');
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false, depth:false, preserveDrawingBuffer:true });
+const fail = m => { const e = document.getElementById('err'); e.style.display = 'flex'; e.textContent = m; };
+if (!gl) { fail('This piece needs WebGL2.'); return; }
+if (!gl.getExtension('EXT_color_buffer_float')) { fail('This piece needs floating-point render targets (EXT_color_buffer_float).'); return; }
+const LINF = !!gl.getExtension('OES_texture_float_linear');
+const ANI = gl.getExtension('EXT_texture_filter_anisotropic');
+
+const N = 2048, L = 320, RM = 1737.4;          // map cells, map width in km (it wraps), radius of the moon
+
+// ---------------- shaders ----------------
+const HEAD = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+const float L = ${L}.0, N = ${N}.0, RM = ${RM}, PI = 3.14159265;
+float h12(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+vec3 h32(vec2 p){ vec3 q = fract(vec3(p.xyx) * vec3(0.1031, 0.1030, 0.0973)); q += dot(q, q.yxz + 33.33); return fract((q.xxy + q.yzz) * q.zyx); }
+float vn(vec2 p){ vec2 i = floor(p), f = p - i; f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  return mix(mix(h12(i), h12(i + vec2(1, 0)), f.x), mix(h12(i + vec2(0, 1)), h12(i + vec2(1, 1)), f.x), f.y) * 2.0 - 1.0; }
+float fbm(vec2 p, int o){ float a = 0.5, s = 0.0; for (int i = 0; i < o; i++) { s += a * vn(p); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 7.3; a *= 0.5; } return s; }
+`;
+const VS = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0); }`;
+function prog(vs, fs) {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) {
+    const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o);
+    if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) { const m = gl.getShaderInfoLog(o); fail('shader: ' + m); throw new Error(m); }
+    gl.attachShader(p, o);
+  }
+  gl.bindAttribLocation(p, 0, 'aA'); gl.bindAttribLocation(p, 1, 'aB');
+  gl.linkProgram(p);
+  if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { const m = gl.getProgramInfoLog(p); fail('link: ' + m); throw new Error(m); }
+  const U = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
+  for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i).name.replace('[0]', ''); U[a] = gl.getUniformLocation(p, a); }
+  return { p, U };
+}
+// ground: x = height in km.  skin: x = freshness (bright young ejecta), y = mare lava
+const INIT = prog(VS, HEAD + `
+uniform float uSeed; layout(location=0) out vec4 oH; layout(location=1) out vec4 oS;
+float pn(vec2 p, float m, float s){ vec2 i = floor(p), f = p - i; f = f * f * f * (f * (f * 6.0 - 15.0) + 10.0);
+  #define Q(a) h12(mod(i + a, m) + s)
+  return mix(mix(Q(vec2(0)), Q(vec2(1, 0)), f.x), mix(Q(vec2(0, 1)), Q(vec2(1)), f.x), f.y) * 2.0 - 1.0; }
+void main(){ vec2 u = gl_FragCoord.xy / N; float h = 0.0, a = 1.9, m = 2.0;
+  for (int i = 0; i < 9; i++) { h += a * pn(u * m, m, uSeed + float(i) * 17.0); m *= 2.0; a *= 0.47; }
+  oH = vec4(h); oS = vec4(0.0); }`);
+const STAMPV = HEAD + `
+uniform sampler2D uH; uniform float uGrow;
+in vec4 aA; in vec4 aB;                       // x, y (uv), diameter, half-width of the patch | seed, freshness, wrap offset
+flat out vec4 vA; flat out vec2 vB; flat out float vH0; out vec2 vP;
+void main(){
+  vec2 q = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0;
+  vec2 c = aA.xy + aB.zw; float s = 0.0, R = aA.z * 0.5 * uGrow;
+  for (int i = 0; i < 8; i++) { float a = float(i) * PI / 4.0; vec2 w = fract(aA.xy + 0.75 * R * vec2(cos(a), sin(a)) / L); s += texelFetch(uH, ivec2(w * N) % int(N), 0).x; }
+  vH0 = s / 8.0; vA = vec4(c, R, aA.w); vB = aB.xy;
+  gl_Position = vec4((c + q * aA.w / L) * 2.0 - 1.0, 0.0, 1.0);
+}`;
+const STAMP = prog(STAMPV, HEAD + `
+uniform sampler2D uH, uK; flat in vec4 vA; flat in vec2 vB; flat in float vH0;
+layout(location=0) out vec4 oH; layout(location=1) out vec4 oS;
+void main(){
+  ivec2 ip = ivec2(gl_FragCoord.xy);
+  float h = texelFetch(uH, ip, 0).x; vec2 sk = texelFetch(uK, ip, 0).xy;
+  vec2 d = (gl_FragCoord.xy / N - vA.xy) * L; float R = vA.z, D = 2.0 * R, sd = vB.x * 91.7, km = length(d);
+  vec2 dir = km > 1e-4 ? d / km : vec2(1, 0);
+  float cx = smoothstep(12.0, 21.0, D);
+  // the rim is never a perfect circle, and big ones are scalloped where the wall slid
+  float r = km / R / (1.0 + 0.07 * vn(dir * 1.3 + sd) + (0.02 + 0.03 * cx) * vn(dir * 4.5 + sd + 9.0) + 0.012 * vn(dir * 13.0 + sd));
+  float dep = mix(0.196 * pow(D, 1.01), 1.044 * pow(D, 0.301), cx), hr = mix(0.036 * pow(D, 1.014), 0.236 * pow(D, 0.399), cx);
+  float edge = 1.0 - smoothstep(0.75, 1.0, max(abs(d.x), abs(d.y)) / vA.w);
+  float hN;
+  if (r < 1.0) {
+    float bowl = pow(r, 2.3);
+    float rf = clamp(0.19 * pow(D, 0.25), 0.3, 0.66), s = clamp((r - rf) / (1.0 - rf), 0.0, 1.0);
+    float tn = 3.5 + 0.7 * vn(dir * 2.0 + sd) , st = s * tn + 0.7 * vn(dir * 3.0 + d * 0.12 + sd), fs = fract(st);
+    float ter = clamp((floor(st) + smoothstep(0.45, 1.0, fs)) / tn, 0.0, 1.0);
+    float wall = mix(pow(s, 1.25), ter, 0.55 * smoothstep(0.02, 0.2, s) * (1.0 - smoothstep(0.75, 0.98, s)));
+    float pk = 0.0;
+    for (int i = 0; i < 4; i++) { vec3 k = h32(vec2(float(i) * 3.1, sd)); vec2 o = (k.xy - 0.5) * 0.28; float w = 0.05 + 0.06 * k.z; vec2 e = d / R - o; pk += (0.35 + 0.5 * k.z) * exp(-dot(e, e) / (w * w)); }
+    pk *= (0.8 + 0.5 * fbm(d * 0.7 + sd, 4)) * smoothstep(17.0, 30.0, D);
+    float cplx = wall + 0.42 * min(pk, 1.1) + 0.018 * (1.0 - s) * fbm(d * 0.8 + sd, 4);
+    float z = -(dep - hr) + dep * mix(bowl, cplx, cx);
+    z += 0.02 * dep * fbm(d * 7.0 / R + sd, 4) * smoothstep(0.2, 0.7, r);
+    float keep = pow(r, 5.0);
+    hN = mix(vH0, h, keep) + z;
+  } else {
+    // the blanket: radial, hummocky, thinning as the inverse cube
+    float rad = fbm(dir * 9.0 + sd, 3) * smoothstep(1.0, 1.5, r) * 0.9 + 0.35 * fbm(d * 5.0 / R + sd, 3) * smoothstep(1.0, 1.3, r);
+    hN = h + hr * pow(r, -3.0) * (1.0 + rad) * edge;
+  }
+  // rays
+  float ang = 0.0; { float a = vn(dir * 5.0 + sd * 1.7) * 0.5 + 0.5, b = vn(dir * 14.0 + sd) * 0.5 + 0.5; ang = pow(a, 3.0) * 1.3 + 0.8 * pow(b, 4.0); }
+  float br = 0.6 + 0.6 * fbm(d * 3.0 / R + sd, 4);
+  float ray = r < 1.0 ? 0.8 : mix(0.95, ang * 1.5 * br, smoothstep(1.05, 2.2, r)) * exp(-(r - 1.0) * 0.42) * edge;
+  sk.x = max(sk.x * (r < 1.0 ? 0.0 : 1.0), clamp(ray, 0.0, 1.0) * vB.y);
+  sk.y *= r < 1.0 ? mix(1.0 - 0.8 * smoothstep(6.0, 16.0, D), 1.0, smoothstep(0.9, 1.0, r)) : 1.0 - 0.75 * exp(-(r - 1.0) * 4.0) * smoothstep(5.0, 20.0, D);
+  oH = vec4(hN); oS = vec4(sk, 0.0, 0.0);
+}`);
+const STCOPY = prog(STAMPV, HEAD + `
+uniform sampler2D uK, uH2; flat in vec4 vA; layout(location=0) out vec4 oH; layout(location=1) out vec4 oS;
+void main(){ ivec2 p = ivec2(gl_FragCoord.xy); oH = texelFetch(uH2, p, 0); oS = texelFetch(uK, p, 0); }`);
+// the unseen small rain (diffusion), the darkening of rays, and the lava
+const WEAR = prog(VS, HEAD + `
+uniform sampler2D uH, uK; uniform float uKap, uDecay, uLava; layout(location=0) out vec4 oH; layout(location=1) out vec4 oS;
+float at(ivec2 p){ return texelFetch(uH, (p + int(N)) % int(N), 0).x; }
+void main(){ ivec2 p = ivec2(gl_FragCoord.xy); float h = at(p); vec2 s = texelFetch(uK, p, 0).xy;
+  float n4 = at(p + ivec2(1, 0)) + at(p - ivec2(1, 0)) + at(p + ivec2(0, 1)) + at(p - ivec2(0, 1));
+  float n8 = at(p + ivec2(1, 1)) + at(p - ivec2(1, 1)) + at(p + ivec2(1, -1)) + at(p + ivec2(-1, 1));
+  h += uKap * ((4.0 * n4 + n8) / 20.0 - h); s.x *= uDecay;
+  if (h < uLava) { h = uLava - 0.12 * min(uLava - h, 0.25); s = vec2(0.0, 1.0); }
+  oH = vec4(h); oS = vec4(s, 0.0, 0.0); }`);
+const COPY2 = prog(VS, HEAD + `uniform sampler2D uH, uK; layout(location=0) out vec4 oH; layout(location=1) out vec4 oS;
+void main(){ ivec2 p = ivec2(gl_FragCoord.xy); oH = texelFetch(uH, p, 0); oS = texelFetch(uK, p, 0); }`);
+const BAKE = prog(VS, HEAD + `uniform sampler2D uH, uK; out vec4 o;
+float at(ivec2 p){ return texelFetch(uH, (p + int(N)) % int(N), 0).x; }
+void main(){ ivec2 p = ivec2(gl_FragCoord.xy); float c = N / L / 8.0;
+  float a = at(p + ivec2(1, 1)), b = at(p + ivec2(-1, 1)), d = at(p + ivec2(1, -1)), e = at(p + ivec2(-1, -1));
+  float gx = (a + d - b - e) + 2.0 * (at(p + ivec2(1, 0)) - at(p - ivec2(1, 0))), gy = (a + b - d - e) + 2.0 * (at(p + ivec2(0, 1)) - at(p - ivec2(0, 1)));
+  o = vec4(vec2(gx, gy) * c, texelFetch(uK, p, 0).xy); }`);
+const PROBE = prog(VS, HEAD + `uniform sampler2D uH; out vec4 o; void main(){ o = texelFetch(uH, ivec2(gl_FragCoord.xy * N / 64.0), 0); }`);
+
+const SCENE = prog(VS, HEAD + `
+uniform sampler2D uH, uG, uPrev;
+uniform vec3 uRo, uF, uR, uU, pRo, pF, pR, pU, uS, uE; uniform float uTan, pTan, uBlend, uExp, uEarth, uTop, uFrame, uFlash; uniform vec2 uRes, uJit; uniform vec4 uHit;
+out vec4 o;
+float H(vec2 p){ vec2 u = p / L;
+  ${LINF ? 'return textureLod(uH, u, 0.0).x;' : 'vec2 q = u * N - 0.5, f = fract(q); ivec2 i = ivec2(mod(floor(q), N)), j = (i + 1) % int(N); return mix(mix(texelFetch(uH, i, 0).x, texelFetch(uH, ivec2(j.x, i.y), 0).x, f.x), mix(texelFetch(uH, ivec2(i.x, j.y), 0).x, texelFetch(uH, j, 0).x, f.x), f.y);'} }
+// the ground is a sphere: far away "up" leans over, so a fixed direction has another elevation there
+vec3 lean(vec3 d, vec2 q){ return normalize(vec3(d.x, d.y + dot(d.xz, q) / RM, d.z)); }
+float shadow(vec3 p, vec3 l, float w){
+  float hx = dot(l.xz, l.xz) / (2.0 * RM), t = 0.09, m = 1.0;
+  if (l.y < -0.03) return 0.0;
+  for (int i = 0; i < 84; i++) {
+    float y = p.y + l.y * t + hx * t * t;
+    if (y > uTop && l.y + 2.0 * hx * t > 0.0) break;
+    float c = y - H(p.xz + l.xz * t);
+    m = min(m, c / t / w); if (m < -1.0) return 0.0;
+    t += clamp(c * 1.1, 0.055 + 0.028 * t, 0.12 + 0.30 * t);
+    if (t > 260.0) break;
+  }
+  m = clamp(m * 0.5 + 0.5, 0.0, 1.0); return m * m * (3.0 - 2.0 * m);
+}
+// craters too small for the map: slopes only
+vec2 small(vec2 p, float px, float mare){
+  vec2 g = vec2(0.0); float c = 1.5;
+  for (int k = 0; k < 5; k++) {
+    float w = smoothstep(0.7, 0.18, px / c); if (w <= 0.0) break;
+    vec2 q = p / c + float(k) * 13.7, i = floor(q - 0.5);
+    for (int j = 0; j < 4; j++) {
+      vec2 ce = i + vec2(j & 1, j >> 1); vec3 r = h32(ce + float(k) * 57.0); float a = h12(ce + 311.0 + float(k));
+      if (a > mix(0.85, 0.5, mare)) continue;
+      vec2 e = q - (ce + 0.5 + (r.xy - 0.5) * 0.5); float R = 0.06 + 0.20 * r.z * r.z, x = length(e) / R; if (x > 2.0) continue;
+      float deg = 0.10 + 0.42 * fract(a * 91.0) * fract(a * 91.0);
+      float s = x < 1.0 ? 1.7 * x * x * smoothstep(1.12, 0.8, x) : -0.55 * exp(-(x - 1.0) * 3.2) * smoothstep(2.0, 1.5, x) * smoothstep(0.95, 1.15, x);
+      g += w * deg * s * e / max(x * R, 1e-4);
+    }
+    c *= 0.47;
+  }
+  return g;
+}
+float regolith(float mu0, float mu, float ca){
+  float a = acos(clamp(ca, -1.0, 1.0));
+  float f = 0.78 * exp(-a * 0.62) + 0.30 / (1.0 + tan(min(a, 3.0) * 0.5) / 0.05) + 0.16;
+  float k = exp(-a * 0.75); return f * mu0 * mix(1.0, 2.0 / (mu0 + mu + 0.02), 0.25 + 0.75 * k);
+}
+vec3 earth(vec3 rd){
+  float ca = dot(rd, uE); const float A = 0.01658; float x = acos(min(ca, 1.0)) / A;
+  if (x > 1.35) return vec3(0.0);
+  vec3 ex = normalize(cross(vec3(0, 1, 0), uE)), ey = cross(uE, ex); vec2 q = vec2(dot(rd, ex), dot(rd, ey)) / sin(A);
+  vec3 col = vec3(0.0); float r2 = dot(q, q);
+  if (r2 < 1.0) {
+    vec3 n = normalize(ex * q.x + ey * q.y - uE * sqrt(1.0 - r2)); float mu = sqrt(1.0 - r2);
+    vec3 s = vec3(q, mu); s.xy = mat2(0.92, 0.39, -0.39, 0.92) * s.xy;
+    float lon = atan(s.x, s.z), lat = asin(clamp(s.y, -1.0, 1.0));
+    vec2 m = vec2(lon * 1.1 + 3.0, lat * 1.5);
+    float land = smoothstep(0.02, 0.07, fbm(m * 1.35 + 4.1, 5)), cl = smoothstep(-0.02, 0.42, fbm(vec2(m.x * 1.7 + 0.8 * vn(m * 2.0), m.y * 3.4) + 21.0, 6) + 0.18 * cos(lat * 6.0) );
+    float ice = smoothstep(1.05, 1.22, abs(lat) + 0.1 * vn(m * 5.0));
+    vec3 g = mix(vec3(0.012, 0.035, 0.10), mix(vec3(0.10, 0.13, 0.05), vec3(0.30, 0.22, 0.12), smoothstep(0.7, 0.2, abs(lat))), land);
+    g = mix(g, vec3(0.75), max(cl * 0.92, ice));
+    float mu0 = dot(n, uS), lit = smoothstep(-0.05, 0.12, mu0) * max(mu0 + 0.04, 0.0);
+    vec3 hv = normalize(uS - uE); float gl = pow(max(dot(n, hv), 0.0), 180.0) * (1.0 - land) * (1.0 - cl);
+    col = (g * (0.4 + 0.6 * mu) + vec3(0.05, 0.12, 0.27) * (0.35 + 0.9 * pow(1.0 - mu, 2.0)) + gl * 1.2 * vec3(1, .9, .7)) * lit * 1.5;
+    col += vec3(0.55, 0.2, 0.08) * 0.03 * exp(-pow(mu0 / 0.06, 2.0));
+  }
+  float rr = sqrt(r2); vec3 nl = normalize(ex * q.x + ey * q.y - uE * 0.05);
+  // the air at the edge scatters forward, so a new earth is still ringed
+  float ring = rr > 1.0 ? exp(-(rr - 1.0) / 0.012) : exp(-(1.0 - rr) / 0.02);
+  float fw = pow(max(dot(uS, uE), 0.0), 40.0);
+  col += vec3(0.25, 0.5, 1.0) * ring * (0.35 * smoothstep(-0.15, 0.25, dot(nl, uS)) + 1.0 * fw * smoothstep(-0.12, 0.05, dot(nl, uS)));
+  return col;
+}
+vec3 stars(vec3 d){
+  vec3 a = abs(d); vec2 q; float f; if (a.x > a.y && a.x > a.z) { q = d.yz / a.x; f = d.x > 0.0 ? 0.0 : 1.0; } else if (a.y > a.z) { q = d.xz / a.y; f = d.y > 0.0 ? 2.0 : 3.0; } else { q = d.xy / a.z; f = d.z > 0.0 ? 4.0 : 5.0; }
+  vec3 s = vec3(0.0); float px = uTan * 2.0 / uRes.y;
+  float band = exp(-pow(dot(d, normalize(vec3(0.35, 0.62, -0.7))) / 0.27, 2.0));
+  for (int k = 0; k < 3; k++) { float n = 26.0 * pow(2.1, float(k)); vec2 g = q * n, i = floor(g); vec3 r = h32(i + f * 91.0 + float(k) * 37.0); float b = h12(i + 17.0 + f * 53.0 + float(k) * 11.0);
+    if (b > 0.22 + 0.45 * band) continue;
+    vec2 e = (g - i - 0.15 - 0.7 * r.xy) / n; float mag = 0.0000075 * pow(r.z + 0.012, -1.3) / float(k + 1);
+    s += min(mag, 0.0009) * exp(-dot(e, e) / (px * px * 0.38)) * mix(vec3(1.0, 0.78, 0.58), vec3(0.68, 0.8, 1.0), h12(i + 77.0)); }
+  float dust = fbm(d.xy * 5.0 + d.z * 3.0, 5);
+  s += band * vec3(0.95, 0.85, 0.8) * 0.0000022 * max(0.0, 0.45 + 2.8 * dust);
+  return s;
+}
+void main(){
+  vec2 uv = ((gl_FragCoord.xy + uJit) * 2.0 - uRes) / uRes.y;
+  vec3 rd = normalize(uF + uTan * (uv.x * uR + uv.y * uU)), ro = uRo;
+  float hx = dot(rd.xz, rd.xz) / (2.0 * RM), t = -1.0;
+  // enter the shell that holds the mountains
+  float A = hx, B = rd.y, C = ro.y - uTop, dis = B * B - 4.0 * A * C, t0 = 0.0, t1 = -1.0;
+  if (C > 0.0) { if (dis > 0.0 && B < 0.0) { t0 = 2.0 * C / (-B + sqrt(dis)); t1 = (-B + sqrt(dis)) / (2.0 * A); } }
+  else t1 = (-B + sqrt(dis)) / (2.0 * A);
+  if (t1 > 0.0) {
+    float s = max(t0, 0.02), ps = s;
+    for (int i = 0; i < 210; i++) {
+      float y = ro.y + rd.y * s + hx * s * s, c = y - H(ro.xz + rd.xz * s);
+      if (c < 0.0) { float a = ps, b = s; for (int j = 0; j < 7; j++) { float m = 0.5 * (a + b); if (ro.y + rd.y * m + hx * m * m < H(ro.xz + rd.xz * m)) b = m; else a = m; } t = 0.5 * (a + b); break; }
+      ps = s; s += max(c * 0.85, 0.02 + s * 0.003); if (s > t1) break;
+    }
+  }
+  vec3 col = vec3(0.0); float dep = 1e4;
+  if (t > 0.0) {
+    dep = t; vec2 q = rd.xz * t; vec3 p = vec3(ro.x + q.x, ro.y + rd.y * t + hx * t * t, ro.z + q.y);
+    float px = t * uTan * 2.0 / uRes.y; vec2 u = p.xz / L;
+    vec3 v = -lean(rd, q), l = lean(uS, q), e = lean(uE, q);
+    float fo = px / max(abs(v.y), 0.12);
+    vec4 g = textureGrad(uG, u, dFdx(uv) * 0.0 + vec2(px / L, 0.0), normalize(rd.xz) * fo / L * 0.5);
+    g.zw = clamp(g.zw, 0.0, 1.0);
+    vec2 sl = g.xy + small(p.xz, sqrt(px * fo), g.w);
+    float gr = smoothstep(0.35, 0.05, fo);
+    sl += gr * 0.10 * vec2(vn(p.xz * 9.0), vn(p.xz * 9.0 + 50.0)) + (0.05 + 0.13 * (1.0 - g.w)) * vec2(fbm(p.xz * 2.6, 4), fbm(p.xz * 2.6 + 90.0, 4)) * smoothstep(1.2, 0.2, fo);
+    vec3 n = normalize(vec3(-sl.x, 1.0, -sl.y));
+    // steep walls shed their dark old dust and show brighter rock
+    float steep = smoothstep(0.45, 0.95, length(g.xy));
+    float mott = fbm(p.xz * 0.06, 5), ti = smoothstep(-0.25, 0.3, fbm(p.xz * 0.018 + 40.0, 3));
+    vec3 hi = vec3(0.172, 0.163, 0.153) * (1.0 + 0.22 * mott), ma = mix(vec3(0.086, 0.078, 0.070), vec3(0.067, 0.067, 0.068), ti) * (1.0 + 0.2 * mott);
+    vec3 al = mix(hi, ma, g.w); al = mix(al, vec3(0.33, 0.32, 0.31), clamp(0.85 * g.z + 0.30 * steep, 0.0, 0.9));
+    float mu = max(dot(n, v), 0.0), m0 = max(dot(n, l), 0.0);
+    vec3 pp = p + vec3(0, 0.012 + px * 0.12, 0);
+    float sh = m0 > 0.0 ? shadow(pp, l, 0.00465) : 0.0;
+    float up = max(l.y, 0.0);
+    vec3 E = vec3(1.0, 0.97, 0.93) * 3.2;
+    col = al * E * (regolith(m0, mu, dot(l, v)) * sh + 0.035 * up * (1.3 - n.y * 0.6));
+    if (uEarth * uExp > 0.02) {
+      float m1 = max(dot(n, e), 0.0), s2 = m1 > 0.0 ? shadow(pp, e, 0.0166) : 0.0;
+      col += al * vec3(0.62, 0.84, 1.18) * uEarth * (regolith(m1, mu, dot(e, v)) * s2 + 0.006);
+    }
+    col += al * vec3(0.8, 0.9, 1.1) * 1.4e-5;                    // starlight
+    if (uFlash > 0.0) { vec3 k = vec3(uHit.x - p.x, uHit.y + uHit.w * 0.5 - p.y, uHit.z - p.z); float d2 = dot(k, k); col += al * vec3(1.0, 0.72, 0.42) * uFlash * uHit.w * uHit.w * 6.0 * max(dot(n, k) / sqrt(d2) + 0.1, 0.0) / (d2 + uHit.w * uHit.w * 0.1); }
+  } else {
+    col = earth(rd) / (1.0 + uExp * 0.0012 + 0.35 * smoothstep(1.0, 3.0, uExp));
+    if (uExp > 20.0) { float k = max(col.x, max(col.y, col.z)) * uExp; col *= 1.25 / (1.0 + k * 0.9); }
+    float ec = acos(min(dot(rd, uE), 1.0)) / 0.01658;
+    if (ec > 1.0) { col += stars(rd); float a = acos(clamp(dot(rd, uS), -1.0, 1.0)); col += vec3(1.0, 0.95, 0.88) * 60.0 * smoothstep(0.0049, 0.0044, a); }
+  }
+  col *= uExp; if (!(col.x + col.y + col.z < 1e7)) col = vec3(0.0); col = min(col, vec3(50.0));
+  // where was this bit of moon in the last frame?
+  float bl = uBlend; vec3 pr = col;
+  if (uBlend < 1.0) {
+    vec3 w = t > 0.0 ? uRo + rd * t - pRo : rd; float z = dot(w, pF);
+    vec2 s = (vec2(dot(w, pR), dot(w, pU)) / (z * pTan) * uRes.y + uRes) * 0.5 / uRes;
+    if (z <= 0.0 || any(lessThan(s, vec2(0.0))) || any(greaterThan(s, vec2(1.0)))) bl = 1.0;
+    else { vec4 c = textureLod(uPrev, s, 0.0); pr = c.rgb; float od = t > 0.0 ? length(w) : 1e4; if (abs(c.a - od) > 0.06 * od + 0.5) bl = max(bl, 0.45); }
+  }
+  o = vec4(mix(pr, col, bl), dep);
+}`);
+const COPY = prog(VS, `#version 300 es
+precision highp float; uniform sampler2D uT; out vec4 o; void main(){ o = vec4(texelFetch(uT, ivec2(gl_FragCoord.xy), 0).rgb, 1.0); }`);
+// ejecta: no air, so every grain keeps its own parabola and the whole sheet stays a clean cone
+const DUST = prog(HEAD + `
+uniform sampler2D uT; uniform vec3 uRo, uF, uR, uU, uS; uniform vec4 uHit; uniform float uTan, uAge, uExp; uniform vec2 uRes; out vec3 vC;
+void main(){
+  float i = float(gl_VertexID); vec3 k = h32(vec2(i, uHit.x)); float a = 6.2831853 * k.x, j = h12(vec2(i, 5.0));
+  vec2 d = vec2(cos(a), sin(a)); float R = uHit.w, x0 = R * sqrt(k.y) * 0.9, fast = pow(1.0 - 0.93 * k.y, 1.6);
+  float range = R * (0.5 + 6.5 * fast) * (0.75 + 0.5 * pow(vn(d * 7.0 + uHit.x) * 0.5 + 0.5, 2.0) + 0.1 * j);
+  const float gr = 0.6; float vh = sqrt(range * gr * R * 0.12 * 0.5), tt = uAge - 0.25 * k.y, T = 2.0 * vh / (gr * R * 0.12);
+  float s = clamp(tt, 0.0, T);
+  vec3 p = vec3(uHit.x, uHit.y, uHit.z) + vec3(d.x, 0, d.y) * (x0 + vh * s) + vec3(0, vh * s - 0.5 * gr * R * 0.12 * s * s, 0);
+  vec3 v = p - uRo; v.y -= dot(v.xz, v.xz) / (2.0 * RM); float z = dot(v, uF);
+  vec2 q = vec2(dot(v, uR), dot(v, uU)) / (z * uTan) * vec2(uRes.y / uRes.x, 1.0);
+  float dep = z > 0.0 && all(lessThan(abs(q), vec2(1.0))) ? texelFetch(uT, ivec2((q * 0.5 + 0.5) * uRes), 0).a : 0.0;
+  bool on = z > 0.1 && tt > 0.0 && tt < T && length(v) < dep * 1.01 + 0.3;
+  float size = clamp(uRes.y / (2.0 * uTan) * R * 0.012 / z, 1.3, 5.0);
+  float lit = smoothstep(-0.03, 0.04, uS.y + max(p.y - uHit.y, 0.0) * 0.012);
+  vC = uExp * (vec3(0.17, 0.165, 0.155) * lit + vec3(1.6, 0.6, 0.18) * exp(-tt * 3.0) + 1e-5) * (0.4 + j);
+  gl_PointSize = size; gl_Position = on ? vec4(q, 0.0, 1.0) : vec4(2.0, 2.0, 2.0, 1.0);
+}`, `#version 300 es
+precision highp float; in vec3 vC; out vec4 o; void main(){ o = vec4(vC * smoothstep(1.0, 0.3, length(gl_PointCoord - 0.5) * 2.0), 0.0); }`);
+const POST = prog(VS, `#version 300 es
+precision highp float; uniform sampler2D uT; uniform vec2 uOut; uniform float uTime, uSat; uniform vec3 uSun; out vec4 o;
+float h12(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+vec3 blur(vec2 u, float l){ vec2 e = exp2(l) / vec2(textureSize(uT, 0)); vec3 a = vec3(0.0); float w = 0.0;
+  for (int j = -2; j <= 2; j++) for (int i = -2; i <= 2; i++) { float k = exp(-0.5 * float(i * i + j * j)); a += k * textureLod(uT, u + vec2(i, j) * e * 0.8, l).rgb; w += k; } return a / w; }
+void main(){
+  vec2 u = gl_FragCoord.xy / uOut; vec3 c = textureLod(uT, u, 0.0).rgb;
+  c = c * 0.955 + 0.02 * blur(u, 2.0) + 0.013 * blur(u, 4.0) + 0.012 * blur(u, 6.0);
+  vec2 v = u * (1.0 - u); c *= 0.68 + 0.32 * pow(16.0 * v.x * v.y, 0.3);
+  float y = dot(c, vec3(0.2126, 0.7152, 0.0722));
+  if (uSat > 1.0) { vec3 k = c / max(y, 1e-6) / vec3(1.05, 0.99, 0.925); k = pow(k, vec3(uSat)); c = y * k / max(dot(k, vec3(0.2126, 0.7152, 0.0722)), 1e-3); }
+  c = clamp(c * (2.51 * c + 0.03) / (c * (2.43 * c + 0.59) + 0.14), 0.0, 1.0);
+  c = pow(c, vec3(1.0 / 2.2));
+  o = vec4(c + (h12(gl_FragCoord.xy + fract(uTime) * 91.0) - 0.5) / 120.0, 1.0);
+}`);
+
+// ---------------- textures ----------------
+const vao0 = gl.createVertexArray();
+function tex(ifmt, w, h, levels, min, mag, wrap) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, levels, ifmt, w, h);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, min); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, mag);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, wrap); return t;
+}
+function fbo(...ts) {
+  const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f);
+  ts.forEach((t, i) => gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0 + i, gl.TEXTURE_2D, t, 0));
+  gl.drawBuffers(ts.map((_, i) => gl.COLOR_ATTACHMENT0 + i)); return f;
+}
+const FL = LINF ? gl.LINEAR : gl.NEAREST;
+const ground = [0, 1].map(() => { const h = tex(gl.R32F, N, N, 1, FL, FL, gl.REPEAT), k = tex(gl.RG16F, N, N, 1, gl.NEAREST, gl.NEAREST, gl.REPEAT); return { h, k, f:fbo(h, k) }; });
+const slope = tex(gl.RGBA16F, N, N, 12, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR, gl.REPEAT), slopeF = fbo(slope);
+if (ANI) { gl.bindTexture(gl.TEXTURE_2D, slope); gl.texParameterf(gl.TEXTURE_2D, ANI.TEXTURE_MAX_ANISOTROPY_EXT, 8); }
+const probe = tex(gl.RGBA32F, 64, 64, 1, gl.NEAREST, gl.NEAREST, gl.CLAMP_TO_EDGE), probeF = fbo(probe);
+if (gl.checkFramebufferStatus(gl.FRAMEBUFFER) !== gl.FRAMEBUFFER_COMPLETE) { fail('This GPU cannot draw to 32-bit float textures.'); return; }
+function bind(P, list) { list.forEach(([n, t], i) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(P.U[n], i); }); }
+function pass(P, f, list, w = N, h = N) { gl.bindVertexArray(vao0); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, w, h); gl.useProgram(P.p); bind(P, list); }
+const tri = () => gl.drawArrays(gl.TRIANGLES, 0, 3);
+const MAXI = 1024, inst = new Float32Array(MAXI * 8), ibuf = gl.createBuffer(), vaoI = gl.createVertexArray();
+gl.bindVertexArray(vaoI); gl.bindBuffer(gl.ARRAY_BUFFER, ibuf); gl.bufferData(gl.ARRAY_BUFFER, inst.byteLength, gl.DYNAMIC_DRAW);
+for (const i of [0, 1]) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 4, gl.FLOAT, false, 32, i * 16); gl.vertexAttribDivisor(i, 1); }
+gl.bindVertexArray(null);
+
+// ---------------- four billion years ----------------
+let seed = 5, rnd = Math.random, hits = [], next = 0, age = 4.1, story = 0, lavaTop = null, wearAt = 4.1, dirty = true, count = 0, dropped = 0;
+const T0 = 4.1, TL0 = 3.6, TL1 = 3.35;
+const mulberry = a => () => { a |= 0; a = a + 0x6D2B79F5 | 0; let t = Math.imul(a ^ a >>> 15, 1 | a); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const N1 = T => 5.44e-14 * (Math.exp(6.93 * T) - 1) + 8.38e-4 * T;
+const DMIN = 1.1, DMAX = 95;
+function halfWidth(D, T) { const R = D / 2; return Math.min(L * 0.49, R * (T < 1.8 && D > 5 ? 8.5 : 3.4)); }
+function newMoon(s) {
+  seed = s; rnd = mulberry(s * 7919 + 13); hits = []; next = 0; age = T0; story = 0; lavaTop = null; wearAt = T0; count = 0; dropped = 0; impact = null;
+  const total = Math.round(N1(T0) * L * L * Math.pow(DMIN, -1.83));
+  for (let i = 0; i < total; i++) {
+    const want = rnd() * N1(T0); let a = 0, b = T0;                        // invert the chronology
+    for (let k = 0; k < 34; k++) { const m = (a + b) / 2; if (N1(m) < want) a = m; else b = m; }
+    let D; do D = DMIN * Math.pow(1 - rnd(), -1 / 1.83); while (D > DMAX);
+    hits.push({ x:rnd(), y:rnd(), D, T:a, s:rnd() });
+  }
+  hits.sort((a, b) => b.T - a.T);
+  for (const g of ground) { pass(INIT, g.f, []); gl.uniform1f(INIT.U.uSeed, s * 3.7 % 97); tri(); }
+  dirty = true;
+  // stand so that the largest young crater lies ahead
+  const y = hits.filter(h => h.T < 3.3).sort((a, b) => b.D - a.D)[0], az = HOMEYAW - 0.22, back = 34 + y.D * 0.9;
+  cam.x = y.x * L - Math.sin(az) * back; cam.z = y.y * L + Math.cos(az) * back;
+}
+function fill(list) {
+  let n = 0;
+  for (const c of list) { const w = c.w / L;
+    for (const ox of [-1, 0, 1]) for (const oy of [-1, 0, 1]) {
+      if (c.x + ox + w <= 0 || c.x + ox - w >= 1 || c.y + oy + w <= 0 || c.y + oy - w >= 1 || n >= MAXI) continue;
+      inst.set([c.x, c.y, c.D, c.w, c.s, c.f, ox, oy], n * 8); n++;
+    } }
+  gl.bindBuffer(gl.ARRAY_BUFFER, ibuf); gl.bufferSubData(gl.ARRAY_BUFFER, 0, inst.subarray(0, n * 8)); return n;
+}
+// draw a set of craters that do not touch: from ground 0 into ground 1, then (if kept) copy the same patches back
+function stamp(list, grow, keep) {
+  const n = fill(list), [a, b] = ground;
+  pass(STAMP, b.f, [['uH', a.h], ['uK', a.k]]); gl.uniform1f(STAMP.U.uGrow, grow); gl.bindVertexArray(vaoI); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+  if (keep) { gl.bindTexture(gl.TEXTURE_2D, null); commit(n); }
+  dirty = true;
+}
+function commit(n) {
+  // copying needs only the patches; sampling ground 0's heights while writing them is not allowed, so read ground 1 throughout
+  const [a, b] = ground; pass(STCOPY, a.f, [['uH', b.h], ['uK', b.k], ['uH2', b.h]]); gl.uniform1f(STCOPY.U.uGrow, 1);
+  gl.bindVertexArray(vaoI); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n);
+}
+function wear(kap, decay, lava) {
+  const [a, b] = ground; pass(WEAR, b.f, [['uH', a.h], ['uK', a.k]]);
+  gl.uniform1f(WEAR.U.uKap, kap); gl.uniform1f(WEAR.U.uDecay, decay); gl.uniform1f(WEAR.U.uLava, lava); tri();
+  pass(COPY2, a.f, [['uH', b.h], ['uK', b.k]]); tri(); dirty = true;
+}
+function lowGround() {
+  pass(PROBE, probeF, [['uH', ground[1].h]], 64, 64); tri(); const p = new Float32Array(64 * 64 * 4); gl.readPixels(0, 0, 64, 64, gl.RGBA, gl.FLOAT, p);
+  const h = []; for (let i = 0; i < p.length; i += 4) h.push(p[i]); h.sort((x, y) => x - y); return [h[Math.floor(h.length * 0.04)], h[Math.floor(h.length * 0.43)]];
+}
+// run history forward to time T (Ga before present); false if this frame's budget ran out first
+function advance(T, budget) {
+  let batch = [], guard = budget;
+  const flush = () => { if (batch.length) { stamp(batch, 1, true); batch = []; guard--; } };
+  while (age > T || (next < hits.length && hits[next].T >= T)) {
+    const stepT = wearAt > TL1 ? 0.0125 : 0.08, wT = wearAt - stepT, h = hits[next];
+    if (h && h.T >= Math.max(wT, T)) {
+      const c = { ...h, w:halfWidth(h.D, h.T), f:h.T < 3.6 ? 1 : 0.5 };
+      if (batch.length > 200 || batch.some(o => { const dx = Math.abs(o.x - c.x), dy = Math.abs(o.y - c.y), w = (o.w + c.w) / L; return Math.min(dx, 1 - dx) < w && Math.min(dy, 1 - dy) < w; })) { flush(); if (guard <= 0) { age = h.T; return false; } }
+      batch.push(c); next++; count++;
+    } else if (wT >= T) {
+      flush(); let lava = -1e3;
+      if (wT < TL0 && wT > TL1 - 0.05) { if (!lavaTop) lavaTop = lowGround(); const k = Math.min(1, (TL0 - wT) / (TL0 - TL1)); lava = lavaTop[0] + (lavaTop[1] - lavaTop[0]) * k * (2 - k); }
+      wear(stepT > 0.05 ? 0.05 : 0.07, Math.exp(-stepT / 0.9), lava); wearAt = wT; age = Math.min(age, wT); guard -= 2;
+      if (guard <= 0) return false;
+    } else { flush(); age = T; break; }
+  }
+  flush(); age = T; return true;
+}
+// how the film of it is paced: the heavy bombardment, the lava, the long quiet
+const PACE = [[0, T0], [3, 3.98], [12, TL0], [18, TL1], [21, 3.0], [32, 0]];
+function when(s) { for (let i = 1; i < PACE.length; i++) if (s < PACE[i][0]) { const [a, A] = PACE[i - 1], [b, B] = PACE[i]; return A + (B - A) * (s - a) / (b - a); } return 0; }
+
+// ---------------- sky: where the sun and the earth stand ----------------
+const RAD = Math.PI / 180, LAT = 50 * RAD, LON = -82 * RAD, HOMEYAW = 96.2 * RAD;
+function local(lon, lat) {     // direction to a body that is overhead at (lon, lat); x east, y up, z south
+  const d = lon - LON, u = Math.sin(LAT) * Math.sin(lat) + Math.cos(LAT) * Math.cos(lat) * Math.cos(d), e = Math.cos(lat) * Math.sin(d), n = Math.cos(LAT) * Math.sin(lat) - Math.sin(LAT) * Math.cos(lat) * Math.cos(d);
+  return [e, u, -n];
+}
+const EARTH = local(0, 0);
+let sunLon = -30, clock = 0;                    // longitude where the sun is overhead: 0 at full moon, and 12.2 degrees less each day
+const sunDir = () => local(sunLon * RAD, -1.5 * RAD);
+
+// ---------------- frame buffers ----------------
+let W = 0, H = 0, OW = 0, OH = 0, scale = 1, T = [], FB = [], comp, compF, cur = 0, fresh = true;
+function resize() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2), ow = Math.max(2, Math.floor(innerWidth * dpr)), oh = Math.max(2, Math.floor(innerHeight * dpr));
+  const base = Math.min(1, 1700 / Math.max(ow, oh)) * scale, w = Math.max(2, Math.round(ow * base)), h = Math.max(2, Math.round(oh * base));
+  if (ow !== OW || oh !== OH) { OW = cv.width = ow; OH = cv.height = oh; }
+  if (w === W && h === H) return;
+  W = w; H = h; T.forEach(t => gl.deleteTexture(t)); FB.forEach(f => gl.deleteFramebuffer(f)); if (comp) { gl.deleteTexture(comp); gl.deleteFramebuffer(compF); }
+  T = [0, 1].map(() => tex(gl.RGBA16F, W, H, 1, gl.LINEAR, gl.LINEAR, gl.CLAMP_TO_EDGE)); FB = T.map(t => fbo(t));
+  comp = tex(gl.RGBA16F, W, H, Math.floor(Math.log2(Math.max(W, H))) + 1, gl.LINEAR_MIPMAP_LINEAR, gl.LINEAR, gl.CLAMP_TO_EDGE); compF = fbo(comp); fresh = true;
+}
+
+// ---------------- state ----------------
+const cam = { x:0, z:0, y:24, yaw:HOMEYAW - 0.26, pitch:-0.165, fov:40 }, tgt = { y:cam.y, yaw:cam.yaw, pitch:cam.pitch, fov:cam.fov };
+const SPEEDS = [{ name:'9 hours a second', v:4.6 }, { name:'2 days a second', v:24 }, { name:'sun stopped', v:0 }], EVS = [0, 1, -1];
+let spIdx = 0, evIdx = 0, paused = false, hide = false, mineral = false, frameN = 0, nudge = 0, climb = 0, prev = null, impact = null, expo = 1, busy = 0;
+function basis() {
+  const cp = Math.cos(cam.pitch), f = [Math.sin(cam.yaw) * cp, Math.sin(cam.pitch), -Math.cos(cam.yaw) * cp], r = [Math.cos(cam.yaw), 0, Math.sin(cam.yaw)];
+  const u = [r[1] * f[2] - r[2] * f[1], r[2] * f[0] - r[0] * f[2], r[0] * f[1] - r[1] * f[0]];
+  return { o:[cam.x, cam.y, cam.z], f, r, u, tan:Math.tan(cam.fov * (W < H ? 1.25 : 1) * RAD / 2) };
+}
+const earthLit = () => (1 - Math.cos(sunLon * RAD)) / 2;
+function wantExp(s) {          // sunlight and earthlight are four powers of ten apart; the eye goes most of the way
+  const f = basis().f, c = s[0] * f[0] + s[1] * f[1] + s[2] * f[2], a = Math.acos(Math.max(-1, Math.min(1, -c)));   // looking down-sun the ground is far brighter
+  const alt = Math.asin(s[1]) / RAD, k = Math.min(1, Math.max(0, (0.5 - alt) / 13)), day = 1.25 / (0.75 + 1.5 * Math.exp(-a * 1.5)) / Math.pow(Math.max(0.12, Math.sin(Math.max(alt, 0) * RAD) + 0.06), 0.5), night = 15000 / Math.sqrt(0.12 + earthLit());
+  return Math.exp(Math.log(day) * (1 - k) + Math.log(night) * k);
+}
+const halton = (i, b) => { let f = 1, r = 0; while (i > 0) { f /= b; r += f * (i % b); i = Math.floor(i / b); } return r; };
+function render(blend) {
+  if (dirty) { pass(BAKE, slopeF, [['uH', ground[1].h], ['uK', ground[1].k]]); tri(); gl.bindTexture(gl.TEXTURE_2D, slope); gl.generateMipmap(gl.TEXTURE_2D); dirty = false; }
+  const b = basis(), p = prev || b, s = sunDir(), nx = 1 - cur, U = SCENE.U, w = wantExp(s) * 2 ** EVS[evIdx];
+  expo = frameN < 2 ? w : expo * Math.pow(w / expo, 0.08);
+  pass(SCENE, FB[nx], [['uH', ground[1].h], ['uG', slope], ['uPrev', T[cur]]], W, H);
+  for (const [k, v] of [['uRo', b.o], ['uF', b.f], ['uR', b.r], ['uU', b.u], ['pRo', p.o], ['pF', p.f], ['pR', p.r], ['pU', p.u], ['uS', s], ['uE', EARTH]]) gl.uniform3fv(U[k], v);
+  gl.uniform1f(U.uTan, b.tan); gl.uniform1f(U.pTan, p.tan); gl.uniform1f(U.uBlend, fresh ? 1 : blend); gl.uniform1f(U.uExp, expo); gl.uniform1f(U.uEarth, 3.2e-4 * earthLit());
+  gl.uniform1f(U.uTop, 7.5); gl.uniform1f(U.uFrame, frameN); gl.uniform2f(U.uRes, W, H);
+  gl.uniform2f(U.uJit, halton(frameN % 16 + 1, 2) - 0.5, halton(frameN % 16 + 1, 3) - 0.5);
+  const im = impact; gl.uniform1f(U.uFlash, im ? 9 / expo ** 0.8 * Math.exp(-im.t * 4.5) * Math.min(1, im.t * 30) : 0); gl.uniform4f(U.uHit, im ? im.wx : 0, im ? im.wy : 0, im ? im.wz : 0, im ? im.D / 2 : 1);
+  tri(); cur = nx; frameN++; fresh = false; prev = b;
+  pass(COPY, compF, [['uT', T[cur]]], W, H); tri();
+  if (im) {
+    pass(DUST, compF, [['uT', T[cur]]], W, H); const D = DUST.U;
+    gl.uniform3fv(D.uRo, b.o); gl.uniform3fv(D.uF, b.f); gl.uniform3fv(D.uR, b.r); gl.uniform3fv(D.uU, b.u); gl.uniform3fv(D.uS, s); gl.uniform4f(D.uHit, im.wx, im.wy, im.wz, im.D / 2);
+    gl.uniform1f(D.uTan, b.tan); gl.uniform1f(D.uAge, im.t); gl.uniform1f(D.uExp, expo); gl.uniform2f(D.uRes, W, H);
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.drawArrays(gl.POINTS, 0, 24000); gl.disable(gl.BLEND);
+  }
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, comp); gl.generateMipmap(gl.TEXTURE_2D);
+  pass(POST, null, [['uT', comp]], OW, OH); gl.uniform2f(POST.U.uOut, OW, OH); gl.uniform1f(POST.U.uTime, clock); gl.uniform1f(POST.U.uSat, mineral ? 7 : 1); tri();
+}
+
+// ---------------- an impact of your own ----------------
+function drop(px, py) {
+  if (impact) return;
+  const b = basis(), x = (px / innerWidth * 2 - 1) * W / H, y = 1 - py / innerHeight * 2;
+  const i = Math.min(W - 1, Math.floor(px / innerWidth * W)), j = Math.min(H - 1, Math.floor((1 - py / innerHeight) * H)), d = new Float32Array(4);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, FB[cur]); gl.readPixels(i, j, 1, 1, gl.RGBA, gl.FLOAT, d);
+  const t = d[3]; if (!(t > 0 && t < 5000)) return;                    // the sky
+  const v = [0, 1, 2].map(k => b.f[k] + b.tan * (x * b.r[k] + y * b.u[k])), n = Math.hypot(...v), r = v.map(k => k / n);
+  const wx = cam.x + r[0] * t, wz = cam.z + r[2] * t, wy = cam.y + r[1] * t + (1 - r[1] * r[1]) * t * t / (2 * RM);
+  const D = Math.min(75, Math.max(5, t * 0.16 * cam.fov / 40 * Math.pow(1 - Math.random(), -0.35))), m = q => ((q / L) % 1 + 1) % 1;
+  impact = { t:0, wx, wy, wz, D, x:m(wx), y:m(wz), w:halfWidth(D, 0), s:Math.random(), f:1 }; dropped++;
+}
+function runImpact(dt) {
+  if (!impact) return;
+  const was = impact.t; impact.t += dt;
+  if (was < 1.3) { const k = Math.min(1, impact.t / 1.3), g = 0.12 + 0.88 * Math.sin(k * Math.PI / 2); stamp([impact], g, impact.t >= 1.3); }
+  if (impact.t > 14) impact = null;
+}
+
+// ---------------- words ----------------
+const $ = id => document.getElementById(id);
+function hud() {
+  const s = sunDir(), alt = Math.asin(s[1]) / RAD, d = ((-sunLon % 360) + 360) % 360 / 12.19, e = earthLit();
+  $('cap').textContent = 'the moon is full tonight, and flat; but at its western edge the same hour is sunrise';
+  $('l1').textContent = age > 0.004 ? `${age.toFixed(2)} billion years ago \u00b7 ${count.toLocaleString('en')} craters over ${DMIN} km \u00b7 ` + (age > TL0 ? 'the heavy bombardment' : age > TL1 ? 'lava fills the low ground' : 'the long quiet')
+    : `${d < 14.77 ? d.toFixed(1) + ' days after full moon' : (29.53 - d).toFixed(1) + ' days before full moon'} \u00b7 ` + (alt > 0 ? `sun ${alt.toFixed(1)}\u00b0 up` : `sun ${(-alt).toFixed(1)}\u00b0 down, lit by the earth`) + ` \u00b7 ${paused ? 'held' : SPEEDS[spIdx].name}`;
+  $('l2').textContent = `50\u00b0N 82\u00b0W, ${cam.y.toFixed(0)} km up \u00b7 the earth ${(e * 100).toFixed(0)}% lit, 5\u00b0 above the horizontal, where it always is`;
+  $('l3').textContent = age > 0.004 ? '' : (alt > 1 ? `a peak 1 km high throws a shadow ${(1 / Math.tan(alt * RAD)).toFixed(1)} km long \u00b7 ` : '') + `${(count + dropped).toLocaleString('en')} craters${dropped ? `, ${dropped} of them yours` : ''}, and nothing to sweep them away`;
+}
+
+// ---------------- input ----------------
+let drag = null, moved = 0;
+cv.addEventListener('pointerdown', e => { drag = [e.clientX, e.clientY]; moved = 0; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => {
+  if (!drag) return; const dx = e.clientX - drag[0], dy = e.clientY - drag[1], k = 0.0022 * cam.fov / 40; drag = [e.clientX, e.clientY]; moved += Math.abs(dx) + Math.abs(dy);
+  if (moved < 6) return; tgt.yaw -= dx * k; tgt.pitch = Math.max(-1.5, Math.min(0.5, tgt.pitch + dy * k));
+});
+cv.addEventListener('pointerup', e => { if (drag && moved < 6 && age < 0.004) drop(e.clientX, e.clientY); drag = null; });
+cv.addEventListener('pointercancel', () => { drag = null; });
+cv.addEventListener('wheel', e => { e.preventDefault(); tgt.fov = Math.max(3, Math.min(75, tgt.fov * Math.exp(e.deltaY * 0.001))); }, { passive:false });
+addEventListener('keydown', e => {
+  const k = e.key.toLowerCase();
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
+  if (k >= '1' && k <= '4') sunLon = [-2, -82, -163, -190][+k - 1];
+  else if (k === 'n') newMoon(seed + 1);
+  else if (k === 'c') mineral = !mineral;
+  else if (k === 't') spIdx = (spIdx + 1) % 3;
+  else if (k === 'e') evIdx = (evIdx + 1) % 3;
+  else if (k === 'h') { hide = !hide; $('hud').style.display = $('hint').style.display = hide ? 'none' : 'block'; }
+  else if (k === 'arrowleft') nudge = 1; else if (k === 'arrowright') nudge = -1;
+  else if (k === 'arrowup') climb = 1; else if (k === 'arrowdown') climb = -1;
+  else if (k === ' ') paused = !paused;
+  else return;
+  e.preventDefault(); hud();
+});
+const stop = () => { nudge = climb = 0; };
+addEventListener('keyup', e => { if (e.key.startsWith('Arrow')) stop(); });
+addEventListener('blur', stop);
+
+// ---------------- loop ----------------
+let last = performance.now(), hudT = 0, avg = 16, settle = 0, auto = true;
+function frame(now) {
+  requestAnimationFrame(frame);
+  if (!auto) return;
+  const raw = now - last; last = now; const dt = Math.min(0.05, raw / 1000);
+  resize();
+  if (raw < 500) avg += (raw - avg) * 0.05;
+  if (++settle > 50 && avg > 30 && scale > 0.4) { scale *= 0.8; settle = 0; avg = 20; }
+  if (climb) tgt.y = Math.max(9, Math.min(160, tgt.y * Math.exp(climb * dt * 0.8)));
+  const e = 1 - Math.exp(-dt / 0.18); for (const k in tgt) cam[k] += (tgt[k] - cam[k]) * e;
+  let bl = 0.12;
+  if (!paused) {
+    clock += dt;
+    cam.x += Math.sin(cam.yaw) * 0.22 * dt; cam.z -= Math.cos(cam.yaw) * 0.22 * dt;
+    if (age > 0) { bl = 0.3; const want = when(story + dt); if (advance(want, 24)) story += dt; }
+    else { const alt = sunDir()[1]; sunLon -= dt * SPEEDS[spIdx].v * (alt > 0.42 ? 1.8 : alt < -0.25 ? 2.5 : 0.7); }
+    runImpact(dt); if (impact && impact.t < 1.6) bl = 0.45;
+  }
+  if (nudge) { sunLon += nudge * dt * 16; bl = 0.3; }
+  if (sunLon < -360) sunLon += 360; if (sunLon > 0) sunLon -= 360;
+  render(bl);
+  hudT += dt; if (hudT > 0.25) { hudT = 0; hud(); }
+}
+newMoon(seed); resize(); hud();
+window.UNSWEPT = {
+  still(o, n) { auto = false; if (o.seed) { newMoon(o.seed); } if ('age' in o) while (!advance(o.age, 1e6)); if (o.cam) { Object.assign(cam, o.cam); Object.assign(tgt, { y:cam.y, yaw:cam.yaw, pitch:cam.pitch, fov:cam.fov }); }
+    if ('sun' in o) sunLon = o.sun; if ('mineral' in o) mineral = o.mineral; if (o.click) { drop(...o.click); for (let i = 0; i < o.ct * 20; i++) runImpact(0.05); }
+    resize(); fresh = true; prev = null; frameN = 0; for (let i = 0; i < n; i++) render(1 / (i + 1)); hud(); gl.finish(); return [gl.getError(), count, cam.x, cam.z, impact && impact.D, lavaTop]; }, play() { auto = true; } };
+requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

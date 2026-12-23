@@ -24,6 +24,36 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-23** — `2026-12-23-unswept.html`: a
+  hundred-and-fortieth technique, and the archive's first lunar landscape.
+  The moon is full tonight (24 December, about 01:30 UTC), which is the worst
+  night to look at it: the sun is behind you and every shadow hides under
+  the thing that casts it. But at the moon's western limb the same hour is
+  sunrise, so that is where this stands: 50 N 82 W, 24 km up. The ground is
+  not sculpted, it is hit. It starts as gentle swells 4.1 billion years ago
+  and takes some ten thousand craters in half a minute, at the rate of
+  Neukum's chronology, N(1) = 5.44e-14 (exp(6.93 T) - 1) + 8.38e-4 T, with
+  sizes from N(>D) ~ D^-1.83. Each is cut into whatever was there before, to
+  Pike's measured depths and rim heights: bowls up to about 15 km, then
+  terraces, flat floors and central peaks (the peaks, terraces and rays are
+  shaped by eye). Ejecta thins as the cube of distance, rays darken over
+  about a billion years, and the impacts too small to draw are a slow
+  diffusion that rounds old edges. Lava floods the low ground between 3.6 and
+  3.35 billion years ago, and after that almost nothing happens, which is
+  the moon's whole history. Then the sun starts to move, a lunar day in a
+  minute or two. Shadows are traced through the relief on a curved ground
+  with the sun's true half degree for a penumbra; the dust reflects by
+  Lommel-Seeliger with an opposition surge, so the land goes flat and bright
+  when the sun is at your back. The earth hangs in one place at its true two
+  degrees, always at the opposite phase to the moon's, and after sunset the
+  exposure climbs until the ground shows blue by earthlight, with stars.
+  Click to drop an impact and watch its ejecta fly in clean parabolas; drag
+  to look, wheel to zoom (try the earth), left and right move the sun, up
+  and down change altitude, 1-4 for sunrise, midday, sunset, earthlight, N a
+  new moon, C exaggerates the mineral colours as moon photographers do, T
+  time, E exposure, H hides text, space holds. Open the file directly in a
+  browser (WebGL2).
+
 - **2026-12-22** — `2026-12-22-winter-rose.html`: a
   hundred-and-thirty-ninth technique, and the archive's first stained glass.
   The day after the solstice, at the latitude of Paris, the noon sun is only
