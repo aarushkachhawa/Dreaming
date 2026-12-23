@@ -1,0 +1,48 @@
+{
+  "id": "20261223-oklo-the-nuclear-reactor-that--de79c1",
+  "date": "2026-12-23T10:10:52.934714",
+  "title": "Oklo: The Nuclear Reactor That Nobody Built",
+  "question": "How did a seam of rock in Gabon run as a nuclear reactor two billion years before anyone invented one?",
+  "summary": "In 1972 a tiny shortfall in uranium-235 led French scientists to an ancient natural fission reactor, one that regulated itself with groundwater and now serves as a test of whether the laws of physics have ever changed.",
+  "content": "\n<p>In 1972, a routine measurement at a French uranium enrichment plant came out very slightly wrong. Natural uranium is about 0.7202 percent uranium-235, and that figure is almost eerily constant across the Earth's crust, in Moon rocks, and in meteorites. The sample read 0.7171 percent. The gap was minute, but fissile material is accounted for carefully, and missing uranium-235 has a disturbing usual explanation: somebody has already burned it in a reactor.</p>\n\n<p>Investigators traced the ore back to the Oklo mine in Gabon, where some pockets were depleted far more severely. Around them lay the characteristic debris of fission, including neodymium in isotopic proportions that matched reactor waste rather than ordinary rock. The uranium had indeed been burned. It had happened roughly two billion years ago.</p>\n\n<h2>Why It Was Possible Then and Not Now</h2>\n<p>Uranium-235 decays about six times faster than uranium-238, so the further back you look, the richer natural uranium becomes. Two billion years ago the fissile share was between three and four percent, similar to the fuel in many modern power stations. The planet's ore was, in effect, pre-enriched.</p>\n\n<p>Enrichment alone is not enough. A chain reaction also needs concentrated uranium, few neutron-absorbing impurities, and something to slow the neutrons down. Water does the slowing. Concentration may have needed life: uranium dissolves readily in oxygen-bearing water and drops out where oxygen is scarce. Only after photosynthetic microbes had oxygenated the environment could streams carry uranium in bulk and deposit it in rich seams. The reactor's window opened when oxygen arrived and closed as uranium-235 decayed away.</p>\n\n<h2>A Reactor With Its Own Control System</h2>\n<p>Why did Oklo not explode, or simply melt? Because its moderator was also its brake. As fission heated the rock, groundwater boiled off. Without water, neutrons stayed too fast to sustain the reaction, and it died down. The rock cooled, water seeped back, and fission resumed.</p>\n\n<p>Xenon gas trapped in the minerals preserves a trace of this rhythm. Analysis of its isotopes suggests a cycle of about half an hour on and two and a half hours off, like a geyser. The reactors ran intermittently for hundreds of thousands of years at a modest average power, commonly estimated at under 100 kilowatts. Nothing designed this feedback. It is simply what that arrangement of rock and water does.</p>\n\n<h2>A Laboratory for the Laws Themselves</h2>\n<p>Oklo's strangest use is in fundamental physics. The nucleus samarium-149 swallows neutrons eagerly because of a finely balanced resonance, whose position is sensitive to the strengths of the forces inside the nucleus. If those strengths had been slightly different two billion years ago, the samarium left behind would differ too. It looks much as today's physics predicts, which tightly limits any drift in the fine-structure constant, although the exact limit depends on assumptions about the reactor's temperature and neutron spectrum.</p>\n\n<h2>What the Rock Remembers</h2>\n<p>Oklo is also an accidental experiment in waste storage. Many fission products, along with the plutonium the reactor bred, moved remarkably little before decaying. Others, such as the noble gases and some soluble elements, largely escaped. It is encouraging evidence that geology can hold dangerous material for immense spans, but not proof that any particular repository will. Oklo is also a survivor: we can study it precisely because its surroundings happened to be stable.</p>\n\n<p>Perhaps the deepest lesson is about the word \"artificial.\" We tend to treat the reactor as an emblem of human departure from nature. Yet the discovery came because someone refused to round off a discrepancy in the third decimal place, and what it revealed was that nature had been there first.</p>\n",
+  "tags": [
+    "physics",
+    "geology",
+    "nuclear",
+    "history-of-science",
+    "deep-time"
+  ],
+  "perspectives": [
+    {
+      "title": "Nuclear Physics Perspective",
+      "description": "Oklo is a water-moderated reactor with a negative feedback loop: more heat means less water, which means less fission. The same principle is engineered into many modern reactors as a safety feature."
+    },
+    {
+      "title": "Geochemistry Perspective",
+      "description": "The reactor depended on uranium's chemistry. Soluble when oxidized and insoluble when reduced, uranium could be gathered into rich ore only once oxygen had entered the planet's waters."
+    },
+    {
+      "title": "Cosmology Perspective",
+      "description": "Ancient reaction products act as a record of past physics, allowing researchers to test whether 'constants' have truly been constant over a significant fraction of the universe's age."
+    },
+    {
+      "title": "Waste Management Perspective",
+      "description": "Oklo offers a two-billion-year natural analogue for burying nuclear waste. It is informative about which elements migrate, but it is a single surviving case, not a controlled trial."
+    }
+  ],
+  "connections": [
+    "The Great Oxidation Event",
+    "Negative feedback and self-regulation",
+    "Radiometric dating and isotopic fingerprints",
+    "The fine-structure constant",
+    "Deep geological waste repositories",
+    "Geysers as natural oscillators",
+    "Survivorship bias in the geological record"
+  ],
+  "openQuestions": [
+    "How many other natural reactors once existed and were later eroded, subducted, or simply never noticed?",
+    "Did ionizing radiation from natural reactors have any meaningful effect on nearby early life?",
+    "How far can Oklo's limits on changing constants be tightened, given uncertainty about its operating conditions?",
+    "Can one stable site tell us anything general about storing waste for a hundred thousand years?"
+  ]
+}
