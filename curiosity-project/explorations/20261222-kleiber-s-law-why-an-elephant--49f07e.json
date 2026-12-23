@@ -1,0 +1,48 @@
+{
+  "id": "20261222-kleiber-s-law-why-an-elephant--49f07e",
+  "date": "2026-12-22T10:10:44.426713",
+  "title": "Kleiber's Law: Why an Elephant Is Not a Scaled-Up Mouse",
+  "question": "Why does life slow down so predictably as bodies get bigger?",
+  "summary": "Across an enormous range of sizes, animals' energy use rises more slowly than their mass, along a strikingly regular curve. The pattern is easy to draw, and its explanation is still contested.",
+  "content": "\n<p>An elephant of five tonnes weighs about as much as 200,000 mice. You might expect it to need 200,000 times the energy. It needs closer to 10,000 times. Gram for gram, elephant tissue burns fuel at roughly a twentieth of the rate of mouse tissue, though both are built of very similar cells.</p>\n\n<h2>A Line Through Everything</h2>\n<p>In 1932 the Swiss-born physiologist Max Kleiber plotted resting metabolic rate against body mass for animals from doves and rats up to cattle. On logarithmic axes the points fell close to a straight line with a slope near three-quarters. Later work extended the line in both directions, from shrews to whales.</p>\n<p>Other quantities follow in step. Heart rate falls roughly as the quarter power of mass, while lifespan rises roughly as the same power. Multiply the two and size nearly cancels: many mammals get something on the order of a billion heartbeats, spent frantically or slowly. Humans, helped by medicine and an unusually long-lived lineage, get more than our share.</p>\n\n<h2>The Obvious Answer, and Why It Fails</h2>\n<p>The natural explanation is heat. Volume grows as the cube of length and surface only as the square, so large animals have less skin per gram through which to cool. An elephant running at a mouse's pace would overheat disastrously. This argument, tested on dogs by Max Rubner in the 1880s, predicts a slope of two-thirds.</p>\n<p>But two-thirds is not three-quarters. The gap sounds trivial, yet over a range of a million in mass it amounts to a factor of about three. And similar scaling has been reported in cold-blooded animals, which do not have the same problem of shedding heat.</p>\n\n<h2>The Geometry of Supply</h2>\n<p>In 1997 Geoffrey West, James Brown and Brian Enquist proposed a different culprit: plumbing. Every cell must be fed by a branching network. If that network fills the body, ends in capillaries of a fixed size, and minimizes the energy spent pumping, then the mathematics yields three-quarters. On this view the limit on life is not skin but distribution, and the exponent has a four in it because a space-filling network behaves almost as if it had an extra dimension.</p>\n<p>It is a beautiful theory, and beauty is a reason for care. Critics have questioned its assumptions and its algebra. Some reanalyses of mammals, correcting for body temperature and digestion, land nearer two-thirds. Others find that the line is not straight at all but gently curved, so that the slope depends on which animals you include.</p>\n\n<h2>What Survives the Argument</h2>\n<p>The broad fact stands: metabolism scales less than proportionally with mass, and with astonishing regularity given how differently animals live. What is in doubt is whether the regularity flows from one deep principle or from several constraints that happen to pull the same way. A shrew and a whale have been shaped by utterly different histories, and still they sit near the same line. Evolution explores freely, it seems, but inside walls set by geometry.</p>\n",
+  "tags": [
+    "biology",
+    "physics",
+    "scaling",
+    "mathematics",
+    "complexity"
+  ],
+  "perspectives": [
+    {
+      "title": "Physics",
+      "description": "Scaling laws hint at constraints that ignore detail. If a network's geometry fixes the exponent, then the particulars of species matter only as scatter around the line."
+    },
+    {
+      "title": "Physiology",
+      "description": "Metabolic rate is no single thing. Organs differ greatly in energy use, and their share of body mass shifts with size, so the slope may be a sum of many smaller slopes."
+    },
+    {
+      "title": "Statistics",
+      "description": "Exponents depend on which species are sampled, how relatedness is handled and what line is fitted. A clean fraction such as 3/4 can be partly a product of expectation."
+    },
+    {
+      "title": "Urban Science",
+      "description": "Cities show scaling too. Infrastructure such as roads tends to grow more slowly than population, while wages and patents tend to grow faster, so a city resembles an organism only in part."
+    }
+  ],
+  "connections": [
+    "Galileo's square-cube law and the thickness of bones",
+    "Fractal branching in lungs, rivers and trees",
+    "Lifespan and the rate-of-living hypothesis",
+    "Peto's paradox: why whales do not get more cancer",
+    "Island dwarfism and gigantism",
+    "Scaling laws in cities",
+    "Dosing medicines across species by body size"
+  ],
+  "openQuestions": [
+    "Is there a single true exponent, or does it shift with size, temperature and activity?",
+    "Do plants, microbes and animals scale similarly for the same reason or by coincidence?",
+    "Why do birds and bats live so much longer than their size predicts?",
+    "Does supply limit the metabolism of cells, or do large bodies simply demand less?"
+  ]
+}

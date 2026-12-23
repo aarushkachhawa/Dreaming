@@ -1,0 +1,48 @@
+{
+  "id": "20261222-linear-b-how-to-read-a-script--f85894",
+  "date": "2026-12-22T10:10:44.582210",
+  "title": "Linear B: How to Read a Script When Nobody Left a Key",
+  "question": "How can an unknown script in an unknown language ever be deciphered?",
+  "summary": "With no bilingual text and no idea what language they were looking at, a handful of people cracked the writing of Bronze Age Greece by treating it as pure pattern. Their method also shows why its sister script stays silent.",
+  "content": "\n<p>The Rosetta Stone gives a misleading picture of decipherment: the same message in a known language, waiting to be compared. Linear B offered nothing of the kind. Clay tablets bearing the script were unearthed at Knossos on Crete from 1900 onward by Arthur Evans. The signs were unknown, the language was unknown, and no translation existed. In principle it might have been impossible. It took half a century.</p>\n\n<h2>Counting Before Guessing</h2>\n<p>The first clues needed no meaning at all. The script had nearly ninety common signs. That is too many for an alphabet and far too few for a system with one sign per word, so it was probably a syllabary, each sign standing for something like <em>ka</em> or <em>po</em>. Little pictures beside numerals showed that many tablets were inventories of people, livestock and goods.</p>\n\n<h2>Kober's Grid</h2>\n<p>The decisive step belonged to Alice Kober, a classicist at Brooklyn College who kept her analysis on many thousands of handmade slips, some cut from scrap paper in the wartime shortage. She refused to speculate about the language. Instead she found sets of words sharing a beginning but varying at the end, as inflected words do.</p>\n<p>Her insight was that in a syllabary, a stem ending in a consonant would share a sign with its ending. When the ending changed, the sign would change too, but its consonant would not. So two different signs could be shown to share a consonant, and others to share a vowel, without knowing the sound of any. She was building a table of relationships with every value left blank. She died in 1950, with the work unfinished.</p>\n\n<h2>Three Names</h2>\n<p>Michael Ventris, an architect obsessed with the script since his schooldays, extended the grid. Then he tried a gamble. Certain words appeared only on the tablets from Crete and not on those from mainland Greece. Perhaps they were local place names. Supposing one to be Amnisos, the harbor of Knossos, he filled in a few values, and the grid spread them to other signs. Out came <em>ko-no-so</em>: Knossos.</p>\n<p>As more words resolved, they began to look like Greek. This was unwelcome, since Ventris had long suspected a link with Etruscan, and Evans had insisted that the Cretans were not Greek. Ventris announced the result in 1952 and developed it with the philologist John Chadwick. Confirmation came from a newly studied tablet from Pylos: beside pictures of tripods and of vessels with various numbers of handles, his values spelled out the Greek for tripods and for vessels with four handles, three handles and none.</p>\n\n<h2>The Silent Sister</h2>\n<p>Linear A, the older Cretan script from which Linear B was adapted, shares many of its signs. We can therefore pronounce much of it, tentatively. It does not help enough, because the sounds match no language we can identify with confidence. Decipherment, it turns out, is two locks rather than one. Pattern can recover the sounds, but meaning requires a living or recorded relative. Linear B opened because behind the strange signs stood a language we had never stopped reading.</p>\n",
+  "tags": [
+    "history",
+    "linguistics",
+    "archaeology",
+    "cryptography",
+    "ancient-greece"
+  ],
+  "perspectives": [
+    {
+      "title": "Cryptography",
+      "description": "A script is a cipher nobody meant to be secret. Frequency, position and repetition leak structure, but a short or scanty text may allow many solutions that cannot be told apart."
+    },
+    {
+      "title": "Linguistics",
+      "description": "Kober's method worked because inflection leaves traces in spelling. A language that did not vary its word endings would have offered far less grip."
+    },
+    {
+      "title": "Archaeology",
+      "description": "The tablets were unfired clay, preserved by the fires that destroyed the palaces. What we read is an accident: temporary accounts, with no poems or histories among them."
+    },
+    {
+      "title": "History of Science",
+      "description": "Fame settled on Ventris, while Kober's groundwork was long underplayed. The story shows how discovery favors the final leap over the patient structure that made it possible."
+    }
+  ],
+  "connections": [
+    "Champollion and the Rosetta Stone",
+    "The undeciphered Indus and Rongorongo inscriptions",
+    "Yuri Knorozov and the reading of Maya glyphs",
+    "Frequency analysis and codebreaking in the Second World War",
+    "Structuralism: meaning as a web of relations",
+    "Unsupervised machine translation",
+    "Messages to and from extraterrestrial intelligence"
+  ],
+  "openQuestions": [
+    "Is there enough surviving Linear A text for any method to decipher it?",
+    "Could a machine decipher a script whose language has no known relatives?",
+    "How would we recognize that a proposed decipherment is wrong if it yields plausible sentences?",
+    "Are some undeciphered sign systems, such as the Indus signs, not writing at all?"
+  ]
+}

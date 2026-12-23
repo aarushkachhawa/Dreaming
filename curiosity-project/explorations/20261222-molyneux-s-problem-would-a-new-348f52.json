@@ -1,0 +1,48 @@
+{
+  "id": "20261222-molyneux-s-problem-would-a-new-348f52",
+  "date": "2026-12-22T10:10:44.255225",
+  "title": "Molyneux's Problem: Would a Newly Sighted Person Recognize a Cube?",
+  "question": "If someone blind from birth suddenly gained sight, could they tell a cube from a sphere just by looking?",
+  "summary": "A puzzle posed by letter in 1688 asks whether sight and touch share a common language of shape. Three centuries later, surgery made it testable, and the answer turned out to be stranger than yes or no.",
+  "content": "\n<p>In 1688 the Irish scientist William Molyneux sent John Locke a question. Imagine a man born blind who has learned by touch to distinguish a cube from a sphere of the same metal and size. Now give him sight, and place both on a table. Without touching them, can he say which is which? Molyneux had a personal reason to wonder: his wife had lost her sight. Locke printed the problem in the second edition of his <em>Essay Concerning Human Understanding</em>, and philosophers have argued over it ever since.</p>\n\n<h2>What the Question Is Really Asking</h2>\n<p>It looks like a question about eyes, but it is about concepts. When you feel a corner and when you see one, do you meet the same thing twice, or two different things that experience has taught you to file together? If the idea of a cube is abstract, a matter of so many faces and vertices, then it should not matter which sense delivers it. If it is built from sensation, the felt cube and the seen cube are strangers until introduced.</p>\n<p>Molyneux and Locke both answered no. Berkeley went further, holding that the objects of sight and touch have nothing in common at all. Leibniz answered with a qualified yes: told that the two objects were in front of him, the man could reason it out, because a sphere has no distinguished points and a cube has eight.</p>\n\n<h2>The Experiment Arrives</h2>\n<p>In 1728 the surgeon William Cheselden described a boy whose cataracts he had removed, and who at first could not recognize things by sight that he knew well by touch. It was suggestive but messy. Was the boy failing to match shapes, or failing to see shapes at all?</p>\n<p>A cleaner test had to wait for Project Prakash, which treats curable blindness in India. In 2011 Richard Held, Pawan Sinha and colleagues reported on five young people tested shortly after surgery. Matching a seen shape to another seen shape, they did very well, so their vision was good enough for the task. Matching a felt shape to a seen one, they performed barely above chance. Molyneux and Locke seemed vindicated.</p>\n\n<h2>The Twist</h2>\n<p>Then some of the participants were tested again. Within days to weeks, with no special training, their touch-to-sight matching had improved dramatically. That is a peculiar result for both camps. If the link were innate, it should have been there at once. If it had to be laboriously assembled, association by association, it should have taken far longer.</p>\n<p>One reading is that the brain comes prepared not with the mapping but with a readiness to find it. Both senses report on the same world, so their signals share structure, and a system that expects such structure needs only a little evidence to lock on.</p>\n\n<h2>Why It Will Not Quite Close</h2>\n<p>The human evidence can never be perfectly clean. A brain that spent a decade without patterned vision is not a newborn brain with the lights switched on; its visual areas may have been put to other uses. Animal studies complicate matters further: chicks hatched in darkness have been reported to show signs of recognizing by sight what they had only touched. Perhaps the connection is present at birth in some species, and in us fades if unused. The original question assumed that a mind stays the same while a sense is added. That assumption may be the one thing we now know to be false.</p>\n",
+  "tags": [
+    "philosophy",
+    "perception",
+    "neuroscience",
+    "psychology",
+    "epistemology"
+  ],
+  "perspectives": [
+    {
+      "title": "Empiricist Philosophy",
+      "description": "For Locke and Berkeley, ideas come from the senses, so nothing guarantees that a felt shape and a seen shape resemble one another. The link is a habit, earned by experience."
+    },
+    {
+      "title": "Rationalist Philosophy",
+      "description": "Leibniz separates images from ideas. The images of sight and touch differ, but the geometry behind them is shared, so reason could bridge the gap even at first sight."
+    },
+    {
+      "title": "Developmental Neuroscience",
+      "description": "The brain has sensitive periods. Years without sight change the visual system, so a newly sighted adult reveals as much about plasticity as about innate concepts."
+    },
+    {
+      "title": "Machine Learning",
+      "description": "Models trained on two kinds of data face a similar alignment problem. If both data streams reflect one world, their internal structures may be matchable from few examples, or arguably none."
+    }
+  ],
+  "connections": [
+    "Locke's blank slate and the nativism debate",
+    "Critical periods in visual development",
+    "Sensory substitution devices that turn images into touch or sound",
+    "Cross-modal perception in infants",
+    "The bouba/kiki effect",
+    "Multimodal representation learning in AI",
+    "Frank Jackson's Mary and the knowledge argument"
+  ],
+  "openQuestions": [
+    "Is the rapid improvement after surgery real learning, or the reawakening of a dormant connection?",
+    "Would the result change if subjects were told, as Leibniz proposed, that one object is the cube and the other the sphere?",
+    "Are some properties, such as number or rhythm, shared across the senses from birth while shape is not?",
+    "Could any experiment on humans separate missing innate knowledge from the effects of long deprivation?"
+  ]
+}
