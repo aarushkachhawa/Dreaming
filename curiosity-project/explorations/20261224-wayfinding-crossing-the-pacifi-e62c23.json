@@ -1,0 +1,48 @@
+{
+  "id": "20261224-wayfinding-crossing-the-pacifi-e62c23",
+  "date": "2026-12-24T10:10:37.555166",
+  "title": "Wayfinding: Crossing the Pacific Without Instruments",
+  "question": "How did Polynesian navigators find tiny islands across thousands of kilometres of open ocean with no compass, chart, or clock?",
+  "summary": "Polynesian voyagers settled the most scattered islands on Earth by holding the ocean in their heads. Their methods raise a deep question about what a map is, and whether knowledge needs to be written down to be exact.",
+  "content": "\n<p>Draw a triangle with corners at Hawaii, Rapa Nui, and Aotearoa New Zealand. Its sides are thousands of kilometres long, and it is almost entirely water. By roughly 1300 CE, people with related languages, crops, and canoe designs had reached all three corners. They did it without metal instruments or written charts. The usual question is how they managed. A better one may be what kind of knowledge can do this.</p>\n\n<h2>Reading the Sky and the Swell</h2>\n<p>Stars rise at nearly the same point on the horizon every night of the year they are visible. A navigator who memorizes those rising and setting points has a compass that needs no needle. As one star climbs too high to be useful, another rising from the same bearing takes its place. Near the equator, where stars climb steeply, the method works especially well.</p>\n\n<p>By day, and under cloud, the ocean itself carries direction. Steady swells, raised by distant weather systems, keep their heading for long periods, and a skilled navigator can separate several crossing at once by the way the hull pitches and rolls. Accounts describe navigators lying down in the canoe to feel them better.</p>\n\n<h2>Making the Target Bigger</h2>\n<p>An island is a small thing to hit, so the trick is to enlarge it. Terns and noddies fish at sea and return to land at dusk, so their evening flight points home from beyond the visible horizon. Clouds pile up over high islands, and a lagoon can tint the underside of a cloud green. Islands also bend and block swells. And because islands often come in chains, a navigator can aim for the whole screen of them and then correct.</p>\n\n<h2>The Canoe That Stands Still</h2>\n<p>The strangest element, best documented in the Caroline Islands of Micronesia, is a system called <em>etak</em>. The navigator imagines the canoe as stationary while the islands move past it. A reference island off to one side slides backward beneath a sequence of star points, and its progress marks the distance covered. The anthropologist Edwin Hutchins argued that Western observers long misread this because they assumed everyone pictures a voyage from above. Etak is a complete and coherent frame of reference, only one centred on the traveller.</p>\n\n<h2>Drift, Doubt, and Hokule'a</h2>\n<p>In the mid-twentieth century the historian Andrew Sharp argued that long, deliberate two-way voyages were implausible, and that distant islands were settled largely by accident. Computer simulations in the 1970s suggested that drift alone was very unlikely to reach places such as Hawaii. Then, in 1976, the voyaging canoe Hokule'a sailed from Hawaii to Tahiti without instruments, guided by Mau Piailug, a master navigator from Satawal in Micronesia. He later broke with custom to teach Hawaiians, including Nainoa Thompson, helping to revive an art that had nearly disappeared in Polynesia.</p>\n\n<p>One voyage cannot prove what happened centuries earlier, but it removed the claim that it could not be done. Another clue is the sweet potato, a South American plant grown in Polynesia before Europeans came, which many researchers take as a sign of contact with the Americas.</p>\n\n<h2>Knowledge That Lives in People</h2>\n<p>Wayfinding was exact, tested, and unforgiving of error, yet it was stored in chants, training, and bodies. That made it portable and also fragile, since a break of a generation or two could erase it. Written knowledge can wait on a shelf for a reader. This kind has to be practised to exist at all.</p>\n",
+  "tags": [
+    "history",
+    "navigation",
+    "anthropology",
+    "cognition",
+    "polynesia"
+  ],
+  "perspectives": [
+    {
+      "title": "Cognitive Science Perspective",
+      "description": "Navigation here is a continuous mental computation: speed, heading, and time are combined to update an estimated position for days or weeks. Etak shows that the same problem can be solved with a very different internal representation."
+    },
+    {
+      "title": "Archaeological Perspective",
+      "description": "Radiocarbon dates suggest a long pause in West Polynesia followed by rapid expansion eastward within a few centuries. Changes in winds, canoe technology, and social pressure have all been proposed as triggers."
+    },
+    {
+      "title": "Indigenous Knowledge Perspective",
+      "description": "For many Pacific peoples, wayfinding is a living practice tied to ancestry and responsibility. The revival led by Hokule'a was cultural recovery first, and an experiment for outside sceptics second."
+    },
+    {
+      "title": "Physical Oceanography Perspective",
+      "description": "The cues are real physics. Swells refract and diffract around islands, producing disturbances that can in principle be detected well beyond sight of land, though how navigators use each cue is still being studied."
+    }
+  ],
+  "connections": [
+    "Dead reckoning and path integration in animals",
+    "The longitude problem and Harrison's marine chronometers",
+    "Marshall Islands stick charts",
+    "Frames of reference in language and thought",
+    "Oral tradition as information storage",
+    "Tacit knowledge and apprenticeship",
+    "Island biogeography and human settlement"
+  ],
+  "openQuestions": [
+    "Why did eastward expansion pause for so long and then happen so quickly?",
+    "How did contact between Polynesia and South America occur, and who made the voyage?",
+    "How much of the original body of technique was lost, and could it be reconstructed from practice alone?",
+    "Does heavy reliance on satellite navigation change how we build mental maps?"
+  ]
+}
