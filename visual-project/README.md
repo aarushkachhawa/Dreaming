@@ -24,6 +24,36 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-24** — `2026-12-24-light-that-stays.html`: a
+  hundred-and-forty-first technique, and the archive's first Wada boundary.
+  Christmas Eve: four silvered glass baubles hang so that each touches the
+  other three. Between them is a small room with four doors, and each door
+  opens on a different part of the house: the window and the moon, the tree,
+  the table with its candles, the hearth behind you. A ray that enters is
+  thrown about by the mirrors and leaves by one of them. Which one is a
+  fractal, and a strange one: every point on the edge of one region is on
+  the edge of all four (Sweet, Ott and Yorke, 1999), and the edge is made of
+  the rays that never leave. The picture falls toward one of those, to a
+  magnification of 10^24. Each bounce magnifies about 2.3 times, so ordinary
+  ray tracing in 32 bits is finished after twenty. Instead one reference ray
+  is known precisely and every pixel is carried as its difference from it,
+  through exact difference formulas for hit and reflection, as in deep
+  Mandelbrot zooms. The reference is not traced either, since doubles would
+  not last its 77 bounces: a path that visits given spheres in a given order
+  is the shortest that does (Fermat), so all its points are found at once by
+  Newton's method, and again each frame as you move. Each pixel also carries
+  the width of its beam, which picks how blurred a copy of the room it sees,
+  so the endless small reflections settle into a glow and not into noise.
+  Silver keeps about 95% of the light, a little less of the blue; the eye
+  opens to make up for most of that, but the deep reflections still turn
+  gold. The room is painted, not simulated, and real light, being a wave,
+  would give up within a few powers of ten. Click to fall toward the edge
+  near there (past 10^9, a click turns the fall round), wheel to go in and
+  out, drag to move round, A dive by itself, N another route, W colours
+  everything by its way out, B baubles (silver, pale lacquers, red gold and
+  green), E exposure, H hides text, space holds. Open the file directly in a
+  browser (WebGL2).
+
 - **2026-12-23** — `2026-12-23-unswept.html`: a
   hundred-and-fortieth technique, and the archive's first lunar landscape.
   The moon is full tonight (24 December, about 01:30 UTC), which is the worst
