@@ -1,0 +1,47 @@
+{
+  "id": "20261225-scurvy-the-cure-we-found-and-t-6dbf13",
+  "date": "2026-12-25T10:10:50.289408",
+  "title": "Scurvy: The Cure We Found and Then Forgot",
+  "question": "How can a civilization discover a cure, use it for decades, and then lose it?",
+  "summary": "The Royal Navy beat scurvy with lemons, then slowly unlearned what it knew. The story shows that having a remedy that works is different from knowing why it works.",
+  "content": "\n<p>In 1747 the naval surgeon James Lind took twelve sailors with scurvy aboard HMS Salisbury, split them into pairs, and gave each pair a different remedy. The two men who ate oranges and lemons recovered strikingly fast. By 1795 the Royal Navy had begun issuing lemon juice, and a disease that had killed sailors in enormous numbers largely receded from the fleet. Yet early in the twentieth century, men on British polar expeditions were again falling ill with scurvy, while respected doctors blamed tainted tinned meat.</p>\n\n<h2>A Clear Result, Unclearly Read</h2>\n<p>The tidy version of this story makes Lind a hero ignored by fools. The truth is more interesting: Lind did not quite believe his own result in the way we do. His treatise of 1753 placed the experiment inside an elaborate theory of blocked perspiration and damp air. He also recommended a concentrated citrus syrup, made by slow heating, which destroys much of the active ingredient. Anyone who tested the syrup would have found fair evidence that citrus did not work.</p>\n\n<h2>How the Knowledge Leaked Away</h2>\n<p>In the nineteenth century the Navy moved from Mediterranean lemons to limes grown in Britain's Caribbean colonies. The words \"lemon\" and \"lime\" were used loosely, and if acidity was what mattered, the more sour fruit looked like an improvement. In fact the limes held far less vitamin C, and storage, exposure to air and contact with copper reduced it further. The Navy's preventive had become nearly useless.</p>\n<p>Nobody noticed, because something else had changed. Steam power shortened voyages, so sailors reached fresh food before their reserves ran out. The cure had failed silently behind a technology that hid its failure. When long polar journeys exposed it, the natural conclusion was that citrus had never been the answer. Meanwhile explorers saw that fresh meat prevented scurvy, which is true, since raw or lightly cooked meat contains some vitamin C. That seemed to refute the idea that fruit or vegetables were special.</p>\n\n<h2>Luck and a Guinea Pig</h2>\n<p>The way out came partly by accident. In 1907 the Norwegian researchers Axel Holst and Theodor Fr\u00f8lich, studying another deficiency disease, fed guinea pigs a grain diet and saw something resembling scurvy. Most mammals make their own vitamin C. Guinea pigs, like humans, cannot. Had they chosen rats, nothing would have happened. With an animal model, foods could be ranked by measured effect rather than by sourness, and by the early 1930s the molecule itself had been identified.</p>\n\n<h2>What It Means to Know Something</h2>\n<p>The Navy had a procedure that worked, but not the reason it worked, so it could not tell which changes were harmless. Swapping one citrus fruit for another looked trivial. Without a mechanism, a recipe is fragile: every substitution is a gamble, and nobody knows a bet has been placed.</p>\n<p>Still, mechanism is no simple rescue. The doctors who went wrong were full of mechanisms: acidity, putrefaction, bacterial poisons. Confident theory helped them explain away good evidence. What finally helped was a cheap, repeatable test that could embarrass a theory quickly. Knowledge survives when someone keeps checking that it is still true.</p>\n",
+  "tags": [
+    "history-of-science",
+    "medicine",
+    "epistemology",
+    "nutrition",
+    "exploration"
+  ],
+  "perspectives": [
+    {
+      "title": "History of Medicine",
+      "description": "Lind's trial is celebrated as an early controlled experiment, but its reception shows that evidence does not speak alone. Contemporaries weighed it against theories in which scurvy had many causes."
+    },
+    {
+      "title": "Evolutionary Biology",
+      "description": "Our primate ancestors lost a working copy of the gene for the last step of vitamin C synthesis. On a fruit-rich diet the loss cost little, and it stayed invisible until people went to sea for months."
+    },
+    {
+      "title": "Philosophy of Science",
+      "description": "'Citrus cures scurvy' was true only for fresh, vitamin-rich citrus. A generalization stated at the wrong level of description can be confirmed for decades and then fail without warning."
+    },
+    {
+      "title": "Engineering and Safety",
+      "description": "Steamships acted as an accidental backup that masked a broken safeguard. Redundant systems are safer, but they can hide the failure of one layer until the other is removed."
+    }
+  ],
+  "connections": [
+    "Randomized controlled trials and their precursors",
+    "Tacit knowledge and lost techniques",
+    "Chesterton's fence: removing things whose purpose is unclear",
+    "Pseudogenes as records of evolutionary history",
+    "Animal models and the luck of choosing a species",
+    "Latent failures in complex safety systems"
+  ],
+  "openQuestions": [
+    "Which present-day practices work for reasons we have misidentified, and would break under a harmless-looking substitution?",
+    "How can institutions notice that a safeguard has stopped working when nothing has yet gone wrong?",
+    "When should a surprising negative result overturn a long-trusted remedy, and when should it cast doubt on the test?",
+    "Why did human ancestors never regain the ability to make vitamin C: was the loss neutral, or did it carry some benefit?"
+  ]
+}
