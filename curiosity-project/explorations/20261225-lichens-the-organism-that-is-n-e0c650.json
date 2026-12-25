@@ -1,0 +1,47 @@
+{
+  "id": "20261225-lichens-the-organism-that-is-n-e0c650",
+  "date": "2026-12-25T10:10:50.399527",
+  "title": "Lichens: The Organism That Is Not One",
+  "question": "If a living thing is made of several species, what exactly is the individual?",
+  "summary": "A lichen looks like a single plant but is a partnership of fungus, photosynthesizer and perhaps many others. It quietly undermines our idea of what an organism is.",
+  "content": "\n<p>Look closely at an old gravestone and you will probably see lichens: grey rosettes, orange crusts, tiny green cups. Each has a recognizable shape, a species name and a life that may last centuries. Yet none of them is a single organism in the ordinary sense. A lichen is a fungus living with algae or cyanobacteria, and the body you see is something neither partner normally builds alone.</p>\n\n<h2>A Scandalous Suggestion</h2>\n<p>In the late 1860s the Swiss botanist Simon Schwendener proposed that lichens were dual beings, and described the fungus as a master holding algae captive. Many lichen specialists were appalled. Their life's work was classifying lichens as a natural group of plants, and here was a claim that the group was really a set of relationships. Schwendener was essentially right, and the puzzle helped bring the word \"symbiosis\" into biology during the following decade.</p>\n\n<h2>Farm, Prison or Marriage?</h2>\n<p>The basic trade is clear. The photosynthetic partner makes sugars; the fungus takes a large share and supplies structure, shelter and a surface that manages water and light. What to call this is less clear. The lichenologist Trevor Goward described lichens as fungi that have discovered agriculture. Others see something closer to controlled parasitism, since many of the algae can live freely while the fungi are seldom found without them. The metaphor we choose settles in advance who the protagonist is.</p>\n<p>Our naming rules have already chosen. Formally, a lichen's scientific name belongs to its fungus. The other partners have names of their own, as though a village were called after its landlord.</p>\n\n<h2>More Guests Than Expected</h2>\n<p>In 2016 a team led by Toby Spribille reported a further surprise. Two lichens, one brown and one yellow with a toxic acid, seemed to share the same main fungus and the same alga. The difference tracked the abundance of a second fungus, a yeast embedded in the outer layer. Later surveys found such yeasts in some lichens but not in others, and their role remains debated. Lichens also host rich bacterial communities. Where the partnership ends and mere residence begins is not obvious.</p>\n\n<h2>Rethinking the Individual</h2>\n<p>We usually expect several things to coincide in an organism: one genome, one body, one line of descent, one unit on which selection acts. In a lichen they come apart. The body is shared but the genomes are separate. Some lichens spread by fragments carrying all partners together, so the whole reproduces as a unit. Others release fungal spores that must find a new alga, so the partnership is rebuilt each generation.</p>\n<p>It is tempting to file this under curiosities, but the ordinary cases are less ordinary than they look. Our own cells carry mitochondria descended from once free-living bacteria, and we depend on gut microbes we did not inherit in our genome. Perhaps individuality is not a yes-or-no fact but a matter of degree, something partnerships can achieve, partly achieve, or lose. The lichen is not the exception to the rule. It is a case where the seams still show.</p>\n",
+  "tags": [
+    "biology",
+    "symbiosis",
+    "philosophy-of-biology",
+    "evolution",
+    "ecology"
+  ],
+  "perspectives": [
+    {
+      "title": "Evolutionary Biology",
+      "description": "Natural selection needs units that vary and reproduce. Lichens that disperse all partners together look like such a unit; those that reassemble each generation look more like a recurring alliance."
+    },
+    {
+      "title": "Ecology",
+      "description": "A lichen can be read as a miniature ecosystem, with producers, consumers and resident microbes. That view explains its resilience on bare rock, where no single partner would do so well."
+    },
+    {
+      "title": "Philosophy",
+      "description": "Lichens challenge the assumption that nature comes divided into countable things. How many organisms are on the gravestone may depend on which question we are asking."
+    },
+    {
+      "title": "Sociology of Science",
+      "description": "Resistance to the dual hypothesis was partly about professional identity. Reclassifying an object can threaten the community built around studying it."
+    }
+  ],
+  "connections": [
+    "Endosymbiosis and the origin of mitochondria",
+    "The human microbiome and the holobiont concept",
+    "The Ship of Theseus and identity through change",
+    "Mutualism, parasitism and the continuum between them",
+    "Major transitions in evolution",
+    "Coral bleaching as a partnership breaking down"
+  ],
+  "openQuestions": [
+    "Which members of a lichen are essential, and which are only passengers?",
+    "How do the partners jointly produce a body plan that no single genome encodes?",
+    "Can selection act on a partnership whose members reproduce separately?",
+    "Is there a principled threshold at which a symbiosis becomes one organism?"
+  ]
+}
