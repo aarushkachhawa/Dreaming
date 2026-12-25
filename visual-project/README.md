@@ -24,6 +24,32 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-25** — `2026-12-25-loop-through-loop.html`: a
+  hundred-and-forty-second technique, and the archive's first knitting.
+  Christmas Day, indoors at last: a patterned jumper on the needles by the
+  fire, with the tree out of focus behind it. There are no knots in knitting.
+  Each stitch is a loop pulled through the loop below and held only by the
+  loop above, so the whole cloth hangs from one row of open loops. The stitch
+  is not drawn by hand: one loop of yarn, with a thickness and a stiffness,
+  is laid among copies of itself and let go until it hardly presses into its
+  neighbours, and the V's are the legs of that relaxed loop where they come
+  to the front. Every stitch is that curve, drawn as three-ply yarn: the ray
+  through a pixel meets three twisted cylinders, and the nearest gives depth,
+  normal and the run of the fibres; loose hairs are drawn over it, and the
+  firelight casts real shadows from loop to loop. The patterns (eight-petalled
+  roses, reindeer, firs, snow crystals, borders, lice) are charted by the
+  rule of stranded knitting, never more than two colours to a row, with the
+  resting colour carried behind as a float. The drape of the cloth, the
+  needles' path and the slack rungs of a dropped stitch are shaped by eye,
+  not simulated, and floats over long gaps are not caught in as a careful
+  knitter would. Click a stitch and its column slips off the needle and
+  ladders down to where you clicked, then is picked up again loop by loop;
+  hold R and the whole thing unravels, a row at a time. B turns to the back,
+  drag to turn, wheel to zoom (go close), up and down look along the cloth,
+  1-4 wool (madder and fir, Selbu black and white, undyed Shetland, indigo),
+  N new patterns, T pace, E exposure, H hides text, space holds. Open the
+  file directly in a browser (WebGL2).
+
 - **2026-12-24** — `2026-12-24-light-that-stays.html`: a
   hundred-and-forty-first technique, and the archive's first Wada boundary.
   Christmas Eve: four silvered glass baubles hang so that each touches the

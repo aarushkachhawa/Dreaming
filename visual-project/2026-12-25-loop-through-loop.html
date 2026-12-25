@@ -1,0 +1,649 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Loop Through Loop</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#0b0807; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
+  canvas#c:active { cursor:grabbing; }
+  #hud { position:fixed; top:14px; left:16px; background:rgba(12,8,6,.5); padding:6px 10px; border-radius:3px; color:#efe8dc; font-family:'Courier New', monospace;
+    font-size:12.5px; line-height:1.55; text-shadow:0 0 6px rgba(0,0,0,0.95), 0 0 2px rgba(0,0,0,0.85);
+    pointer-events:none; user-select:none; max-width:min(780px, calc(100% - 32px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #hud span { display:block; opacity:.78; }
+  #hint { position:fixed; bottom:14px; left:16px; right:16px; color:#efe8dc; opacity:.75; font-family:'Courier New', monospace;
+    font-size:11.5px; pointer-events:none; user-select:none; background:rgba(12,8,6,.62); padding:3px 8px; width:fit-content; max-width:calc(100% - 48px); border-radius:3px; }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#efe8dc;
+    font-family:'Courier New', monospace; font-size:13px; padding:24px; text-align:center; }
+  @media (max-width:640px){ #hud{ font-size:10px; line-height:1.4; } #l2{ display:none !important; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Loop Through Loop</b><span id="cap"></span><span id="l1"></span><span id="l2"></span></div>
+<div id="hint">click a stitch to drop it &middot; drag turn &middot; wheel zoom &middot; &uarr; &darr; look along the cloth &middot; B the back &middot; hold R to unravel &middot; 1-4 wool &middot; N new patterns &middot; T pace &middot; E exposure &middot; H text &middot; space holds</div>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+// Loop through loop. A jumper being knitted, on Christmas Day, by the fire.
+//
+// Knitting has no knots in it. Each stitch is a loop of yarn pulled through the loop below, and it is
+// held only by the loop above; the whole cloth hangs from the row of open loops on the needles.
+//
+// The stitch is not drawn by hand. One loop of yarn (48 points, given a fixed gauge, a bending stiffness
+// and a thickness) is laid among copies of itself and let go; it slides until it no longer passes through
+// its neighbours. The V's you see are the legs of that relaxed loop, seen where they come to the front.
+// Every stitch in the picture is that curve, drawn as a three-ply yarn: the ray through a pixel meets
+// three twisted cylinders, and the nearest one gives the depth, the normal and the direction of the fibres.
+//
+// The patterns are made on squared paper by the rules of stranded knitting: two colours to a row, no more,
+// both carried along; the one not in use lies behind the work as a float (turn it over with B).
+
+const cv = document.getElementById('c');
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false, depth:false, preserveDrawingBuffer:true });
+const fail = m => { const e = document.getElementById('err'); e.style.display = 'flex'; e.textContent = m; };
+if (!gl) { fail('This piece needs WebGL2.'); return; }
+if (!gl.getExtension('EXT_color_buffer_float')) { fail('This piece needs floating-point render targets (EXT_color_buffer_float).'); return; }
+
+// ---------------- the stitch ----------------
+// lengths in units of one stitch width (4 mm)
+const CR = 0.78, YR = 0.212, NEEDLE = 0.34, NN = 48;
+function relaxLoop(C, r, Lk, iters) {
+  const N = NN, X = new Float64Array(N * 3), G = new Float64Array(N * 3), D = 2 * r;
+  for (let i = 0; i < N; i++) {                       // s = 0 at the sinker, 1/2 at the head
+    const t = (i / N * 2 - 1) * Math.PI;
+    X[3*i] = t / (2 * Math.PI) + 0.5 + 0.235 * Math.sin(2 * t); X[3*i+1] = 0.62 * Math.cos(t); X[3*i+2] = -0.17 * Math.cos(2 * t);
+  }
+  const g = (i, k) => { const c = Math.floor(i / N); return X[3 * (i - c * N) + k] + (k === 0 ? c : 0); };
+  const len = () => { let L = 0; for (let i = 0; i < N; i++) L += Math.hypot(g(i+1,0) - g(i,0), g(i+1,1) - g(i,1), g(i+1,2) - g(i,2)); return L; };
+  const l0 = len() * Lk / N;
+  for (let it = 0; it < iters; it++) {
+    G.fill(0);
+    for (let i = 0; i < N; i++) {
+      const j = (i + 1) % N, d = [0, 1, 2].map(k => g(i+1, k) - g(i, k)), l = Math.hypot(d[0], d[1], d[2]), f = 0.4 * (l - l0) / l;
+      for (let k = 0; k < 3; k++) {
+        G[3*i+k] += f * d[k]; G[3*j+k] -= f * d[k];
+        G[3*i+k] -= 0.035 * (g(i-2,k) - 4 * g(i-1,k) + 6 * g(i,k) - 4 * g(i+1,k) + g(i+2,k));
+      }
+    }
+    for (let dr = 0; dr <= 1; dr++) for (let dc = -1; dc <= 1; dc++) {
+      if (dr === 0 && dc < 0) continue;
+      for (let i = 0; i < N; i++) for (let j = 0; j < N; j++) {
+        if (dr === 0 && (j + dc * N - i) * l0 < D * 1.7) continue;
+        const dx = X[3*j] + dc - X[3*i], dy = X[3*j+1] + dr * C - X[3*i+1], dz = X[3*j+2] - X[3*i+2], q2 = dx*dx + dy*dy + dz*dz;
+        if (q2 < D * D) {
+          const q = Math.sqrt(q2), f = 0.12 * (D - q) / q;
+          G[3*i] -= f*dx; G[3*i+1] -= f*dy; G[3*i+2] -= f*dz; G[3*j] += f*dx; G[3*j+1] += f*dy; G[3*j+2] += f*dz;
+        }
+      }
+    }
+    const m = [0, 0, 0]; for (let i = 0; i < 3 * N; i++) m[i % 3] += G[i] / N;
+    for (let i = 0; i < 3 * N; i++) X[i] += G[i] - m[i % 3];
+  }
+  // a reference direction carried along the yarn without twisting, so that all the twist is the spinner's
+  const T = i => { const d = [0, 1, 2].map(k => g(i+1, k) - g(i-1, k)), l = Math.hypot(...d); return d.map(v => v / l); };
+  const M = new Float64Array(N * 3), perp = (m, t) => { const a = m[0]*t[0] + m[1]*t[1] + m[2]*t[2], q = m.map((v, k) => v - a * t[k]), l = Math.hypot(...q); return q.map(v => v / l); };
+  let m = perp([0, 0, 1], T(0)); const m0 = m; const all = [];
+  for (let i = 0; i <= N; i++) { m = perp(m, T(i)); all.push(m); }
+  const t0 = T(0), e = all[N], cr = [m0[1]*t0[2]-m0[2]*t0[1], m0[2]*t0[0]-m0[0]*t0[2], m0[0]*t0[1]-m0[1]*t0[0]];
+  const hol = Math.atan2(e[0]*cr[0]+e[1]*cr[1]+e[2]*cr[2], e[0]*m0[0]+e[1]*m0[1]+e[2]*m0[2]);
+  for (let i = 0; i < N; i++) {                          // spread what is left over after one stitch evenly along it
+    const t = T(i), v = all[i], b = [v[1]*t[2]-v[2]*t[1], v[2]*t[0]-v[0]*t[2], v[0]*t[1]-v[1]*t[0]], a = -hol * i / N;
+    for (let k = 0; k < 3; k++) M[3*i+k] = v[k] * Math.cos(a) + b[k] * Math.sin(a);
+  }
+  return { X, M, L: len() };
+}
+const LOOP = relaxLoop(CR, 0.15, 0.9, 1200);
+
+// ---------------- the pattern book ----------------
+const hex = h => [1, 3, 5].map(i => Math.pow(parseInt(h.slice(i, i + 2), 16) / 255, 2.2));
+const WOOLS = [
+  { n:'madder, fir and cream', c:['#eee1c6', '#8c1a1e', '#1b4031', '#bf8430'], p:[[1,0],[0,1],[2,0],[0,2],[1,0],[0,1]], a:[[1,3],[2,3],[0,1],[0,2]] },
+  { n:'Selbu black and white', c:['#ece5d6', '#1f1e25', '#8a8784', '#8f1e25'], p:[[0,1],[1,0],[0,1],[1,0]], a:[[0,3],[1,2],[1,0],[0,1]] },
+  { n:'undyed Shetland, as the sheep wore it', c:['#eadfc8', '#553a2a', '#ab8a65', '#2a211d'], p:[[0,1],[2,3],[0,3],[1,0],[2,0]], a:[[2,1],[0,1],[3,2],[1,2]] },
+  { n:'indigo', c:['#e8e4d9', '#1b3560', '#6d93b8', '#a5282d'], p:[[1,0],[0,1],[2,0],[1,2],[0,1]], a:[[1,2],[0,3],[2,1],[0,1]] }];
+const DEER = `
+..............#.#..#.#
+..............#.#..#.#
+...............##.##..
+................###...
+................####..
+...............#######
+.#.............####.##
+##............####....
+.################.....
+..###############.....
+..###############.....
+..##############......
+..###.......####......
+..##.........###......
+.##..........#.#......
+.#.#.........#.#......
+#..#.........#.#......
+#..#.........#.##.....`.trim().split('\n').reverse();
+const NCOL = 240, NROW = 256;
+const mod = (a, b) => ((a % b) + b) % b;
+let seed = 20261225;
+const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const pick = a => a[Math.floor(rnd() * a.length)];
+// distance from the middle of a repeat, folded, so every motif is its own mirror image
+const fold = (c, rep, off = 0) => Math.abs(mod(c + off + rep / 2, rep) - rep / 2);
+const BIG = {
+  star() {
+    const n = pick([5, 6, 6]), rep = n === 5 ? 24 : 30, h = 4 * n + 1, m = 2 * n, notch = rnd() < 0.6;
+    const petal = (x, y) => {                          // one eighth of an eight-petalled rose, and its reflections
+      const i = Math.max(x, y), j = Math.min(x, y);
+      if (j >= 1 && j <= n && i - j >= 1 && i - j <= n) return !(notch && j >= 2 && j <= n - 2 && i - j === 2);
+      return i === 0;
+    };
+    return { h, n:'eight-petalled rose', f:(c, r) => {
+      const x = fold(c, rep), y = Math.abs(r - m); if (petal(x, y)) return 1;
+      const u = rep / 2 - x, d = u + y;                // the small diamond between two roses
+      return d === 4 || d === 2 || d === 0 || (y > m - 3 && u + (m - y) < 3 && (u + m - y) % 2 === 0) ? 1 : 0; } };
+  },
+  tree() {
+    const rep = 20, h = 21;
+    return { h, n:'fir trees', f:(c, r) => {
+      const x = fold(c, rep), u = 10 - x;
+      if (r < 3) return x <= (r === 0 ? 2 : 0) ? 1 : 0;
+      const q = r - 3, tier = Math.floor(q / 5), k = q % 5;
+      if (q < 15 && x <= 7 - tier * 1.5 - k * 1.2) return (x + q) % 4 === 0 && x > 0 && x < 6 - tier - k ? 0 : 1;
+      if (q >= 15) return x + Math.abs(r - 19) <= 1 ? 1 : 0;
+      const y = Math.abs(r - 14); return (u + y === 2 || (u === 0 && y === 0) || (u === y && u === 2)) ? 1 : (u === 0 && r === 5) ? 1 : 0; } };
+  },
+  deer() {
+    return { h:DEER.length, n:'reindeer', f:(c, r) => {
+      const k = mod(c, 60), x = k < 30 ? k - 3 : 56 - k;
+      if (x >= 0 && x < 22) return DEER[r][x] === '#' ? 1 : 0;
+      const u = fold(c, 30, 0), y = Math.abs(r - 9); return u + y === 2 || (u === 0 && y === 0) || (u === 0 && (r === 3 || r === 15)) ? 1 : 0; } };
+  },
+  flake() {
+    const rep = 24, m = 9;
+    return { h:19, n:'snow crystals', f:(c, r) => {
+      const x = fold(c, rep), y = Math.abs(r - m), i = Math.max(x, y), j = Math.min(x, y);
+      if (x + y === 0) return 0;
+      if (i <= 9 && (j === 0 || (i === j && i <= 6) || (i - j === 3 && j <= 2) || (i - j === 6 && j <= 2))) return 1;
+      const u = 12 - x; return u + (m - y) <= 1 || (u === 0 && y === 0) || (u + y === 2) ? 1 : 0; } };
+  },
+  lattice() {
+    const rep = pick([16, 20, 24]), m = rep / 2;
+    return { h:rep + 1, n:'lattice', f:(c, r) => {
+      const x = fold(c, rep), y = Math.abs(r - m), d = x + y;
+      if (Math.abs(d - m) <= 1) return 1; const e = d < m ? d : rep - d;
+      return e === 4 || e === 2 || e === 0 || (Math.min(x, y) === 0 && e < 6 && e > 3) ? 1 : 0; } };
+  } };
+const SMALL = [
+  () => ({ h:5, f:(c, r) => fold(c, 8) === r || fold(c, 8) === r + 1 ? 1 : 0 }),
+  () => ({ h:3, f:(c, r) => (c + (r === 1 ? 1 : 0)) % 2 }),
+  () => ({ h:5, f:(c, r) => { const x = fold(c, 6), y = Math.abs(r - 2); return x + y === 2 || x + y === 0 ? 1 : 0; } }),
+  () => ({ h:5, f:(c, r) => ['...#...', '..###..', '.#####.', '.#####.', '..#.#..'][r][Math.min(6, mod(c, 8))] === '#' && mod(c, 8) < 7 ? 1 : 0 }),
+  () => ({ h:4, f:(c, r) => mod(c - r, 6) < 3 ? 1 : 0 }),
+  () => ({ h:7, f:(c, r) => { const x = fold(c, 12), y = Math.abs(r - 3); return x === y || x + y === 6 || x === 6 - 0 && y < 2 ? 1 : 0; } }),
+  () => ({ h:2, f:(c, r) => mod(c, 4) < 2 ? 1 : 0 })];
+const ROWS = [];                                       // {cells, A, B, name}
+let wool = 0, bigBag = [], band = 0;
+const newRow = (f, h, r, A, B, name) => { const q = new Uint8Array(NCOL); let any = 0; for (let c = 0; c < NCOL; c++) any |= (q[c] = f(c, r)); return { q, A, B, name, any }; };
+function addBand() {
+  const w = WOOLS[wool], plain = (n, A) => { for (let i = 0; i < n; i++) ROWS.push(newRow(() => 0, 1, 0, A, A, 'plain')); };
+  if (!bigBag.length) { bigBag = Object.keys(BIG); for (let i = bigBag.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [bigBag[i], bigBag[j]] = [bigBag[j], bigBag[i]]; } }
+  const [A, B] = w.p[band % w.p.length], [a, b] = w.a[band % w.a.length], s = pick(SMALL)(), s2 = pick(SMALL)();
+  const small = (s, A, B) => { for (let r = 0; r < s.h; r++) ROWS.push(newRow(s.f, s.h, r, A, B, 'border')); };
+  plain(1, a); small(s, a, b); plain(1, a); plain(2, A);
+  const m = BIG[seed0 && band < 3 ? ['flake', 'star', 'deer'][band] : bigBag.pop()]();
+  for (let r = 0; r < m.h; r++) ROWS.push(newRow(m.f, m.h, r, A, B, m.n));
+  plain(2, A); plain(1, a); small(s2, a, b); plain(1, a);
+  if (band % 2) { for (let r = 0; r < 8; r++) ROWS.push(newRow((c, r) => r % 4 === 1 && mod(c + (r > 3 ? 3 : 0), 6) === 0 ? 1 : 0, 8, r, A, B, 'lice')); }
+  band++;
+}
+let seed0 = true;
+const rowAt = r => { while (ROWS.length <= r) addBand(); return ROWS[r]; };
+function longestFloat(R) { if (!R.any) return 0; let b = 0, k = 0, last = -1; for (let i = 0; i < NCOL * 2; i++) { const v = R.q[i % NCOL]; k = v === last ? k + 1 : 1; last = v; b = Math.max(b, k); } return Math.min(b, NCOL); }
+
+// ---------------- shaders ----------------
+const COMMON = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D; precision highp sampler2DShadow;
+#define PI 3.14159265
+const float CR = ${CR.toFixed(3)}, YR = ${YR.toFixed(3)}, RN = ${NEEDLE.toFixed(3)}, LL = ${LOOP.L.toFixed(4)};
+float h11(float n){ return fract(sin(n*127.1)*43758.5453); }
+float h21(vec2 p){ p = fract(p*vec2(.1031,.1030)); p += dot(p, p.yx+33.33); return fract((p.x+p.y)*p.x*7.31+p.y*3.17); }
+float vn(vec2 p){ vec2 i=floor(p), f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h21(i),h21(i+vec2(1,0)),f.x), mix(h21(i+vec2(0,1)),h21(i+vec2(1,1)),f.x), f.y); }
+`;
+const CLOTH = `
+uniform mat4 uVP; uniform vec3 uEye; uniform vec4 uPar;  // uPar: orthographic view direction for the shadow pass, w=1
+uniform sampler2D uLoop, uRowCol; uniform highp usampler2D uPat;
+uniform int uKind, uSeg; uniform ivec4 uGrid;            // first column, first row, columns
+uniform vec4 uLive;                                      // working column, working row, progress of the stitch, time
+uniform vec3 uLad[6];                                    // dropped stitches: column, frontier row, on
+uniform vec4 uFeed[8];
+float liveY(){ return uLive.y*CR; }
+// the cloth: hangs from the needles, folds deepening downward, and goes away round the body at the sides
+float foldZ(vec2 p){
+  float d = max(0., liveY()+1.-p.y), g = 1.-exp(-d*.045), t = uLive.w;
+  return g*(1.5*sin(p.x*.135+.5+.012*d+.05*sin(t*.21)) + .8*sin(p.x*.29-d*.021+2.1+.06*sin(t*.17+1.)) + .45*sin(p.x*.08-d*.11+1.)) - p.x*p.x*.0035 - d*d*.0006;
+}
+void world(vec3 q, out vec3 p, out vec3 n){
+  float e = .05, z = foldZ(q.xy), zx = (foldZ(q.xy+vec2(e,0))-z)/e, zy = (foldZ(q.xy+vec2(0,e))-z)/e;
+  n = normalize(vec3(-zx,-zy,1.)); p = vec3(q.xy, z) + n*q.z;
+}
+float xw(){ return uLive.x + .5 - uLive.z; }
+// needle centre line; side +1 the right needle (new loops), -1 the left (loops still to be worked)
+vec3 needle(float x, float side){
+  float d = side > 0. ? x-xw() : xw()-x, k = smoothstep(5.,-1.5,d);
+  return vec3(x, (uLive.y - (side>0. ? 0. : 1.))*CR + .66 + (side>0. ? -.34 : .22)*k, side>0. ? -.34*k : .3*k);
+}
+vec3 loopAt(float s){ s = fract(s)*float(${NN}); int i = int(s); vec3 a = texelFetch(uLoop, ivec2(i,0),0).xyz, b = texelFetch(uLoop, ivec2((i+1)%${NN},0),0).xyz; if (i==${NN - 1}) b.x += 1.; return mix(a,b,fract(s)); }
+vec3 refAt(float s){ s = fract(s)*float(${NN}); int i = int(s); return mix(texelFetch(uLoop, ivec2(i,1),0).xyz, texelFetch(uLoop, ivec2((i+1)%${NN},1),0).xyz, fract(s)); }
+float undone(float c, float r){ float u = 0.; for (int i=0;i<6;i++) if (uLad[i].z>.5 && abs(uLad[i].x-c)<.5) u = max(u, smoothstep(0.,1.,r-uLad[i].y+1.)); return u; }
+// 1 if this stitch exists yet; w is how far it is still a loop on the needle, f how far it has been made
+float exists(float c, float r, out float w, out float f){
+  w = 0.; f = 1.; float o = uLive.x - c;                 // o > 0: still ahead of the needles
+  if (r > uLive.y+.5) return 0.;
+  if (r > uLive.y-.5) { if (o > .5) return 0.; w = 1.; if (o > -.5) f = smoothstep(0.,1.,uLive.z); return 1.; }
+  if (r > uLive.y-1.5) w = o > .5 ? 1. : o > -.5 ? 1.-smoothstep(.2,1.,uLive.z) : 0.;
+  return 1.;
+}
+vec3 stitch(float c, float r, float s, float w, float f, float u){
+  vec3 q = s >= 1. ? loopAt(0.)+vec3(1,0,0) : loopAt(s);
+  q += vec3(c, r*CR, 0.);
+  if (w > 0.) {
+    float side = r > uLive.y-.5 ? 1. : -1., a = (s-.5)/.21;
+    vec3 n = needle(c+.5+clamp(a,-1.3,1.3)*.15, side); float th = clamp(a,-1.35,1.35)*1.75, R = RN+YR*.8;
+    vec3 o = n + vec3(0., R*cos(th), R*sin(th));
+    q = mix(q, o, w*smoothstep(1.35,.8,abs(a)));
+  }
+  if (f < 1.) { vec3 b = vec3(c+s, r*CR-.55+.25*sin(PI*s)*f, -.3-.35*sin(PI*s)*(1.-f)); q = mix(b, q, f*f*(3.-2.*f)); }
+  if (u > 0.) {                                          // let go: slack yarn between its neighbours, still crimped
+    float e = sin(PI*s), k = h11(c*3.7+r*1.3);
+    vec3 b = vec3(c+s+.05*sin(4.*PI*s), r*CR-.58-e*.10+e*.11*sin(5.*PI*s+k*2.), -.2+e*(.05+.13*cos(4.*PI*s+k*3.)));
+    q = mix(q, b, u);
+  }
+  vec2 g = q.xy*.9; float amp = .07;                     // nobody's stitches are all the same
+  q.xy += amp*(vec2(vn(g+3.1), vn(g*1.1+17.7))-.5);
+  return q;
+}
+uint patAt(float c, float r){ int x = int(c)%${NCOL}; if (x<0) x += ${NCOL}; int y = int(r)%${NROW}; return texelFetch(uPat, ivec2(x,y),0).r; }
+vec3 woolOf(uint k, float r){ return texelFetch(uRowCol, ivec2(int(k), int(r)%${NROW}),0).rgb; }
+vec3 bez(vec3 a, vec3 b, vec3 c, vec3 d, float t){ float s=1.-t; return s*s*s*a+3.*s*s*t*b+3.*s*t*t*c+t*t*t*d; }
+`;
+const VS_YARN = COMMON + CLOTH + `
+out vec3 vP, vS, vT, vN, vM, vCol; out vec4 vA; out float vR;
+flat out float vId;
+float cc, cr, cw, cf, cu; bool here;
+vec3 curve(float s){
+  if (uKind == 0) return stitch(cc, cr, s, cw, cf, cu);
+  if (uKind == 1) {                                      // the colour not in use, carried behind
+    uint me = patAt(cc,cr); float l = patAt(cc-1.,cr)==me ? 0. : 1., r = patAt(cc+1.,cr)==me ? 0. : 1.;
+    float d = 1.-max(l*smoothstep(.6,0.,s), r*smoothstep(.4,1.,s));
+    return vec3(cc+s, cr*CR-.6+d*(.16+.1*sin((cc+s)*.9+cr*2.)), -.24-d*(.24+.05*sin((cc+s)*1.7+cr)));
+  }
+  if (uKind == 2) { int k = gl_InstanceID/24; float t = (float(gl_InstanceID%24)+s)/24.;
+    return bez(uFeed[k*4].xyz, uFeed[k*4+1].xyz, uFeed[k*4+2].xyz, uFeed[k*4+3].xyz, t); }
+  float side = gl_InstanceID < 40 ? 1. : -1.; float t = (float(gl_InstanceID%40)+s); t = t < 1. ? t*3. : 3.+(t-1.)*4.;
+  return needle(side>0. ? xw()-1.7+t : xw()+1.5-t, side);
+}
+void main(){
+  int seg = gl_VertexID/2; float sd = (gl_VertexID&1)==0 ? -1. : 1., s = float(seg)/float(uSeg);
+  gl_Position = vec4(2,2,2,1); vCol = vec3(1); vR = YR; vId = 0.;
+  if (uKind < 2) {
+    cc = float(uGrid.x + gl_InstanceID % uGrid.z); cr = float(uGrid.y + gl_InstanceID / uGrid.z);
+    if (exists(cc, cr, cw, cf) < .5) return;
+    cu = undone(cc, cr); uint k = patAt(cc,cr);
+    if (uKind == 1) { if (texelFetch(uRowCol, ivec2(0,int(cr)%${NROW}),0).a < .5 || cf < .9) return; k = 1u-k; }
+    vCol = woolOf(k, cr); vId = cc*1.31+cr*7.7;
+    vR *= .97+.1*vn(vec2(cc*.35+cr*9.1, cr));
+  }
+  if (uKind == 2) vCol = woolOf(uint(gl_InstanceID/24), uLive.y);
+  float e = .012; vec3 a = curve(s), qa = curve(max(0.,s-e)), qb = curve(min(1.,s+e)), n, m, p, pa, pb;
+  world(a, p, n); world(qa, pa, m); world(qb, pb, m);
+  if (uKind == 3) { float t = (float(gl_InstanceID%40)+s)*3.; vR = RN*pow(clamp(t/3.2,.02,1.),.6); }
+  vec3 V = uPar.w > .5 ? uPar.xyz : normalize(uEye-p), T = normalize(pb-pa), c = cross(T,V);
+  vec3 S = c/max(length(c),.02);
+  float len = uKind==0 ? (cc+s)*LL : uKind==1 ? (cc+s)*1.3 : uKind==2 ? (float(gl_InstanceID%24)+s)*1.1 : s*4.;
+  vP = p + S*sd*vR; vS = S; vT = T; vN = n; vM = n;
+  if (uKind == 0) { vec3 m = refAt(s); vM = mix(vec3(1,0,-n.x/max(n.z,.2))*m.x + cross(n,vec3(1,0,0))*m.y + n*m.z, n, max(cu, cw*smoothstep(.36,.22,abs(s-.5)))); }
+  vA = vec4(sd, len, a.z, cu);
+  gl_Position = uVP*vec4(vP,1.);
+}`;
+// where the ray meets three twisted plies
+const PLY = `
+const float TW = 2.0*PI*.62;                              // about two and a half turns of ply to the stitch
+bool yarn(float v, float len, vec3 S, vec3 T, vec3 V, vec3 N, out float h, out vec3 n, out float ang, out float edge){
+  float ph = TW*len + atan(dot(N,S), dot(N,V)); h = -9.; float bx = 0., ba = 0.; const float a = .44, b = .57;
+  for (int i=0;i<3;i++){ float t = ph+float(i)*2.0944, cx = a*sin(t), q = b*b-(v-cx)*(v-cx); if (q<0.) continue; float z = a*cos(t)+sqrt(q); if (z>h){ h=z; bx=(v-cx)/b; ba=t; } }
+  if (h < -8.) return false;
+  float nz = sqrt(max(0.,1.-bx*bx)); n = bx*S+nz*V; ang = asin(clamp(bx,-1.,1.))+ba*1.0; edge = nz;
+  vec3 tp = T + a*YR*TW*(cos(ba)*S - sin(ba)*V); n = normalize(n - tp*dot(n,tp)/dot(tp,tp));
+  return true;
+}`;
+const FS_SHADOW = COMMON + PLY + `
+uniform mat4 uVP; uniform int uKind;
+in vec3 vP, vS, vT, vN, vM, vCol; in vec4 vA; in float vR; flat in float vId;
+void main(){
+  vec3 T = normalize(vT), S = normalize(vS), V = cross(S,T), n; float h, a, e;
+  if (uKind==3) h = sqrt(max(0.,1.-vA.x*vA.x)); else if (!yarn(vA.x, vA.y, S, T, V, vM, h, n, a, e)) discard;
+  vec4 c = uVP*vec4(vP+V*h*vR,1.); gl_FragDepth = c.z/c.w*.5+.5;
+}`;
+const LIGHT = `
+uniform sampler2DShadow uSh; uniform mat4 uLVP; uniform vec3 uL, uL2; uniform float uFlick, uJit, uSide;
+float shadow(vec3 p, vec3 n){
+  vec4 c = uLVP*vec4(p+n*.05,1.); vec3 q = c.xyz*.5+.5; if (any(lessThan(q.xy,vec2(0)))||any(greaterThan(q.xy,vec2(1)))) return 1.;
+  float s = 0.; for (int i=0;i<6;i++){ float a = 2.4*float(i)+uJit, r = sqrt((float(i)+.5)/6.)*.0011; s += texture(uSh, vec3(q.xy+r*vec2(cos(a),sin(a)), q.z-.0006)); } return s/6.;
+}
+const vec3 FIRE = vec3(3.5,1.95,.88), SNOW = vec3(.34,.47,.72);
+`;
+const FS_YARN = COMMON + PLY + LIGHT + `
+uniform mat4 uVP; uniform int uKind; uniform vec3 uEye;
+in vec3 vP, vS, vT, vN, vM, vCol; in vec4 vA; in float vR; flat in float vId; out vec4 o;
+void main(){
+  vec3 T = normalize(vT), S = normalize(vS), V = cross(S,T), N = normalize(vN), n; float h, ang, e;
+  float px = max(fwidth(vA.x)*vR, 1e-5);
+  if (uKind==3) { h = sqrt(max(0.,1.-vA.x*vA.x)); n = vA.x*S+h*V; }
+  else if (!yarn(vA.x, vA.y, S, T, V, vM, h, n, ang, e)) discard;
+  vec3 p = vP+V*h*vR; vec4 c = uVP*vec4(p,1.); gl_FragDepth = c.z/c.w*.5+.5;
+  vec3 E = normalize(uEye-p); float sh = shadow(p, N*uSide);
+  float up = .5+.5*n.y;
+  if (uKind==3) {                                        // birch, polished by use
+    float g = vn(vec2(p.x*.7, atan(dot(n,N),n.y)*9.))*.6+vn(vec2(p.x*2.1, atan(dot(n,N),n.y)*31.))*.4;
+    vec3 alb = mix(vec3(.50,.27,.11), vec3(.72,.47,.23), g);
+    vec3 H = normalize(uL+E), H2 = normalize(uL2+E);
+    float f = .04+.96*pow(1.-max(dot(n,E),0.),5.);
+    vec3 col = alb*(FIRE*uFlick*max(dot(n,uL),0.)*sh + SNOW*(max(dot(n,uL2),0.)*1.1+.35*up) + vec3(.10,.07,.05));
+    col += FIRE*uFlick*sh*pow(max(dot(n,H),0.),90.)*1.3 + SNOW*pow(max(dot(n,H2),0.),60.)*.9 + f*vec3(.16,.13,.12);
+    o = vec4(col,1.); return;
+  }
+  float hz = (vA.z + vR*(dot(n,N)*.8))*uSide, ao = mix(.2,1.,smoothstep(-.32,.42,hz));
+  ao = mix(ao, .85, vA.w*.7) * mix(.42,1.,smoothstep(.0,.75,e));
+  // fibres: streaks that run along the ply, fading out before they are finer than a pixel
+  float fade = smoothstep(.030,.008,px);
+  vec2 fu = vec2(vA.y*2.2, ang*8.+vA.y*1.6); float fb = vn(fu+vId)*.6+vn(fu*vec2(1.7,2.6)+9.)*.4;
+  float fl = vn(vec2(vA.y*.8+vId*3.3, floor(ang/2.0944)*7.));                       // heathering
+  float g1 = vn(fu+vId+vec2(0,.35))-vn(fu+vId-vec2(0,.35));
+  n = normalize(n + S*g1*.55*fade);
+  vec3 alb = vCol*(1.+(fb-.5)*.75*fade)*(.88+.24*fl); alb = mix(alb, vec3(dot(alb,vec3(.33)))*1.1+.006, .07*fl);
+  float d = dot(n,uL), wr = max(0.,(d+.28)/1.28), d2 = max(0.,(dot(n,uL2)+.35)/1.35);
+  vec3 tint = pow(max(alb,vec3(1e-3)), vec3(.0+1.-.28*(1.-ao)));                    // light bounced between fibres takes their colour
+  float rim = pow(1.-max(dot(n,E),0.),3.);
+  float tl = dot(normalize(T+n*.15),uL), sheen = pow(max(0.,1.-tl*tl),12.)*max(d,0.);
+  vec3 col = tint*(FIRE*uFlick*wr*wr*mix(.06,1.,sh)*mix(.6,1.,ao) + SNOW*ao*(d2*.95+.4*up) + vec3(.15,.095,.07)*ao);
+  col += (alb*.5+.05)*(rim*(FIRE*.10*uFlick*sh+SNOW*.35)*ao + FIRE*uFlick*sheen*sh*.055*(.5+fb*fade));
+  o = vec4(col,1.);
+}`;
+const VS_HAIR = COMMON + CLOTH + LIGHT + `
+uniform int uHps; uniform float uPx, uFront; out vec4 vC; out float vE;
+void main(){
+  int id = gl_InstanceID, st = id/uHps, seg = gl_VertexID/2; float sd = (gl_VertexID&1)==0 ? -1. : 1., t = float(seg)/5.;
+  float c = float(uGrid.x+st%uGrid.z), r = float(uGrid.y+st/uGrid.z), w, f; gl_Position = vec4(2,2,2,1); vC = vec4(0); vE = sd;
+  if (exists(c,r,w,f)<.5 || f<.95) return;
+  float sdv = mod(c,97.)*17.13+mod(r,89.)*5.71+float(id%uHps)*3.137, a = h11(sdv), b = h11(sdv+1.7), d = h11(sdv+3.9), g = h11(sdv+6.1);
+  vec3 q = stitch(c,r,a,w,f,undone(c,r)), p, n; world(q,p,n);
+  vec3 o = normalize(vec3(b-.5, d-.5, uSide*(g*.75+.12)) ), k = normalize(vec3(h11(sdv+8.)-.5, h11(sdv+9.)-.62, h11(sdv+10.)-.5));
+  float L = mix(.12,.42,b*b)*(g>.95?1.7:1.); vec3 x = normalize(vec3(1,0,-n.x/max(n.z,.2))), y = cross(n,x);
+  vec3 O = o.x*x+o.y*y+o.z*n, root = p+O*YR*.75;
+  vec3 at = root + O*L*t + (k+vec3(0,-.25,0))*L*t*t*.75, T = normalize(O + (k+vec3(0,-.25,0))*t*1.5);
+  vec3 V = normalize(uEye-at), S = cross(T,V); S /= max(length(S),.05);
+  float wd = .0065*(1.-.5*t), pxw = uPx*length(uEye-at), W = max(wd, pxw*.75);
+  float sh = shadow(p+n*uSide*(YR+.1), n*uSide), li = .35+.65*sqrt(max(0.,1.-pow(dot(T,uL),2.)));
+  vec3 alb = woolOf(patAt(c,r), r); alb = alb*.85+.03;
+  vec3 back = FIRE*pow(max(0.,dot(-V,uL)),3.)*.8;
+  vC = vec4(alb*(FIRE*uFlick*li*sh*.62*max(.25,dot(n*uSide,uL)+.35) + back + SNOW*.75+.06), min(1.,wd/W)*(1.-t*.6)*.62*smoothstep(-.25,.1,q.z*uSide));
+  gl_Position = uVP*vec4(at+S*sd*W,1.);
+}`;
+const FS_HAIR = COMMON + `in vec4 vC; in float vE; out vec4 o; void main(){ float a = vC.a*(1.-vE*vE*.6); o = vec4(vC.rgb*a, a); }`;
+const VS_FULL = `#version 300 es
+out vec2 uv; void main(){ vec2 p = vec2((gl_VertexID<<1)&2, gl_VertexID&2); uv = p; gl_Position = vec4(p*2.-1.,0.,1.); }`;
+// the room, out of focus: a tree, a window with snow light in it, the glow of the fire
+const FS_ROOM = COMMON + `
+in vec2 uv; out vec4 o; uniform vec3 uF, uRt, uU; uniform vec2 uT; uniform float uTime, uFlick;
+void main(){
+  vec2 q = uv*2.-1.; vec3 d = normalize(uF+uRt*q.x*uT.x+uU*q.y*uT.y);
+  vec2 a = vec2(atan(d.x,-d.z), asin(d.y));
+  vec3 col = vec3(.020,.013,.010) + vec3(.16,.066,.022)*uFlick*exp(-pow((a.x+.75)/.5,2.)-pow((a.y+.35)/.45,2.));
+  vec2 w = (a-vec2(.47,.06))/vec2(.17,.3); float wi = smoothstep(1.12,.8,abs(w.x))*smoothstep(1.1,.85,abs(w.y));
+  wi *= 1.-.75*smoothstep(.12,.03,abs(w.x))-.6*smoothstep(.09,.02,abs(w.y-.1)); col += vec3(.055,.085,.15)*max(wi,0.);
+  float cone = smoothstep(.05,-.05, abs(a.x+.13)-(.30-(a.y+.25)*.52)); col = mix(col, vec3(.007,.013,.008), cone*.8);
+  for (int k=0;k<3;k++){
+    float sc = k==0 ? 15. : k==1 ? 21. : 29.; vec2 g = a*sc+float(k)*7.3, i = floor(g);
+    for (int y=-1;y<=1;y++) for (int x=-1;x<=1;x++){
+      vec2 c = i+vec2(x,y); float h = h21(c+float(k)*31.7+50.), h2 = h21(c*1.7+11.3+50.); if (h < .52) continue;
+      vec2 pos = (c+.5+.7*(vec2(h2,fract(h2*17.3))-.5)-float(k)*7.3)/sc;
+      if (abs(pos.x+.13) > .28-(pos.y+.25)*.52 || pos.y > .29) continue;
+      float r = .0165+.004*h2, e = length(a-pos)/r, m = smoothstep(1.,.88,e)*(.62+.38*smoothstep(.55,1.,e));
+      float tw = .72+.28*sin(uTime*(.3+h2*.7)+h*50.); vec3 cl = h2<.62 ? vec3(1.,.60,.24) : h2<.8 ? vec3(1.,.16,.08) : h2<.92 ? vec3(.95,.75,.45) : vec3(.18,.62,.30);
+      col += cl*m*tw*(.30+.35*h);
+    }
+  }
+  o = vec4(col,1.);
+}`;
+const FS_ACC = COMMON + `in vec2 uv; out vec4 o; uniform sampler2D uCur, uPrev; uniform float uA;
+void main(){ vec3 c = min(texture(uCur,uv).rgb,vec3(12.)); o = vec4(uA>=1. ? c : mix(texture(uPrev,uv).rgb,c,uA),1.); }`;
+const FS_OUT = COMMON + `in vec2 uv; out vec4 o; uniform sampler2D uTex; uniform float uEV, uN; uniform vec2 uRes;
+void main(){
+  vec3 c = texture(uTex,uv).rgb; vec2 q = uv-.5; c *= uEV*(1.-.95*dot(q,q)); 
+  c *= mat3(.92,.05,.03,.05,.90,.05,.02,.07,.91); c = c*(c*2.51+.03)/(c*(c*2.43+.59)+.14); c = pow(clamp(c,0.,1.),vec3(1./2.2));
+  c += (h21(gl_FragCoord.xy+uN*13.)-.5)*.014; o = vec4(c,1.); }`;
+function prog(v, f) {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) {
+    const o = gl.createShader(t); gl.shaderSource(o, s); gl.compileShader(o);
+    if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) { const m = gl.getShaderInfoLog(o); fail(m); throw new Error(m); }
+    gl.attachShader(p, o);
+  }
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { const m = gl.getProgramInfoLog(p); fail(m); throw new Error(m); }
+  const U = {}; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const a = gl.getActiveUniform(p, i).name.replace('[0]', ''); U[a] = gl.getUniformLocation(p, a); }
+  return { p, U };
+}
+let P;
+try { P = { yarn:prog(VS_YARN, FS_YARN), shadow:prog(VS_YARN, FS_SHADOW), hair:prog(VS_HAIR, FS_HAIR), room:prog(VS_FULL, FS_ROOM), acc:prog(VS_FULL, FS_ACC), out:prog(VS_FULL, FS_OUT) }; }
+catch (e) { fail('Shader error: ' + e.message); return; }
+gl.bindVertexArray(gl.createVertexArray());
+
+// ---------------- textures and targets ----------------
+function tex(ifmt, w, h, fmt, type, data, filt = gl.NEAREST) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  gl.texImage2D(gl.TEXTURE_2D, 0, ifmt, w, h, 0, fmt, type, data);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, filt); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, filt);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t;
+}
+const ld = new Float32Array(NN * 8); for (let i = 0; i < NN; i++) for (let k = 0; k < 3; k++) { ld[4*i+k] = LOOP.X[3*i+k]; ld[4*(NN+i)+k] = LOOP.M[3*i+k]; }
+const tLoop = tex(gl.RGBA32F, NN, 2, gl.RGBA, gl.FLOAT, ld);
+const tPat = tex(gl.R8UI, NCOL, NROW, gl.RED_INTEGER, gl.UNSIGNED_BYTE, null), tRow = tex(gl.RGBA32F, 2, NROW, gl.RGBA, gl.FLOAT, null);
+const SHN = 2048, tSh = tex(gl.DEPTH_COMPONENT24, SHN, SHN, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, null, gl.LINEAR);
+gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE);
+const fSh = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fSh); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, tSh, 0); gl.drawBuffers([gl.NONE]);
+let upTo = 0;                                          // rows already sent to the card
+function sendRows(to, force) {
+  if (force) upTo = Math.max(0, to - NROW + 8);
+  const cols = WOOLS[wool].c.map(hex);
+  gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1);
+  for (; upTo <= to; upTo++) {
+    const R = rowAt(upTo), y = upTo % NROW;
+    gl.bindTexture(gl.TEXTURE_2D, tPat); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, NCOL, 1, gl.RED_INTEGER, gl.UNSIGNED_BYTE, R.q);
+    gl.bindTexture(gl.TEXTURE_2D, tRow); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, y, 2, 1, gl.RGBA, gl.FLOAT, new Float32Array([...cols[R.A], R.any, ...cols[R.B], R.any]));
+  }
+}
+let W = 0, H = 0, qual = 1, rt = null, acc = [], ai = 0, valid = false;
+const mkRT = depth => {
+  const t = tex(gl.RGBA16F, W, H, gl.RGBA, gl.HALF_FLOAT, null, gl.LINEAR), f = gl.createFramebuffer(); let d = null;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0);
+  if (depth) { d = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, d); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, W, H); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, d); }
+  return { t, f, d };
+};
+function resize() {
+  const s = Math.min(devicePixelRatio || 1, 1.5) * qual, w = Math.max(2, Math.round(innerWidth * s)), h = Math.max(2, Math.round(innerHeight * s));
+  if (w === W && h === H) return; W = cv.width = w; H = cv.height = h;
+  for (const r of [rt, ...acc]) if (r) { gl.deleteTexture(r.t); gl.deleteFramebuffer(r.f); if (r.d) gl.deleteRenderbuffer(r.d); }
+  rt = mkRT(true); acc = [mkRT(), mkRT()]; valid = false;
+}
+
+// ---------------- state ----------------
+const XR = 70, PERROW = 2 * XR;                        // the front of the body; the back is worked out of sight
+const PACE = [{ v:1.5, n:'a quick knitter\'s real pace' }, { v:7, n:'five times a quick knitter\'s pace' }, { v:60, n:'an evening in a minute or two' }];
+let prog_ = 101 * PERROW + 62, pace = 1, evI = 1, paused = false, hideText = false, unravel = false, back = 0, backT = 0;
+let yaw = -0.22, pit = 0.26, yawT = yaw, pitT = pit, cols = 54, colsT = 54, look = 0, lookT = 0, camRow = 101.5, simT = 0, fn = 0, ladders = [];
+const EV = [0.55, 0.8, 1.15];
+const live = () => { const r = Math.floor(prog_ / PERROW), i = prog_ - r * PERROW; return { row:r, col:XR - 1 - Math.floor(i), f:i % 1 }; };
+const FOV = 26 * Math.PI / 180;
+const norm = a => { const l = Math.hypot(...a); return a.map(v => v / l); }, cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]], dot = (a, b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+function mul(a, b) { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) for (let k = 0; k < 4; k++) o[c*4+r] += a[k*4+r] * b[c*4+k]; return o; }
+function view(eye, f, r, u) { return [r[0],u[0],-f[0],0, r[1],u[1],-f[1],0, r[2],u[2],-f[2],0, -dot(r,eye),-dot(u,eye),dot(f,eye),1]; }
+function camera() {
+  const asp = W / H, wide = asp > 1 ? cols : cols * Math.max(asp, 0.5) * 1.15, tx = Math.tan(FOV / 2) * asp, dist = wide / 2 / tx, vis = wide / asp;
+  const y = yaw + back * Math.PI, tgt = [0, camRow * CR - vis * 0.29 - look, -0.4];
+  const f = [-Math.sin(y) * Math.cos(pit), -Math.sin(pit), -Math.cos(y) * Math.cos(pit)], eye = tgt.map((v, i) => v - f[i] * dist);
+  const r = norm(cross(f, [0, 1, 0])), u = cross(r, f);
+  return { eye, f, r, u, tx, ty:Math.tan(FOV / 2), dist, wide, vis, tgt };
+}
+function foldZ(x, y) {                                  // the same cloth as in the shader, for finding what was clicked
+  const L = live(), d = Math.max(0, L.row * CR + 1 - y), g = 1 - Math.exp(-d * 0.045), t = simT;
+  return g * (1.5 * Math.sin(x*.135+.5+.012*d+.05*Math.sin(t*.21)) + .8*Math.sin(x*.29-d*.021+2.1+.06*Math.sin(t*.17+1)) + .45*Math.sin(x*.08-d*.11+1)) - x*x*.0035 - d*d*.0006;
+}
+function pickAt(px, py) {
+  const c = camera(), a = (px / innerWidth * 2 - 1) * c.tx, b = (1 - py / innerHeight * 2) * c.ty, d = norm(c.f.map((v, i) => v + c.r[i] * a + c.u[i] * b));
+  if (Math.abs(d[2]) < 0.02) return null; let z = 0, p;
+  for (let i = 0; i < 24; i++) { const t = (z - c.eye[2]) / d[2]; p = c.eye.map((v, k) => v + d[k] * t); z += (foldZ(p[0], p[1]) + 0.2 * (back > 0.5 ? -1 : 1) - z) * 0.6; }
+  return { col:Math.floor(p[0]), row:Math.round(p[1] / CR) };
+}
+const topRowOf = c => { const L = live(); return L.col < c ? L.row : L.row - 1; };
+function drop(c, r) {
+  const top = topRowOf(c); if (c < -XR || c >= XR || r > top + 1 || ladders.some(l => l.c === c) || ladders.length >= 6) return false;
+  ladders.push({ c, to:Math.max(1, Math.min(r, top)), F:top + 1, st:0, t:0 }); return true;
+}
+
+// ---------------- HUD ----------------
+const $ = id => document.getElementById(id);
+function hud() {
+  const L = live(), R = rowAt(L.row), w = WOOLS[wool], lf = longestFloat(R);
+  const doing = ladders.length ? (ladders.some(l => l.st < 2) ? 'a dropped stitch, running' : 'picking the stitch back up, loop by loop') : unravel ? 'unravelling: one pull and it is yarn again' : paused ? 'held' : PACE[pace].n;
+  $('cap').textContent = `a jumper by the fire, Christmas Day · ${w.n} · ${doing}`;
+  $('l1').textContent = `row ${L.row}: ${R.name}${R.any ? `, two colours, longest float ${lf} stitches` : ', one colour'} · ${(LOOP.L * 4).toFixed(0)} mm of wool to the stitch, ${Math.round(PERROW * LOOP.L * 0.004 * L.row)} m so far`;
+  $('l2').textContent = back > 0.5 ? 'the back: the heads and feet of the same loops, and the resting colour carried across behind them'
+    : 'no knots anywhere: each loop is held only by the one above it, and the last row by the needles';
+}
+const show = () => { for (const id of ['hud', 'hint']) $(id).style.display = hideText ? 'none' : 'block'; };
+
+// ---------------- input ----------------
+let dn = null;
+cv.addEventListener('pointerdown', e => { dn = { x:e.clientX, y:e.clientY, yaw:yawT, pit:pitT, m:false }; try { cv.setPointerCapture(e.pointerId); } catch (_) {} });
+cv.addEventListener('pointermove', e => {
+  if (!dn) return; const dx = e.clientX - dn.x, dy = e.clientY - dn.y; if (Math.hypot(dx, dy) > 5) dn.m = true;
+  if (dn.m) { yawT = Math.max(-1.15, Math.min(1.15, dn.yaw - dx * 0.004)); pitT = Math.max(-0.75, Math.min(1.0, dn.pit + dy * 0.004)); }
+});
+cv.addEventListener('pointerup', e => { if (dn && !dn.m) { const p = pickAt(e.clientX, e.clientY); if (p) drop(p.col, p.row); hud(); } dn = null; });
+cv.addEventListener('pointercancel', () => { dn = null; });
+cv.addEventListener('wheel', e => { colsT = Math.max(7, Math.min(84, colsT * (e.deltaY > 0 ? 1.12 : 1 / 1.12))); e.preventDefault(); }, { passive:false });
+// keep the cloth's size; knit it again in other wool or from another pattern book
+function rewool(i) { wool = i; ROWS.length = 0; bigBag = []; band = 0; seed = book; seed0 = book === 20261225; const L = live().row; rowAt(L + 2); sendRows(L + 2, true); valid = false; }
+let book = 20261225;
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '4') rewool(+k - 1);
+  else if (k === 'n') { book = (Math.random() * 1e9) | 0; rewool(wool); }
+  else if (k === 'b') backT = 1 - backT;
+  else if (k === 'r') unravel = true;
+  else if (k === 't') pace = (pace + 1) % PACE.length;
+  else if (k === 'e') evI = (evI + 1) % EV.length;
+  else if (k === 'h') { hideText = !hideText; show(); }
+  else if (k === 'arrowdown') { lookT = Math.min(live().row * CR - 12, lookT + colsT * 0.12); e.preventDefault(); }
+  else if (k === 'arrowup') { lookT = Math.max(0, lookT - colsT * 0.12); e.preventDefault(); }
+  else if (k === ' ') { paused = !paused; e.preventDefault(); }
+  else return; hud();
+});
+addEventListener('keyup', e => { if (e.key.toLowerCase() === 'r') { unravel = false; hud(); } });
+addEventListener('blur', () => { unravel = false; });
+
+// ---------------- advancing ----------------
+function step(dt) {
+  if (!paused || unravel) {
+    if (unravel) { ladders = []; prog_ = Math.max(24 * PERROW, prog_ - dt * PERROW * 5); }
+    else if (!ladders.length) {
+      const L = live(), hid = L.col > colsT * 0.62 || L.col < -colsT * 0.62;     // hurry where nobody can see
+      prog_ += dt * PACE[pace].v * (hid ? 5 : 1) * (pace === 2 || hid ? 1 : 1 + 0.45 * Math.sin(2 * Math.PI * L.f - 1.3));
+    }
+  }
+  for (const l of ladders) {
+    l.t += dt; const top = topRowOf(l.c) + 1, n = Math.max(1, top - l.to);
+    if (l.st === 0) { l.F -= dt * Math.min(5 + l.t * 14, 45); if (l.F <= l.to) { l.F = l.to; l.st = 1; l.t = 0; } }
+    else if (l.st === 1) { if (l.t > 2.2) { l.st = 2; l.t = 0; } }
+    else { l.F += dt * Math.max(3.5, n / 6) * (0.55 + 0.9 * Math.pow(Math.sin(Math.PI * (l.F % 1)), 2) + 0.1); if (l.F >= top) l.st = 3; }
+  }
+  ladders = ladders.filter(l => l.st < 3);
+  if (ladders.length === 0 && live().row + 2 >= upTo) sendRows(live().row + 2);
+}
+
+// ---------------- drawing ----------------
+const bind = (u, t, loc) => { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, t); if (loc) gl.uniform1i(loc, u); };
+function setCloth(U, L, grid) {
+  gl.uniform4f(U.uLive, L.col, L.row, L.f, simT % 6283); gl.uniform4i(U.uGrid, ...grid, 0);
+  bind(0, tLoop, U.uLoop); bind(1, tRow, U.uRowCol); bind(2, tPat, U.uPat);
+  const a = new Float32Array(18); ladders.forEach((l, i) => a.set([l.c, l.F, 1], i * 3)); gl.uniform3fv(U.uLad, a);
+}
+function draw() {
+  const c = camera(), L = live(), side = back > 0.5 ? -1 : 1, asp = W / H;
+  // which stitches can be seen
+  const slack = 1.25 + Math.abs(yaw) * 1.2 + Math.abs(pit) * 0.7, hw = Math.min(XR, Math.ceil(c.wide / 2 * slack) + 3);
+  const top = Math.min(L.row, Math.ceil((c.tgt[1] + c.vis * 0.75 * slack) / CR) + 2), bot = Math.max(0, L.row - NROW + 12, Math.floor((c.tgt[1] - c.vis * 0.62 * slack) / CR) - 3);
+  const nc = 2 * hw, nr = Math.max(1, top - bot + 1), grid = [-hw, bot, nc], pxSt = W / c.wide;
+  const seg = pxSt > 60 ? 48 : pxSt > 26 ? 32 : 24;
+  const jx = ((fn * 0.754877) % 1) - 0.5, jy = ((fn * 0.569840) % 1) - 0.5, near = Math.max(0.5, c.dist * 0.25), far = c.dist * 3 + 40;
+  const pr = [1/c.tx,0,0,0, 0,1/c.ty,0,0, jx*2/W,jy*2/H,-(far+near)/(far-near),-1, 0,0,-2*far*near/(far-near),0], VP = mul(pr, view(c.eye, c.f, c.r, c.u));
+  const mir = back > 0.5 ? -1 : 1;
+  const Ld = norm([-0.80 * mir, 0.30, 0.56 * mir]), L2 = norm([0.62 * mir, 0.62, 0.55 * mir]);
+  const lf = Ld.map(v => -v), lr = norm(cross(lf, [0, 1, 0])), lu = cross(lr, lf), ext = Math.max(c.wide, c.vis) * 0.62 * slack + 3, mid = c.tgt, leye = mid.map((v, i) => v + Ld[i] * 120);
+  const LVP = mul([1/ext,0,0,0, 0,1/ext,0,0, 0,0,-2/240,0, 0,0,-1,1], view(leye, lf, lr, lu));
+  // the two yarns, coming in from the right hand
+  const xw = L.col + 0.5 - L.f, yb = L.row * CR, sway = Math.sin(L.f * 2 * Math.PI), feed = new Float32Array(32);
+  for (let k = 0; k < 2; k++) feed.set([xw + 0.5, yb - 0.45, -0.35, 0, xw + 2.2, yb - 0.9 + k * 0.3, -1.6 - k * 0.3, 0, xw + 5 + k, yb + 4.5 + sway * 0.4 + k, -3.6, 0, xw + 13 + k * 5, yb + 21, -5.5 - k * 2, 0], k * 16);
+  const flick = 1 + 0.035 * Math.sin(simT * 7.1) * Math.sin(simT * 3.3 + 1) + 0.03 * Math.sin(simT * 1.7);
+  const yarns = (U, shadow) => {
+    gl.uniform4fv(U.uFeed, feed);
+    const go = (kind, seg, n) => { gl.uniform1i(U.uKind, kind); gl.uniform1i(U.uSeg, seg); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, (seg + 1) * 2, n); };
+    go(0, shadow ? Math.min(seg, 24) : seg, nc * nr); go(1, 8, nc * nr); go(2, 8, 48); go(3, 8, 80);
+  };
+  // 1 shadow
+  gl.activeTexture(gl.TEXTURE3); gl.bindTexture(gl.TEXTURE_2D, null);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, fSh); gl.viewport(0, 0, SHN, SHN); gl.enable(gl.DEPTH_TEST); gl.depthMask(true); gl.clear(gl.DEPTH_BUFFER_BIT); gl.disable(gl.BLEND);
+  gl.useProgram(P.shadow.p); let U = P.shadow.U; setCloth(U, L, grid); gl.uniformMatrix4fv(U.uVP, false, LVP); gl.uniform4f(U.uPar, ...Ld, 1); yarns(U, true);
+  // 2 room
+  gl.bindFramebuffer(gl.FRAMEBUFFER, rt.f); gl.viewport(0, 0, W, H); gl.clear(gl.DEPTH_BUFFER_BIT); gl.disable(gl.DEPTH_TEST);
+  gl.useProgram(P.room.p); U = P.room.U; const rot = v => [v[0] * mir, v[1], v[2] * mir];
+  gl.uniform3fv(U.uF, rot(c.f)); gl.uniform3fv(U.uRt, rot(c.r)); gl.uniform3fv(U.uU, rot(c.u)); gl.uniform2f(U.uT, c.tx, c.ty); gl.uniform1f(U.uTime, simT); gl.uniform1f(U.uFlick, flick);
+  gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.DEPTH_TEST);
+  // 3 yarn
+  const lit = U => { bind(3, tSh, U.uSh); gl.uniformMatrix4fv(U.uLVP, false, LVP); gl.uniform3fv(U.uL, Ld); gl.uniform3fv(U.uL2, L2); gl.uniform1f(U.uFlick, flick); gl.uniform1f(U.uJit, (fn * 2.399) % 6.283); gl.uniform1f(U.uSide, side); gl.uniform3fv(U.uEye, c.eye); gl.uniformMatrix4fv(U.uVP, false, VP); };
+  gl.useProgram(P.yarn.p); U = P.yarn.U; setCloth(U, L, grid); lit(U); gl.uniform4f(U.uPar, 0, 0, 0, 0); yarns(U, false);
+  // 4 the fuzz
+  const hps = Math.round((pxSt > 60 ? 48 : pxSt > 26 ? 24 : 10) * (qual < 0.8 ? 0.5 : 1));
+  gl.useProgram(P.hair.p); U = P.hair.U; setCloth(U, L, grid); lit(U); gl.uniform1i(U.uHps, hps); gl.uniform1f(U.uPx, 2 * c.ty / H);
+  gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 12, nc * nr * hps); gl.depthMask(true); gl.disable(gl.BLEND); gl.disable(gl.DEPTH_TEST);
+  // 5 gather frames, develop
+  const key = [yaw, pit, cols, look, back].map(v => v.toFixed(4)).join(), moved = key !== lastKey; lastKey = key;
+  const A = !valid || moved && Math.abs(yaw - yawT) + Math.abs(pit - pitT) + Math.abs(back - backT) + Math.abs(cols / colsT - 1) + Math.abs(look - lookT) * 0.1 > 0.02 ? (valid ? 0.6 : 1) : ladders.length || unravel ? 0.3 : 0.12;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, acc[1 - ai].f); gl.useProgram(P.acc.p); bind(0, rt.t, P.acc.U.uCur); bind(1, acc[ai].t, P.acc.U.uPrev); gl.uniform1f(P.acc.U.uA, A); gl.drawArrays(gl.TRIANGLES, 0, 3); ai = 1 - ai; valid = true;
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.useProgram(P.out.p); bind(0, acc[ai].t, P.out.U.uTex); gl.uniform1f(P.out.U.uEV, EV[evI]); gl.uniform1f(P.out.U.uN, fn % 61); gl.uniform2f(P.out.U.uRes, W, H); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  fn++;
+}
+let lastKey = '', last = performance.now(), hudT = 9, slow = 0, nF = 0;
+function advance(dt) {
+  if (!paused) simT += dt; step(dt);
+  const k = 1 - Math.exp(-dt / 0.18); yaw += (yawT - yaw) * k; pit += (pitT - pit) * k; cols *= Math.pow(colsT / cols, k); look += (lookT - look) * k;
+  back += (backT - back) * (1 - Math.exp(-dt / 0.35)); if (Math.abs(back - backT) < 0.0005) back = backT;
+  const L = live(), want = L.row + (XR - L.col) / PERROW; camRow += (want - camRow) * (1 - Math.exp(-dt / 0.8));
+}
+function frame(now) {
+  requestAnimationFrame(frame); if (window.LOOPS.manual) return;
+  const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now; resize(); advance(dt); draw();
+  hudT += raw; if (hudT > 0.4) { hudT = 0; hud(); }
+  // give up some sharpness if the card cannot keep up
+  if (raw < 0.5) { slow += raw; if (++nF === 50) { if (slow / nF > 0.034 && qual > 0.5) qual *= 0.8; slow = nF = 0; } }
+}
+window.LOOPS = { manual:/[?&]manual/.test(location.search), LOOP, drop, camera, live, get ladders() { return ladders; },
+  set(o) { if ('cols' in o) cols = colsT = o.cols; if ('yaw' in o) yaw = yawT = o.yaw; if ('pit' in o) pit = pitT = o.pit; if ('back' in o) back = backT = o.back; if ('look' in o) look = lookT = o.look; if ('prog' in o) { prog_ = o.prog; sendRows(live().row + 2, true); camRow = live().row + 0.5; } if ('wool' in o) rewool(o.wool); valid = false; },
+  run(sec, n) { resize(); for (let t = 0; t < sec; t += 0.03) advance(0.03); valid = false; for (let i = 0; i < n; i++) { draw(); } hud(); gl.finish(); return gl.getError(); } };
+sendRows(live().row + 2, true); resize(); hud(); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
