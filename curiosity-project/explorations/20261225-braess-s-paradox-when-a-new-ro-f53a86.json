@@ -1,0 +1,47 @@
+{
+  "id": "20261225-braess-s-paradox-when-a-new-ro-f53a86",
+  "date": "2026-12-25T10:10:50.472488",
+  "title": "Braess's Paradox: When a New Road Makes Everyone Late",
+  "question": "How can adding capacity to a network leave every single user worse off?",
+  "summary": "In 1968 a mathematician showed that opening a free shortcut can lengthen everyone's journey. The result is a precise lesson in the gap between individual reason and collective good.",
+  "content": "\n<p>Suppose a city opens a new road. It is free, instantaneous and never congested. No old road is closed and no additional driver appears. Surely, at worst, nothing changes? In 1968 the German mathematician Dietrich Braess showed that this intuition is false. Every driver can end up with a longer trip, and no one can do better by changing route.</p>\n\n<h2>The Arithmetic of Regret</h2>\n<p>Imagine 4,000 drivers going from Start to End. There are two routes, through A or through B. Each combines a narrow road, whose travel time in minutes is the number of cars on it divided by 100, with a wide road that always takes 45 minutes. On the first route the narrow road comes first; on the second it comes last. The drivers split evenly, 2,000 each way, and everyone takes 20 + 45 = 65 minutes.</p>\n<p>Now connect A to B with an instant shortcut. A driver can take the first narrow road, hop across, and take the second narrow road. Even with all 4,000 cars on it, a narrow road takes 40 minutes, which still beats 45. So everyone uses both narrow roads, and the trip takes 40 + 40 = 80 minutes. Anyone who deviates to a wide road faces 85. The city has given its drivers a gift, and it costs each of them a quarter of an hour.</p>\n\n<h2>Where the Time Goes</h2>\n<p>Nobody in this story is foolish. Each driver counts their own delay correctly, but not the small delay they impose on thousands of others. The shortcut makes it privately attractive to pile onto the roads most sensitive to crowding. Before, the layout of the network happened to prevent that. The missing link was acting as an unintentional form of coordination.</p>\n<p>If the drivers could agree to ignore the shortcut, they would all be back at 65 minutes. But any one of them would then gain by breaking the agreement. This is a prisoner's dilemma with thousands of players, built out of asphalt.</p>\n\n<h2>Beyond Traffic</h2>\n<p>The effect needs no minds at all. In 1991 Joel Cohen and Paul Horowitz described a weight hanging from springs and strings in which cutting a linking string makes the weight rise. Related effects have been analysed in electrical and fluid networks. In these systems physical equilibrium plays the role that self-interest plays on the road: each settles into a balance that no one chose as the best.</p>\n<p>Real cities are harder to read. Seoul's removal of an elevated highway over the Cheonggyecheon stream, and a temporary closure of New York's 42nd Street in 1990, are often cited as examples because the feared gridlock did not arrive. But drivers also change their schedules, switch to transit or stay home, so such cases are suggestive rather than clean proof.</p>\n\n<h2>How Bad Can It Get?</h2>\n<p>There is a consoling limit. Tim Roughgarden and \u00c9va Tardos proved that when delay grows linearly with traffic, selfish routing costs at most one third more, on average, than the best possible coordination. With more sharply rising delays, the penalty can be much larger. Freedom has a price, and under some conditions it can be calculated.</p>\n<p>The deeper lesson concerns options. We tend to think that another choice can never hurt, because we can decline it. That holds for a person alone. Among people whose choices affect one another, a new option changes what everyone else will do, and declining it may no longer return you to where you were.</p>\n",
+  "tags": [
+    "mathematics",
+    "game-theory",
+    "networks",
+    "economics",
+    "cities"
+  ],
+  "perspectives": [
+    {
+      "title": "Mathematics",
+      "description": "The paradox is a statement about equilibria: adding an edge can never worsen the optimal flow, but it can move the selfish equilibrium further from that optimum."
+    },
+    {
+      "title": "Economics",
+      "description": "Each driver imposes an unpriced cost on others. A well-chosen toll on the shortcut could restore the better outcome without closing anything, though it raises the question of who pays."
+    },
+    {
+      "title": "Physics",
+      "description": "Springs, circuits and pipes can show the same effect without any decision-makers, which suggests the root cause is the structure of equilibrium rather than human selfishness."
+    },
+    {
+      "title": "Urban Planning",
+      "description": "Models assume fixed demand, while real roads also attract new trips. Planners must separate Braess's effect from induced demand, since both make new roads disappoint for different reasons."
+    }
+  ],
+  "connections": [
+    "The prisoner's dilemma and Nash equilibrium",
+    "The tragedy of the commons",
+    "The price of anarchy in algorithmic game theory",
+    "Induced demand in transport planning",
+    "Congestion pricing and Pigouvian taxes",
+    "Internet routing and decentralized networks"
+  ],
+  "openQuestions": [
+    "How common is the paradox in real road networks, as opposed to carefully built examples?",
+    "Will navigation apps push cities closer to selfish equilibrium, or could they coordinate drivers toward a better one?",
+    "Which social institutions work like the missing road, helping us by withholding an option?",
+    "Is it legitimate to remove a choice people want if everyone would be better off without it?"
+  ]
+}
