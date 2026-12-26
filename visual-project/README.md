@@ -24,6 +24,32 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-26** — `2026-12-26-forty-nights.html`: a
+  hundred-and-forty-third technique, and the archive's first lake ice. The
+  day after Christmas, standing on clear black ice under mountains, looking
+  down. Things rot in the mud at the bottom and give off methane, which stays
+  there until the air pressure falls; then the whole lake lets some go at
+  once. The bubbles spread flat under the ice and are there when it grows
+  down past them. So depth is date: the top bubbles are from the middle of
+  November, the lowest are last night's. The thickness follows Stefan's law
+  (it goes as the square root of the summed cold), so the nights are far
+  apart near the top and crowded near the bottom. The weather is invented,
+  but the lake keeps to it: each hole in the mud saves its gas until the
+  pressure drops far enough, and a puddle's area goes as its volume. Cracks
+  open one after another on cold snaps, and each runs until it meets an older
+  one and turns to meet it squarely. Each pixel is one ray that bends into
+  the ice and passes the forty nights in order, looking between them for
+  crack sheets it has crossed; the sunlight is dimmed night by night by the
+  bubbles above. The blue is deeper than half a metre of real ice would give,
+  the outlines of the bubbles and the frost in them are shaped by eye, and
+  the bubble field repeats every five metres, thinned unevenly to hide it.
+  Click a bubble to read its night, and every bubble of that night lights up
+  across the lake; left and right go night by night, Esc lets go. F freezes
+  the lake again from the first night, drag to look round, wheel to kneel or
+  stand, L light (late morning, after sunset, moon), N another lake, G glide,
+  E exposure, H hides text, space holds. Open the file directly in a browser
+  (WebGL2).
+
 - **2026-12-25** — `2026-12-25-loop-through-loop.html`: a
   hundred-and-forty-second technique, and the archive's first knitting.
   Christmas Day, indoors at last: a patterned jumper on the needles by the

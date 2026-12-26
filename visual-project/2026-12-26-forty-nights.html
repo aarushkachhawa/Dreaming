@@ -1,0 +1,440 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Forty Nights</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#05090d; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:crosshair; touch-action:none; }
+  #hud, #hint { position:fixed; left:16px; color:#eaf1f2; font-family:'Courier New', monospace; pointer-events:none; user-select:none;
+    background:rgba(4,12,18,.55); border-radius:4px; width:fit-content; }
+  #hud { top:14px; padding:6px 10px; font-size:12.5px; line-height:1.55; max-width:min(780px, calc(100% - 52px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #hud span { display:block; opacity:.85; }
+  #hud #l2 { color:#ffd9a0; opacity:1; }
+  #hint { bottom:14px; padding:4px 9px; font-size:11.5px; opacity:.85; max-width:calc(100% - 50px); }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#eaf1f2;
+    font-family:'Courier New', monospace; font-size:13px; padding:24px; text-align:center; }
+  @media (max-width:640px){ #hud{ font-size:10px; line-height:1.4; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Forty Nights</b><span id="cap"></span><span id="l1"></span><span id="l2"></span></div>
+<div id="hint">click a bubble to read its night &middot; &larr; &rarr; night by night &middot; drag look round &middot; wheel kneel or stand &middot; F freeze the lake again &middot; L light &middot; N another lake &middot; G glide &middot; E exposure &middot; H text &middot; space holds</div>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+// Forty nights. Clear black ice on a mountain lake, the day after Christmas.
+//
+// Things rot in the mud at the bottom and give off methane. It stays there until the air pressure falls, and
+// then the whole lake lets go of some at once. The bubbles rise, spread flat against the underside of the ice,
+// and are there when the ice grows down past them in the night. So depth is date: the top bubbles are from
+// November, the lowest are last night's, and a stack of them is a diary kept by one hole in the mud.
+//
+// The thickness follows Stefan's law, h^2 = a^2 * (sum of the degrees below freezing, day by day): thick ice is
+// a blanket, so the nights are far apart near the top and crowded near the bottom.
+//
+// The picture is one ray per pixel: it bends into the ice (n = 1.31) and passes the forty nights in order, and
+// between each and the next looks for the crack sheets it may have crossed.
+
+const $ = id => document.getElementById(id), cv = $('c');
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false, powerPreference:'high-performance' });
+const fail = m => { $('err').style.display = 'flex'; $('err').textContent = m; };
+if (!gl) { fail('This piece needs WebGL2.'); return; }
+if (!gl.getExtension('EXT_color_buffer_float')) { fail('This piece needs floating-point render targets (EXT_color_buffer_float).'); return; }
+gl.getExtension('OES_texture_float_linear');
+const aniso = gl.getExtension('EXT_texture_filter_anisotropic');
+
+const NN = 40, TB = 5, TC = 10, IOR = 1.31, STEFAN = 0.027;    // nights; tile of bubbles, of cracks (m); m per sqrt(degree day)
+const BN = Math.min(innerWidth, innerHeight) < 600 ? 512 : 1024, CN = 1024, SN = 256;
+const mod = (a, b) => ((a % b) + b) % b, TAU = Math.PI * 2;
+let seed = 1;
+const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const gauss = () => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(TAU * rnd());
+
+// ---------------- the lake's forty nights ----------------
+let temp, pres, drop, thick, depth, blobs;
+function weather() {
+  temp = []; pres = []; drop = []; thick = [0]; depth = [];
+  let a = 0, p = 1016, v = 0;
+  for (let i = 0; i < NN; i++) {
+    a = 0.72 * a + 3.2 * gauss(); temp.push(Math.min(-1.5, -8 - 5 * i / NN + a));
+    v = 0.35 * v - 0.22 * (p - 1015) + 5.5 * gauss(); p += v; pres.push(p); drop.push(-v);
+    thick.push(Math.sqrt(thick[i] ** 2 + STEFAN * STEFAN * -temp[i]));
+    depth.push(i ? thick[i] + 0.35 * (thick[i + 1] - thick[i]) : 0.6 * thick[1]);
+  }
+}
+function gas() {
+  blobs = Array.from({ length: NN }, () => []);
+  const V = [];
+  for (let k = 0; k < 400 && V.length < 64; k++) {
+    const x = rnd() * TB, z = rnd() * TB, big = Math.pow(rnd(), 2.2);
+    // holes in the mud gather, but not on top of one another
+    if (V.some(o => { const dx = mod(x - o.x + TB/2, TB) - TB/2, dz = mod(z - o.z + TB/2, TB) - TB/2; return Math.hypot(dx, dz) < 0.17 + 0.32 * Math.max(big, o.big); })) continue;
+    V.push({ x, z, big, rate: 0.10 + 1.0 * big, hold: 1 + 7 * rnd(), g: 0.6 * rnd(), wx: 0, wz: 0 });
+  }
+  for (let i = 0; i < NN; i++) for (const v of V) {
+    v.g += v.rate; v.wx = 0.8 * v.wx + 0.012 * gauss(); v.wz = 0.8 * v.wz + 0.012 * gauss();
+    if (drop[i] < v.hold) continue;
+    const out = v.g * Math.min(0.9, 0.35 + 0.05 * drop[i]); v.g -= out;
+    // a flat puddle of gas has one thickness, so its area goes as the volume
+    const R = 0.088 * Math.sqrt(out), n = 1 + Math.floor(rnd() * 3 + out * 1.2);
+    for (let j = 0; j < n; j++) {
+      const q = j ? 0.25 + 0.5 * rnd() : 1, a = rnd() * TAU, d = j ? R * (0.75 + 0.75 * rnd()) : 0;
+      blobs[i].push([v.x + v.wx + d * Math.cos(a), v.z + v.wz + d * Math.sin(a), Math.max(0.011, R * q * 1.35)]);
+    }
+    for (let j = 0; j < 3; j++) { const a = rnd() * TAU, d = R * (1.2 + 1.8 * rnd()); blobs[i].push([v.x + d * Math.cos(a), v.z + d * Math.sin(a), 0.008 + 0.012 * rnd()]); }
+  }
+  // air that was dissolved in the water and pushed out as it froze
+  for (let i = 0; i < NN; i++) for (let j = 0; j < 26; j++) blobs[i].push([rnd() * TB, rnd() * TB, 0.007 + 0.007 * rnd()]);
+}
+const TH = 0.22;
+const kern = q => q < 1 ? (1 - q) * (1 - q) : 0;                // q = (r/R)^2
+function layerField(i, F) {
+  F.fill(0); const s = BN / TB;
+  for (const [x, z, R] of blobs[i]) {
+    const cx = x * s, cz = z * s, r = Math.max(2.3, R * s), r2 = r * r;
+    for (let b = Math.floor(cz - r); b <= cz + r; b++) for (let a = Math.floor(cx - r); a <= cx + r; a++) {
+      const q = ((a + 0.5 - cx) ** 2 + (b + 0.5 - cz) ** 2) / r2; if (q < 1) F[mod(b, BN) * BN + mod(a, BN)] += (1 - q) * (1 - q);
+    }
+  }
+}
+// Cracks open one after another on cold snaps. Each runs until it meets an older one, and turns to meet it squarely.
+let cracks;
+function crackMap() {
+  const S = CN / TC, D = new Float32Array(CN * CN * 4), band = 0.24, bp = Math.ceil(band * S);
+  for (let i = 0; i < CN * CN; i++) { D[4*i] = band; D[4*i+1] = band; D[4*i+3] = 99; }
+  const at = (x, z) => 4 * (mod(Math.floor(z * S), CN) * CN + mod(Math.floor(x * S), CN));
+  const cold = temp.map((t, i) => [t - (i ? temp[i-1] : 0) + 0.25 * t, i]).sort((a, b) => a[0] - b[0]).map(v => v[1]).filter(i => i > 2);
+  cracks = [];
+  const N = 34, dates = Array.from({ length: N }, (_, k) => cold[Math.floor(rnd() * 14)]).sort((a, b) => a - b);
+  for (let k = 0; k < N; k++) {
+    let x0, z0, tries = 0; do { x0 = rnd() * TC; z0 = rnd() * TC; } while (D[at(x0, z0) + 1] < 0.23 && ++tries < 60);
+    const h0 = rnd() * TAU, arms = [], maxL = k < 5 ? 9 : 1.2 + 4 * rnd(), ds = 0.03;
+    for (const sgn of [1, -1]) {
+      let x = x0, z = z0, h = h0 + (sgn < 0 ? Math.PI : 0), w = 0; const P = [];
+      for (let l = 0; l < maxL; l += ds) {
+        w = 0.93 * w + 0.022 * gauss(); h += w * 0.55 + (rnd() < 0.015 ? 0.5 * gauss() : 0); x += ds * Math.cos(h); z += ds * Math.sin(h); P.push([x, z]);
+        const d = D[at(x, z) + 1]; if (d < 0.012) break;
+        if (d < 0.2) { const e = 0.03, gx = D[at(x + e, z) + 1] - D[at(x - e, z) + 1], gz = D[at(x, z + e) + 1] - D[at(x, z - e) + 1], t = Math.atan2(-gz, -gx); h += 0.22 * Math.sin(t - h) * (Math.cos(t - h) > 0 ? 1 : 0); }
+      }
+      arms.push(P);
+    }
+    const pts = arms[1].reverse().concat([[x0, z0]], arms[0]), deep = thick[dates[k] + 1] * (0.45 + 0.6 * rnd());
+    cracks.push({ pts, date: dates[k], deep });
+    for (let i = 0; i + 1 < pts.length; i++) {
+      const [ax, az] = pts[i], ex = pts[i+1][0] - ax, ez = pts[i+1][1] - az, l2 = ex * ex + ez * ez || 1e-9, taper = Math.min(1, 0.15 + Math.min(i, pts.length - 2 - i) * ds / 0.5);
+      const cx = Math.floor(ax * S), cz = Math.floor(az * S);
+      for (let b = cz - bp; b <= cz + bp; b++) for (let a = cx - bp; a <= cx + bp; a++) {
+        const px = (a + 0.5) / S - ax, pz = (b + 0.5) / S - az, tt = (px * ex + pz * ez) / l2, t = Math.min(1, Math.max(0, tt)), d = Math.hypot(px - t * ex, pz - t * ez), j = 4 * (mod(b, CN) * CN + mod(a, CN));
+        if (d < D[j+1]) { const end = (i === 0 && tt < -0.2) || (i === pts.length - 2 && tt > 1.2);
+          D[j+1] = d; D[j] = end ? band : (px * ez - pz * ex > 0 ? d : -d); D[j+2] = deep * taper; D[j+3] = dates[k]; }
+      }
+    }
+  }
+  return D;
+}
+// what the skates wrote this morning
+function skates() {
+  const n = 2048, c = document.createElement('canvas'); c.width = c.height = n; const g = c.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, n, n); g.lineCap = 'round';
+  const s = n / TC, line = (P, w, a) => { g.strokeStyle = `rgba(255,255,255,${a})`; g.lineWidth = w; for (let i = -1; i <= 1; i++) for (let j = -1; j <= 1; j++) { g.beginPath(); P.forEach((p, k) => g[k ? 'lineTo' : 'moveTo']((p[0] + i * TC) * s, (p[1] + j * TC) * s)); g.stroke(); } };
+  for (let q = 0; q < 5; q++) {
+    let x = rnd() * TC, z = rnd() * TC, h = rnd() * TAU, side = 1; const turn = 0.12 * gauss();
+    for (let k = 0; k < 9; k++) {                       // stroke, and stroke
+      const L = 1.5 + 0.8 * rnd(), P = [], a0 = h + side * 0.30; let px = x + side * -0.09 * Math.sin(h), pz = z + side * 0.09 * Math.cos(h), a = a0;
+      for (let t = 0; t <= 1; t += 0.05) { P.push([px, pz]); a -= side * 0.030 * (0.4 + t); px += L * 0.05 * Math.cos(a); pz += L * 0.05 * Math.sin(a); }
+      line(P, 1.5, 0.45 + 0.25 * rnd()); x += 1.25 * Math.cos(h); z += 1.25 * Math.sin(h); h += turn; side = -side;
+    }
+  }
+  const cx = rnd() * TC, cz = rnd() * TC, r = 0.95;     // someone practised a figure eight
+  for (let k = 0; k < 4; k++) for (const u of [-1, 1]) { const P = [], e = 0.03 * gauss(), o = 0.025 * gauss(); for (let t = 0; t <= 1.001; t += 0.012) P.push([cx + u * r + o - u * (r + e) * Math.cos(TAU * t), cz + (r + e) * Math.sin(TAU * t)]); line(P, 1, 0.5); }
+  for (let k = 0; k < 130; k++) { const x = rnd() * TC, z = rnd() * TC, a = rnd() * TAU, l = 0.05 + 0.5 * rnd() ** 2; line([[x, z], [x + l * Math.cos(a), z + l * Math.sin(a)]], 0.8, 0.12 + 0.2 * rnd()); }
+  return c;
+}
+
+// ---------------- shaders ----------------
+const VS = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2. - 1., 0., 1.); }`;
+const HEAD = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D; precision highp sampler2DArray;
+#define PI 3.14159265
+uniform sampler2D uNoise;
+float n2(vec2 p){ return textureLod(uNoise, p / 256., 0.).r; }
+float fb(vec2 p){ return n2(p) * .5 + n2(p * 2.03 + 17.) * .25 + n2(p * 4.1 + 5.) * .125 + n2(p * 8.3 + 9.) * .0625 + .03; }
+`;
+// sky, mountains and far shore, painted once per light into a map of directions
+const FS_ENV = HEAD + `
+uniform vec3 uL, uSun; uniform int uMode; uniform vec2 uRes; out vec4 o;
+float ridge(vec2 p){ float s = 0., a = .5, w = 1.; for (int i = 0; i < 7; i++) { float n = 1. - abs(n2(p) * 2. - 1.); n *= n; s += a * n * w; w = clamp(n * 1.6, 0., 1.); p = mat2(1.6, 1.2, -1.2, 1.6) * p + 31.7; a *= .5; } return s; }
+float H(vec2 p){ float r = length(p), a = atan(p.x, -p.y); return smoothstep(2.4, 8., r) * (ridge(p * .33 + 40.) * 2.5 - .42) * (.72 + .38 * sin(a * 2. + 1.) * sin(a + .4)); }
+vec3 sky(vec3 d){
+  float e = max(d.y, 0.), m = dot(d, uL), g = max(m, 0.);
+  if (uMode == 0) { vec3 c = mix(vec3(.80,.72,.62), vec3(.10,.24,.52), 1. - exp(-e * 4.2)); c += vec3(1.,.62,.30) * (.55 * pow(g, 6.) * exp(-e * 3.) + .9 * pow(g, 60.)); return c; }
+  if (uMode == 1) { vec3 c = mix(vec3(.95,.42,.26), vec3(.36,.24,.46), smoothstep(0., .22, e)); c = mix(c, vec3(.05,.09,.24), smoothstep(.12, .75, e)); c *= .55 + .55 * (.5 + .5 * m); return c + vec3(1.,.42,.12) * (.8 * pow(g, 9.) * exp(-e * 7.)); }
+  vec3 c = mix(vec3(.050,.075,.115), vec3(.010,.018,.045), 1. - exp(-e * 4.)); c += vec3(.10,.12,.15) * pow(g, 40.); return c; }
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes; float a = (uv.x - .5) * 2. * PI, el = uv.y * uv.y * PI * .5;
+  vec3 d = vec3(sin(a) * cos(el), sin(el), -cos(a) * cos(el)), c = sky(d);
+  float cl = smoothstep(.50, .78, fb(vec2(a * 9. + 3., el * 60. + a * 3.) + 3.)) * smoothstep(.02, .15, el) * smoothstep(.9, .3, el);
+  c = mix(c, c * .8 + uSun * (uMode == 1 ? vec3(.10,.05,.05) : vec3(.06)), cl * .7);
+  if (uMode == 2) { vec2 g = vec2(a * cos(el), el) * 130.; vec2 id = floor(g); float h = fract(sin(dot(id, vec2(12.99, 78.23))) * 43758.5); vec2 q = fract(g) - .5 - .3 * vec2(fract(h * 91.), fract(h * 57.)) + .15; c += vec3(.8,.9,1.) * step(.955, h) * exp(-dot(q, q) * 90.) * (.2 + 2.2 * pow(fract(h * 777.), 6.)); }
+  if (el < .6) {
+    float t = 2.5, te = tan(el); bool hit = false; vec2 dir = vec2(sin(a), -cos(a));
+    for (int i = 0; i < 260; i++) { float h = H(dir * t); if (te * t < h) { hit = true; break; } t += max(.012, (te * t - h) * .22); if (t > 17.) break; }
+    if (hit) {
+      float s0 = t - .05, s1 = t; for (int i = 0; i < 7; i++) { float m = .5 * (s0 + s1); if (te * m < H(dir * m)) s1 = m; else s0 = m; } t = s1;
+      vec2 p = dir * t; float e = .012 + t * .002, h = H(p); vec3 n = normalize(vec3(H(p - vec2(e, 0.)) - H(p + vec2(e, 0.)), 2. * e, H(p - vec2(0., e)) - H(p + vec2(0., e))));
+      float sh = 1.; for (int i = 1; i < 26; i++) { float q = float(i) * .07; sh = min(sh, 1. + 9. * (h + uL.y * q - H(p + uL.xz * q)) / q); } sh = clamp(sh, 0., 1.);
+      float snow = smoothstep(.30, .52, n.y + .25 * (fb(p * 23.) - .5)), tree = smoothstep(.62, .30, h + .5 * (fb(p * 14.) - .5)) * smoothstep(.3, .6, n.y);
+      vec3 alb = mix(vec3(.11,.105,.11), vec3(.88), snow); alb = mix(alb, vec3(.035,.05,.045) + .16 * smoothstep(.55, .7, fb(p * 60.)), tree * .92);
+      vec3 amb = sky(normalize(vec3(n.x * .3, .8, n.z * .3))) * .8 + sky(vec3(0., .12, -1.)) * .22, lit = alb * (uSun * max(dot(n, uL), 0.) * sh * (uMode == 1 ? 1.6 : .62) + amb);
+      c = mix(sky(normalize(vec3(d.x, .03, d.z))) * .8, lit, exp(-t * (uMode == 2 ? .05 : uMode == 1 ? .055 : .035)));
+    }
+    // spruces along the near shore
+    float u = a * 95., sp = 0.; for (int k = 0; k < 3; k++) { float uu = u * (1. + float(k) * .37) + float(k) * 7.3, id = floor(uu), f = abs(fract(uu) - .5), r = fract(sin(id * 127.1 + float(k)) * 43758.5); float hh = (.007 + .020 * r) * (.35 + 1.1 * n2(vec2(id * .07 + 3., 9.))); sp = max(sp, hh * (1. - f * 2.3 * (1. + .35 * sin(el * 4200.)))); }
+    float tr = smoothstep(-.0006, .0006, sp + .0035 - el); c = mix(c, sky(vec3(0., .5, -.8)) * .13 + vec3(.004,.007,.008), tr * .95);
+    c = mix(c, sky(vec3(d.x, .02, d.z)) * .55, .30 * exp(-el * 90.));
+  }
+  o = vec4(max(c, 0.), 1.); }`;
+// what sunlight is left at each night's depth, after the bubbles of the nights above it
+const FS_SH = HEAD + `
+uniform sampler2DArray uBub; uniform sampler2D uPrev; uniform int uI; uniform vec2 uOff; uniform float uRes; out vec4 o;
+void main(){ vec2 uv = gl_FragCoord.xy / uRes - uOff; if (uI == 0) { o = vec4(1.); return; } float s = 0.; vec2 e = vec2(.7 / uRes, 0.);
+  s = (texture(uPrev, uv).r * 2. + texture(uPrev, uv + e.xy).r + texture(uPrev, uv - e.xy).r + texture(uPrev, uv + e.yx).r + texture(uPrev, uv - e.yx).r) / 6.;
+  o = vec4(mix(1., s, .985) * (1. - .62 * textureLod(uBub, vec3(uv, float(uI - 1)), 1.5).g)); }`;
+const FS = HEAD + `
+uniform sampler2DArray uBub, uSh; uniform sampler2D uCrack, uSkate, uEnv;
+uniform vec2 uRes, uT; uniform vec3 uEye, uF, uR, uU, uL, uSun, uAmb; uniform float uDep[${NN}], uNight, uH, uSel, uGlow, uEV, uTime, uSkOn, uPx, uDisc; uniform int uMode;
+out vec4 o;
+const float N = ${IOR}, TB = ${TB.toFixed(1)}, TC = ${TC.toFixed(1)}, TH = ${TH};
+float h2(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+vec3 env(vec3 d, float lod){ float el = asin(clamp(d.y, 0., 1.)); return textureLod(uEnv, vec2(atan(d.x, -d.z) / (2. * PI) + .5, sqrt(el / (PI * .5))), lod).rgb; }
+float lean(vec2 p){ return .5 * sin(p.x * .9 + 1.3 * sin(p.y * .7)) + .35 * sin(p.y * 1.7 + p.x * .6); }
+// some parts of the lake give more than others
+float bias(vec2 p){ return .16 * (sin(p.x * .61 + 1.7 * sin(p.y * .23)) * sin(p.y * .47 + 1.1) - .15); }
+void main(){
+  vec2 ndc = gl_FragCoord.xy / uRes * 2. - 1.; vec3 d = normalize(uF + uR * ndc.x * uT.x + uU * ndc.y * uT.y), col;
+  float sd = dot(d, uL);
+  if (d.y > -.0015) { col = env(vec3(d.x, max(d.y, 0.), d.z), 0.);
+    float ang = acos(clamp(sd, -1., 1.)); if (d.y > 0. && uMode != 1) col += uSun * uDisc * (smoothstep(.0055, .0045, ang) * 30. + .10 * exp(-ang * 26.)); }
+  else {
+    float t = uEye.y / -d.y; vec3 P = uEye + d * t; vec2 p = P.xz; float fp = t * uPx, fl = fp / -d.y;       // footprint of the pixel, across and along
+    vec2 al = normalize(d.xz), gx = vec2(-al.y, al.x) * fp, gy = al * fl;
+    // the surface: nearly a mirror, with the slow swell of a lake that froze in a breeze
+    float sk = textureGrad(uSkate, p / TC, gx / TC, gy / TC).r * uSkOn, e = .02 + fl * .5;
+    float c0 = fb(p * 2.2), fade = 1. / (1. + fl * 12.);
+    vec2 g = vec2(fb((p + vec2(e, 0.)) * 2.2) - c0, fb((p + vec2(0., e)) * 2.2) - c0) / e * .009 * fade;
+    g += (vec2(n2(p * 37.), n2(p * 37. + 91.)) - .5) * .010 * fade;
+    vec3 n = normalize(vec3(-g.x, 1., -g.y));
+    float ci = max(dot(-d, n), .001), st2 = (1. - ci * ci) / (N * N), ct = sqrt(1. - st2);
+    float rs = (ci - N * ct) / (ci + N * ct), rp = (N * ci - ct) / (N * ci + ct), Fr = .5 * (rs * rs + rp * rp);
+    vec3 rf = reflect(d, n); rf.y = abs(rf.y); float rough = .035;
+    vec3 refl = vec3(0.); for (int i = 0; i < 4; i++) { vec3 q = rf; q.y = abs(q.y + (float(i) - 1.2) * rough * (.35 + .65 * -d.y)); refl += env(normalize(q), 1.6) * .25; }
+    if (uMode != 1) { vec3 hv = normalize(uL - d); vec2 s = hv.xz / hv.y + g; float s2 = .0012 + .0003 * fl; float D = exp(-dot(s, s) / s2) / (PI * s2); refl += uSun * uDisc * min(D * .0011 / max(.05, ci), 6.); }
+    // into the ice
+    vec3 r = refract(d, n, 1. / N); float iy = 1. / -r.y; vec2 rh = r.xz * iy;                         // horizontal travel per metre down
+    vec3 Li = refract(-uL, vec3(0., 1., 0.), 1. / N);
+    vec3 acc = vec3(0.); float T = 1.; vec2 pp = p; float pD = 9., pY = 0., pSk = 0.; const vec3 ab = vec3(1.75, .46, .30);
+    { vec4 k = texture(uCrack, p / TC); pD = k.r; }
+    float mipA = smoothstep(.006, .022, sqrt(fp * fl)), graz = fl / fp; vec2 dgx = gx / TB, dgy = gy / TB;
+    vec3 sunI = uSun * uDisc, bedCol;
+    for (int i = 0; i < ${NN}; i++) {
+      float y = uDep[i], fi = float(i); if (fi >= uNight || T < .02) break;
+      vec2 q = p + rh * y; vec3 wat = exp(-ab * y * (iy * .8 + 1.));
+      // crack sheets between the last night and this
+      if (abs(pD) < .2 || (i & 3) == 0) {
+        vec2 cq = q + vec2(.6, .8) * lean(q) * y * .8 + (n2(q * 6. + y * 9.) - .5) * .012; vec4 k = textureLod(uCrack, cq / TC, 0.);
+        float stp = length(q - pp) * 2.2 + .022 + fp;
+        if (k.r * pD < 0. && abs(k.r) + abs(pD) < stp && k.a < uNight) {
+          float f = abs(pD) / (abs(pD) + abs(k.r)), yc = mix(pY, y, f); vec2 pc = mix(pp, q, f);
+          float s = dot(pc, vec2(.71, -.71)) , front = k.b * (.62 + .55 * n2(pc * 3.1 + 7.));
+          if (yc < front) { float u = yc / front, feather = n2(vec2(pc.x * 34. + pc.y * 21., yc * 26.)), hack = n2(vec2((pc.x - pc.y) * 90. + yc * 60., yc * 7.));
+            float al2 = (.10 + .62 * smoothstep(.15, .95, feather * .65 + hack * .35)) * mix(1., .55, u) + .35 * smoothstep(.93, 1., u);
+            al2 *= .85; vec3 wc = exp(-ab * yc * (iy * .8 + 1.));
+            float bk = .35 + .65 * pow(max(dot(r, uL) * .5 + .5, 0.), 2.);
+            vec3 lc = (sunI * .30 * bk * (.5 + .8 * hack) + uAmb * .75) * wc * vec3(.72, .97, 1.);
+            acc += T * al2 * lc; T *= 1. - al2; } }
+        pD = k.r; }
+      // the bubbles of this night
+      float grow = clamp(uNight - fi, 0., 1.); vec2 b = textureGrad(uBub, vec3(q / TB, fi), dgx, dgy).rg; float bi = bias(q), th = mix(1.05, TH - bi * .5, grow);
+      if (b.r > .02 || b.g > .01) {
+        float w = .035 + fp * 3., cov = smoothstep(th - w, th + w, b.r); cov = mix(cov, b.g * grow * clamp(1. + bi * 3., 0., 1.), mipA);
+        if (cov > .004) {
+          float ex = 1. / ${BN.toFixed(1)}; vec2 gr = vec2(textureGrad(uBub, vec3(q / TB + vec2(ex, 0.), fi), dgx, dgy).r, textureGrad(uBub, vec3(q / TB + vec2(0., ex), fi), dgx, dgy).r) - b.r;
+          float inn = clamp((b.r - th) / (1. - th), 0., 1.), rim = exp(-inn * 9.) * (1. - mipA * .6), sl = length(gr) * 9.;
+          vec3 bn = normalize(vec3(-gr.x * 5. * (1. - inn * .6), 1., -gr.y * 5. * (1. - inn * .6)));
+          float fr = n2(q * 70. + fi * 13.) * .6 + n2(q * 190. + fi * 7.) * .4, sh = textureLod(uSh, vec3(q / TB, fi), 0.).r;
+          float a = cov * clamp(.46 + .30 * fr + .5 * rim, 0., .97);
+          float dif = max(dot(bn, -Li), 0.) * .55 + .45 * pow(max(dot(reflect(Li, bn), -r), 0.), 6.);
+          vec3 c = (sunI * dif * mix(.12, 1., sh) * .72 + uAmb * (.62 + .5 * rim)) * (.70 + .45 * fr) * (1. + .55 * rim);
+          c *= wat; float s = 1. - smoothstep(.4, .6, abs(fi - uSel)); vec3 lamp = vec3(1.5, .72, .20) * (.6 + .8 * rim + .4 * fr);
+          float lum = uMode == 0 ? 1. : uMode == 1 ? .75 : .13; c = mix(c, lamp * lum, s * uGlow * .92); a = mix(a, max(a, cov * .9), s * uGlow); c = mix(c, c * .45, (1. - s) * uGlow);
+          acc += T * a * c; T *= 1. - a; } }
+      pp = q; pY = y; }
+    // black water, and a little of the bottom
+    { vec2 q = p + rh * 2.1; float m = fb(q * 1.6), st = smoothstep(.45, .7, fb(q * 5. + 40.)); vec3 wb = uAmb * (.055 + .10 * m + .06 * st) * vec3(.09, .40, .56) + sunI * vec3(.0008, .012, .018) * (.6 + m);
+      acc += T * wb * mix(1., .75, uGlow); }
+    // faint cloud in the ice itself
+    acc += uAmb * vec3(.12, .50, .66) * .026 * iy * (.5 + n2(p * 1.3)) + 0.;
+    col = acc * (1. - Fr) + refl * Fr;
+    // written on the surface: crack mouths, skate marks, blown snow
+    vec4 k = texture(uCrack, p / TC); float cw = .0016; float cl = k.a < uNight ? clamp(cw * 2. / (fp + cw), 0., 1.) * exp(-pow(k.g / (cw + max(fp, fl * .5) * .8), 2.)) * smoothstep(.0, .1, k.b) : 0.;
+    vec3 white = sunI * max(uL.y, .12) * 1.25 + uAmb * 1.05;
+    col = mix(col, white * .9, cl * .55 / (1. + fl * 10.)); col = mix(col, white * .95, min(sk * .62, .6));
+    float wind = n2(vec2(p.x * .9 + p.y * .5, p.y * 2.2 - p.x * 1.1) * .8), dr = fb(p * .55 + 11.) * .72 + .28 * wind + .09 * (n2(p * 21.) - .5) / (1. + fl * 25.) + .09 * (n2(p * 90.) - .5) / (1. + fl * 110.);
+    float sn = smoothstep(.56, .72, dr + .07 * smoothstep(4., 40., t)) * clamp((uNight - 38.) * .5, 0., 1.);
+    float glnt = step(.9965, h2(floor(p * 420.))) * smoothstep(.0035, .0008, fl) * step(.72, h2(floor(p * 420.) + floor(uEye.xz * 25.)));
+    vec3 sc = white * (.80 + .35 * (n2(p * 48.) - .5) / (1. + fl * 50.) + .5 * (dr - fb((p + uL.xz * .06) * .55 + 11.) * .72 - .28 * wind)); col = mix(col, sc, sn * .93); col += sunI * glnt * sn * 1.6;
+    float hz = 1. - exp(-t * .0035); col = mix(col, env(normalize(vec3(d.x, .015, d.z)), 3.) * .85, hz * .8);
+  }
+  col *= uEV; float ve = dot(ndc, ndc); col *= 1. - .10 * ve;
+  col = (col * (2.51 * col + .03)) / (col * (2.43 * col + .59) + .14); col = pow(clamp(col, 0., 1.), vec3(1. / 2.2));
+  o = vec4(col + (h2(gl_FragCoord.xy + fract(uTime) * 61.) - .5) / 200., 1.); }`;
+function prog(fs) {
+  const p = gl.createProgram();
+  for (const [t, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, fs]]) { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(h)); gl.attachShader(p, h); }
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const U = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const a = gl.getActiveUniform(p, i).name; U[a.replace('[0]', '')] = gl.getUniformLocation(p, a); }
+  return { p, U };
+}
+let pEnv, pSh, pMain;
+try { pEnv = prog(FS_ENV); pSh = prog(FS_SH); pMain = prog(FS); } catch (e) { fail('Shader: ' + e.message); return; }
+gl.bindVertexArray(gl.createVertexArray());
+
+// ---------------- textures ----------------
+const A = gl.TEXTURE_2D_ARRAY, D2 = gl.TEXTURE_2D;
+function tex(tg, min, mag, wrap) { const t = gl.createTexture(); gl.bindTexture(tg, t); gl.texParameteri(tg, gl.TEXTURE_MIN_FILTER, min); gl.texParameteri(tg, gl.TEXTURE_MAG_FILTER, mag); gl.texParameteri(tg, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(tg, gl.TEXTURE_WRAP_T, wrap || gl.REPEAT); return t; }
+const LM = gl.LINEAR_MIPMAP_LINEAR, LI = gl.LINEAR;
+const bind = (u, tg, t, loc) => { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(tg, t); if (loc !== undefined) gl.uniform1i(loc, u); };
+gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.activeTexture(gl.TEXTURE7);
+seed = 77; const tNoise = tex(D2, LI, LI); { const n = 256, d = new Uint8Array(n * n); for (let i = 0; i < n * n; i++) d[i] = rnd() * 256;
+  // smooth interpolation is baked in: four texels to each random number would be soft enough only with this
+  const m = 1024, e = new Uint8Array(m * m), w = [0, 1, 2, 3].map(k => { const f = (k + 0.5) / 4; return f * f * (3 - 2 * f); });
+  for (let y = 0; y < m; y++) for (let x = 0; x < m; x++) { const a = x >> 2, b = y >> 2, a1 = (a + 1) & 255, b1 = (b + 1) & 255, u = w[x & 3], v = w[y & 3]; e[y * m + x] = (d[b*n+a] * (1-u) + d[b*n+a1] * u) * (1-v) + (d[b1*n+a] * (1-u) + d[b1*n+a1] * u) * v; }
+  gl.texImage2D(D2, 0, gl.R8, m, m, 0, gl.RED, gl.UNSIGNED_BYTE, e); }
+const tBub = tex(A, LM, LI); gl.texStorage3D(A, Math.log2(BN) + 1, gl.RG8, BN, BN, NN); if (aniso) gl.texParameterf(A, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 4);
+const tShA = tex(A, LI, LI); gl.texStorage3D(A, 1, gl.RGBA8, SN, SN, NN);
+const tShP = [0, 1].map(() => { const t = tex(D2, LI, LI); gl.texStorage2D(D2, 1, gl.RGBA8, SN, SN); return t; });
+const tCr = tex(D2, LI, LI); gl.texStorage2D(D2, 1, gl.RGBA16F, CN, CN);
+const tSk = tex(D2, LM, LI); gl.texStorage2D(D2, 12, gl.RGBA8, 2048, 2048); if (aniso) gl.texParameterf(D2, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
+const EW = 4096, EH = 1024, tEnv = tex(D2, LM, LI, gl.CLAMP_TO_EDGE); gl.texStorage2D(D2, 8, gl.RGBA16F, EW, EH);
+const fbo = gl.createFramebuffer();
+const target = (t, w, h) => { gl.bindFramebuffer(gl.FRAMEBUFFER, t ? fbo : null); if (t) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, D2, t, 0); gl.viewport(0, 0, w, h); };
+
+// ---------------- light ----------------
+const dirOf = (az, el) => { az *= Math.PI / 180; el *= Math.PI / 180; return [Math.sin(az) * Math.cos(el), Math.sin(el), -Math.cos(az) * Math.cos(el)]; };
+const LIGHTS = [
+  { n:'late morning, the sun as high as it will get', L:dirOf(-38, 13), sun:[1.9, 1.52, 1.12], amb:[.34, .50, .72], disc:1, ev:0.95 },
+  { n:'just after sunset', L:dirOf(-24, 1.6), sun:[1.1, .50, .30], amb:[.30, .27, .46], disc:.22, ev:1.35 },
+  { n:'three nights past full moon', L:dirOf(-30, 27), sun:[.20, .235, .28], amb:[.018, .032, .062], disc:1, ev:3.1 }];
+let mode = 0;
+function bakeLight() {
+  const M = LIGHTS[mode]; target(tEnv, EW, EH); gl.useProgram(pEnv.p); let U = pEnv.U; bind(0, D2, tNoise, U.uNoise); gl.uniform3fv(U.uL, M.L); gl.uniform3fv(U.uSun, M.sun); gl.uniform1i(U.uMode, mode); gl.uniform2f(U.uRes, EW, EH);
+  // in strips, so that a slow card is not asked for everything at once
+  gl.enable(gl.SCISSOR_TEST); for (let x = 0; x < EW; x += 512) { gl.scissor(x, 0, 512, EH); gl.drawArrays(gl.TRIANGLES, 0, 3); gl.flush(); } gl.disable(gl.SCISSOR_TEST);
+  bind(0, D2, tEnv); gl.generateMipmap(D2);
+  gl.useProgram(pSh.p); U = pSh.U; const c = M.L[1], sh = Math.sqrt(1 - c * c) / IOR, cy = Math.sqrt(1 - sh * sh), hl = Math.hypot(M.L[0], M.L[2]), ox = -M.L[0] / hl * sh / cy, oz = -M.L[2] / hl * sh / cy;
+  for (let i = 0; i < NN; i++) {
+    target(tShP[i & 1], SN, SN); bind(0, A, tBub, U.uBub); bind(1, D2, tShP[1 - (i & 1)], U.uPrev); const dy = i ? depth[i] - depth[i-1] : 0;
+    gl.uniform1i(U.uI, i); gl.uniform2f(U.uOff, ox * dy / TB, oz * dy / TB); gl.uniform1f(U.uRes, SN); gl.drawArrays(gl.TRIANGLES, 0, 3);
+    bind(2, A, tShA); gl.copyTexSubImage3D(A, 0, 0, 0, i, 0, 0, SN, SN);
+  }
+}
+function newLake(s) {
+  seed = s; weather(); gas();
+  const F = new Float32Array(BN * BN), B = new Uint8Array(BN * BN * 2); bind(7, A, tBub);
+  for (let i = 0; i < NN; i++) {
+    layerField(i, F); for (let k = 0; k < BN * BN; k++) { const f = F[k]; B[2*k] = Math.min(255, f * 255); B[2*k+1] = f <= 0.12 ? 0 : Math.min(255, (f - 0.12) * 1275); }
+    gl.texSubImage3D(A, 0, 0, 0, i, BN, BN, 1, gl.RG, gl.UNSIGNED_BYTE, B);
+  }
+  gl.generateMipmap(A);
+  const cr = crackMap(); bind(7, D2, tCr); gl.texSubImage2D(D2, 0, 0, 0, CN, CN, gl.RGBA, gl.FLOAT, cr);
+  bind(7, D2, tSk); gl.texSubImage2D(D2, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, skates()); gl.generateMipmap(D2);
+  bakeLight();
+}
+
+// ---------------- standing on it ----------------
+let W = 1, H = 1, qual = 1, simT = 0, paused = false, glide = true, hide = false, evI = 1, night = NN, freezing = false, sel = -1, selShow = -1, glow = 0, selX = '';
+let yaw = 0, yawT = 0, pit = -0.37, pitT = -0.37, hgt = 1.05, hgtT = 1.05, ex = 0, ez = 0, hintT = 0;
+const EVS = [0.7, 1, 1.45], FOV = 62 * Math.PI / 180;
+function resize() { const r = Math.min(devicePixelRatio || 1, 1.5) * qual, w = Math.max(2, Math.round(innerWidth * r)), h = Math.max(2, Math.round(innerHeight * r)); if (w !== W || h !== H) { W = cv.width = w; H = cv.height = h; } }
+function cam() {
+  const cy = Math.cos(yaw), sy = Math.sin(yaw), cp = Math.cos(pit), sp = Math.sin(pit), ty = Math.tan(FOV / 2);
+  return { e:[ex, hgt, ez], f:[sy * cp, sp, -cy * cp], r:[cy, 0, sy], u:[-sy * sp, cp, cy * sp], tx: ty * W / H, ty };
+}
+const iceAt = t => { const i = Math.min(NN - 1, Math.floor(t)), f = Math.min(1, t - i); return Math.sqrt(thick[i] ** 2 + (thick[i+1] ** 2 - thick[i] ** 2) * f); };
+const dateOf = i => new Date(Date.UTC(2026, 10, 16 + i)).toLocaleDateString('en-GB', { day:'numeric', month:'long', timeZone:'UTC' });
+function pick(mx, my) {
+  const c = cam(), nx = mx / innerWidth * 2 - 1, ny = 1 - my / innerHeight * 2; let d = c.f.map((v, i) => v + c.r[i] * nx * c.tx + c.u[i] * ny * c.ty); const l = Math.hypot(...d); d = d.map(v => v / l);
+  if (d[1] > -0.02) return -1; const t = hgt / -d[1], px = ex + d[0] * t, pz = ez + d[2] * t, q = 1 / IOR, cy = Math.sqrt(1 - (1 - d[1] * d[1]) * q * q);
+  let near = -1, best = 0.035;
+  for (let i = 0; i < Math.min(NN, night); i++) {
+    const x = px + d[0] * q / cy * depth[i], z = pz + d[2] * q / cy * depth[i], th = TH - 0.08 * (Math.sin(x * .61 + 1.7 * Math.sin(z * .23)) * Math.sin(z * .47 + 1.1) - .15); let f = 0;
+    for (const [bx, bz, R] of blobs[i]) { const dx = mod(x - bx + TB/2, TB) - TB/2, dz = mod(z - bz + TB/2, TB) - TB/2, r = Math.hypot(dx, dz); f += kern(r * r / (R * R)); if (R > 0.015 && r - R * 0.7 < best) { best = r - R * 0.7; near = i; } }
+    if (f > th) return i;
+  }
+  return near;
+}
+function choose(i) { sel = i; if (i >= 0) selShow = i; hud(); }
+function hud() {
+  $('hud').style.display = $('hint').style.display = hide ? 'none' : ''; if (hide) return;
+  $('cap').textContent = 'bubbles in the clear ice of a lake: the deeper, the later';
+  $('l1').textContent = freezing ? `${dateOf(Math.min(NN - 1, Math.floor(night)))}: ${(iceAt(night) * 100).toFixed(1)} cm of ice` : `26 December, ${LIGHTS[mode].n} · ${(thick[NN] * 100).toFixed(0)} cm of ice${paused ? ' · held' : ''}`;
+  if (sel < 0) { $('l2').textContent = ''; return; }
+  const dp = drop[sel], ps = dp >= 1 ? `the air pressure fell ${dp.toFixed(0)} hPa` + (dp > 5 ? ' and the mud let go' : '') : dp <= -1 ? `the air pressure rose ${(-dp).toFixed(0)} hPa and the mud kept its gas` : 'the air pressure held';
+  $('l2').textContent = `night of ${dateOf(sel)}: ${temp[sel].toFixed(0).replace('-', '−')} °C, ${ps}; ${(depth[sel] * 100).toFixed(1)} cm down`;
+}
+function freeze() { freezing = true; night = 0.02; sel = -1; paused = false; hud(); }
+let ptr = null, moved = 0;
+cv.addEventListener('pointerdown', e => { ptr = [e.clientX, e.clientY]; moved = 0; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => { if (!ptr) return; const dx = e.clientX - ptr[0], dy = e.clientY - ptr[1]; moved += Math.abs(dx) + Math.abs(dy); ptr = [e.clientX, e.clientY]; if (moved > 5) { const k = FOV / innerHeight; yawT -= dx * k; pitT = Math.max(-1.5, Math.min(0.12, pitT + dy * k)); } });
+cv.addEventListener('pointerup', e => { if (ptr && moved <= 5) choose(pick(e.clientX, e.clientY)); ptr = null; });
+cv.addEventListener('pointercancel', () => { ptr = null; });
+cv.addEventListener('wheel', e => { e.preventDefault(); hgtT = Math.max(0.22, Math.min(4, hgtT * Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * 0.002))); }, { passive:false });
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key.toLowerCase();
+  if (k === 'f') freeze();
+  else if (k === 'l') { mode = (mode + 1) % LIGHTS.length; bakeLight(); }
+  else if (k === 'n') { sel = -1; glow = 0; newLake((Math.random() * 1e9) | 0); }
+  else if (k === 'g') glide = !glide;
+  else if (k === 'e') evI = (evI + 1) % EVS.length;
+  else if (k === 'h') hide = !hide;
+  else if (k === ' ') { paused = !paused; e.preventDefault(); }
+  else if (k === 'escape') choose(-1);
+  else if (k === 'arrowright' || k === 'arrowleft') { const s = k === 'arrowright' ? 1 : -1; choose(sel < 0 ? (s > 0 ? 0 : NN - 1) : mod(sel + s, NN)); e.preventDefault(); }
+  else return; hud();
+});
+function advance(dt) {
+  if (!paused) { simT += dt;
+    if (glide && !ptr && sel < 0) { const v = 0.13 * Math.min(1.5, 0.4 + hgt * 0.6); ex += Math.sin(yaw) * v * dt; ez -= Math.cos(yaw) * v * dt; }
+    if (freezing) { night += dt * 1.25; if (night >= NN) { night = NN; freezing = false; hud(); } }
+  }
+  const k = 1 - Math.exp(-dt / 0.15); yaw += (yawT - yaw) * k; pit += (pitT - pit) * k; hgt += (hgtT - hgt) * k; glow += ((sel >= 0 ? 1 : 0) - glow) * k;
+}
+function draw() {
+  const c = cam(), M = LIGHTS[mode], U = pMain.U; target(null, W, H); gl.useProgram(pMain.p);
+  bind(0, D2, tNoise, U.uNoise); bind(1, A, tBub, U.uBub); bind(2, A, tShA, U.uSh); bind(3, D2, tCr, U.uCrack); bind(4, D2, tSk, U.uSkate); bind(5, D2, tEnv, U.uEnv);
+  gl.uniform2f(U.uRes, W, H); gl.uniform2f(U.uT, c.tx, c.ty); gl.uniform3fv(U.uEye, c.e); gl.uniform3fv(U.uF, c.f); gl.uniform3fv(U.uR, c.r); gl.uniform3fv(U.uU, c.u);
+  gl.uniform3fv(U.uL, M.L); gl.uniform3fv(U.uSun, M.sun); gl.uniform3fv(U.uAmb, M.amb); gl.uniform1f(U.uDisc, M.disc); gl.uniform1i(U.uMode, mode);
+  gl.uniform1fv(U.uDep, depth); gl.uniform1f(U.uNight, night); gl.uniform1f(U.uSel, selShow); gl.uniform1f(U.uGlow, glow);
+  gl.uniform1f(U.uEV, M.ev * EVS[evI]); gl.uniform1f(U.uTime, simT); gl.uniform1f(U.uSkOn, Math.max(0, Math.min(1, (night - 39) * 1.0))); gl.uniform1f(U.uPx, 2 * c.ty / H);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+let last = performance.now(), hudT = 0, slow = 0, nF = 0;
+function frame(now) {
+  requestAnimationFrame(frame); if (window.LAKE.manual) return;
+  const raw = (now - last) / 1000, dt = Math.min(0.05, raw); last = now; resize(); advance(dt); draw();
+  hudT += raw; if (freezing && hudT > 0.1) { hudT = 0; hud(); }
+  if (raw < 0.5) { slow += raw; if (++nF === 40) { if (slow / nF > 0.034 && qual > 0.45) qual *= 0.8; slow = nF = 0; } }
+}
+window.LAKE = { manual:/[?&]manual/.test(location.search), pick, choose, get state() { return { temp, drop, thick, depth, sel, night, n:blobs.map(b => b.length) }; },
+  set(o) { if ('yaw' in o) yaw = yawT = o.yaw; if ('pit' in o) pit = pitT = o.pit; if ('h' in o) hgt = hgtT = o.h; if ('x' in o) ex = o.x; if ('z' in o) ez = o.z; if ('night' in o) { night = o.night; freezing = night < NN; } if ('mode' in o) { mode = o.mode; bakeLight(); } if ('sel' in o) { choose(o.sel); glow = o.sel >= 0 ? 1 : 0; } },
+  shot() { resize(); draw(); hud(); gl.finish(); return gl.getError(); } };
+newLake(20261226); resize(); hud(); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
