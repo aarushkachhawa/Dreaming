@@ -1,0 +1,52 @@
+{
+  "id": "20261227-newcomb-s-problem-should-you-t-b9dcfc",
+  "date": "2026-12-27T10:10:43.578699",
+  "title": "Newcomb's Problem: Should You Take Both Boxes?",
+  "question": "If a near-perfect predictor has already guessed your choice, is it rational to choose as though your decision could still matter?",
+  "summary": "Two boxes, one uncannily good predictor, and two seemingly airtight arguments that give opposite advice. Newcomb's problem exposes a split at the heart of what we mean by a rational decision.",
+  "content": "\n<p>On the table are two boxes. The clear one holds $1,000. The opaque one holds either $1,000,000 or nothing. You may take both, or only the opaque one.</p>\n<p>The catch is that yesterday a predictor with a superb record studied you. If it predicted that you would take only the opaque box, it put the million inside. If it predicted that you would take both, it left that box empty. The prediction has been made, the boxes are sealed, and the predictor is gone. What do you do?</p>\n\n<p>The puzzle was devised by the physicist William Newcomb and made famous by the philosopher Robert Nozick in 1969. Nozick remarked that almost everyone finds the answer obvious, that people divide almost evenly over which answer it is, and that each half thinks the other half is being silly.</p>\n\n<h2>Two Airtight Arguments</h2>\n<p><strong>Take one box.</strong> Look at the track record. People who take one box nearly always leave as millionaires. People who take both nearly always leave with $1,000. If the predictor is 99 percent accurate, one-boxing has an expected value of $990,000 and two-boxing only $11,000. In fact the predictor needs to be just slightly better than a coin toss, a little over 50.05 percent, for one box to come out ahead.</p>\n<p><strong>Take both.</strong> The money is already in the opaque box or it is not. Nothing you do now can reach back and change it. If the million is there, taking both gets you $1,001,000 instead of $1,000,000. If it is not, taking both gets you $1,000 instead of nothing. Either way you are $1,000 better off. A friend who could see into the box would urge you to take both, whatever they saw.</p>\n\n<h2>What the Split Reveals</h2>\n<p>Both arguments use respectable principles, ones that agree in almost every ordinary situation. The first says to choose the act that would be the best <em>news</em>, the one that makes good outcomes most probable. This is evidential decision theory. The second says to choose the act that <em>brings about</em> the best results. This is causal decision theory.</p>\n<p>Causal theorists have a strong supporting case. Imagine that a gene causes both a love of chess and a disease, while chess itself is harmless. Giving up chess to avoid the disease would be absurd: you would be suppressing a symptom and leaving the cause untouched. Taking one box, they say, is the same mistake with a larger prize.</p>\n<p>One-boxers have a short reply: if you're so smart, why aren't you rich? Two-boxers answer that the game rewards irrationality, and that by the time they faced the boxes, the million was never on offer to people like them.</p>\n\n<h2>Choosing What Kind of Chooser to Be</h2>\n<p>There is a third way to look at it. Suppose you learn about the game a week before the prediction. Now even a causal theorist agrees that you should become a one-boxer, if you can, because your disposition will cause the million to appear. But when the moment comes, the same theory tells you to abandon the plan. Some philosophers and computer scientists conclude that what should be evaluated is not the isolated act but the policy, or the decision procedure, that generates it.</p>\n<p>This is less exotic than it sounds. Promises, threats and trust all depend on others predicting us. A person known to break promises whenever it pays will be offered fewer of them. And for a computer program, whose code can be read and run in advance, a highly reliable predictor is not a fantasy at all. Newcomb's problem may be a strange question for humans and a practical one for the machines we build.</p>\n",
+  "tags": [
+    "philosophy",
+    "decision-theory",
+    "rationality",
+    "game-theory",
+    "ai"
+  ],
+  "perspectives": [
+    {
+      "title": "Causal Decision Theory",
+      "description": "Rational action is about making a difference. Since the boxes' contents are fixed, taking both dominates, and the poor record of two-boxers shows only that this predictor rewards a certain kind of irrationality."
+    },
+    {
+      "title": "Evidential Decision Theory",
+      "description": "Your choice is powerful evidence about what is in the box, and a rational agent should not ignore evidence merely because it comes from their own behavior. Act so that you would be glad to learn you had acted that way."
+    },
+    {
+      "title": "Game Theory Perspective",
+      "description": "A prisoner's dilemma against your exact twin has much the same structure: your cooperation does not cause theirs, but it does reveal it. Commitment and reputation can be seen as ways to profit from being predictable."
+    },
+    {
+      "title": "Artificial Intelligence Perspective",
+      "description": "Software agents can be copied, simulated and inspected. Designers therefore have to ask which decision procedure they want an agent to run, knowing that others may foresee its output exactly."
+    },
+    {
+      "title": "Free Will Perspective",
+      "description": "If the predictor is reliable, in what sense is the choice still open? Compatibilists see no conflict, since being predictable is different from being coerced, but the puzzle makes the discomfort vivid."
+    }
+  ],
+  "connections": [
+    "The prisoner's dilemma and cooperation between copies",
+    "Correlation versus causation",
+    "Kavka's toxin puzzle and the rationality of intentions",
+    "Free will and foreknowledge",
+    "Precommitment, from Ulysses and the sirens to nuclear deterrence",
+    "Calvinist predestination and signs of election",
+    "Program equilibrium and agents that read each other's code"
+  ],
+  "openQuestions": [
+    "Is there a single theory of rational choice that gives the right answer in every case, or do our intuitions truly conflict?",
+    "If one-boxers reliably end up richer, is that evidence that one-boxing is rational?",
+    "Should we evaluate individual acts, or the dispositions and policies that produce them?",
+    "How should an artificial agent reason when it knows that its own code can be simulated?"
+  ]
+}
