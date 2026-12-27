@@ -1,0 +1,48 @@
+{
+  "id": "20261227-lord-kelvin-and-the-age-of-the-20073a",
+  "date": "2026-12-27T10:10:43.319087",
+  "title": "Lord Kelvin and the Age of the Earth: How to Be Rigorously Wrong",
+  "question": "How did the best physicist of his age, using sound mathematics, miss the age of the Earth by a factor of more than a hundred?",
+  "summary": "Kelvin treated the Earth as a cooling ball and calculated that it was tens of millions of years old. The popular story says radioactivity proved him wrong. The real flaw was a quieter one, and a former assistant spotted it before the answer was known.",
+  "content": "\n<p>In 1788 James Hutton took two friends by boat to Siccar Point, on the Scottish coast, where gently tilted red sandstone lies across the upended edges of a much older rock. To make that junction, sediment had to be laid down, hardened, tipped on end, worn flat and buried again. One of the friends, John Playfair, wrote that the mind seemed to grow giddy looking so far into the abyss of time. Hutton himself found \"no vestige of a beginning, no prospect of an end.\"</p>\n\n<p>It was a magnificent phrase and, to a physicist, an intolerable one. Nothing runs forever without a source of energy.</p>\n\n<h2>The Cooling Ball</h2>\n<p>In the 1860s William Thomson, later Lord Kelvin, turned the question into a calculation. Mines get hotter as they go deeper, so heat is flowing out of the Earth. Suppose the planet began molten and has been cooling by conduction ever since. A freshly solidified ball has a steep temperature gradient near its surface, and the gradient flattens as the cold works its way inward. Measure today's gradient, estimate the melting point and conductivity of rock, and the elapsed time falls out.</p>\n<p>His first answer ranged from about 20 million to 400 million years. Over the following decades he narrowed it toward the low end. Geologists, who read far longer spans in the strata, were told that their intuitions had to bow to thermodynamics. Darwin, who needed long ages for natural selection, counted Kelvin's objection among his sorest troubles.</p>\n\n<h2>The Story Everyone Tells</h2>\n<p>The usual ending is neat. Radioactivity was discovered in 1896, it was soon found to release heat, and so Kelvin's cooling Earth had a hidden furnace he could not have known about. He was wrong, but blamelessly.</p>\n<p>The trouble is that adding radioactive heat to Kelvin's model barely rescues it. His calculation depends on a relatively thin outer layer, because conduction is so slow that heat from the deep interior would not have had time to reach the surface. Radioactive heat produced far below is trapped by the same slowness.</p>\n\n<h2>Perry's Objection</h2>\n<p>The deeper error was identified in 1895 by John Perry, an engineer who had once worked as Kelvin's assistant. Perry asked what would happen if heat moved more easily inside the Earth than near its surface, for instance because the interior was partly fluid and could circulate. Then the depths would keep resupplying the outer shell, the surface gradient would stay steep for far longer, and the same measurement would be compatible with an age of billions of years.</p>\n<p>This is close to the modern picture. The solid mantle creeps and convects over geological time. Perry had not measured the Earth's age. He had shown that Kelvin's data did not determine it. Kelvin was not persuaded, and Perry's argument was largely forgotten once radioactivity offered a more dramatic plot.</p>\n\n<h2>Precision Is Not Certainty</h2>\n<p>Radioactivity did settle the matter, but as a clock more than as a furnace. Decay rates allowed rocks to be dated directly, and in 1956 Clair Patterson used lead isotopes in meteorites to arrive at about 4.55 billion years, a figure that has hardly moved since.</p>\n<p>What makes the episode worth remembering is that Kelvin's mathematics was fine. The uncertainty he reported covered his <em>inputs</em>: conductivity, melting point, gradient. It did not cover the possibility that the model had the wrong shape. The geologists had no equation, only a stubborn sense that the rocks demanded more time. They were vague and closer to right. He was exact and further from it.</p>\n",
+  "tags": [
+    "history-of-science",
+    "geology",
+    "physics",
+    "deep-time",
+    "epistemology"
+  ],
+  "perspectives": [
+    {
+      "title": "Physics Perspective",
+      "description": "Kelvin was right that the Earth cannot be eternal and that energy arguments constrain history. His lasting contribution was insisting that geology answer to physics, even though his specific model of heat flow failed."
+    },
+    {
+      "title": "Geology Perspective",
+      "description": "Strata, erosion and fossils gave qualitative but independent evidence for a very old Earth. When a well-supported field conflicts with an elegant calculation, the conflict itself is data about the calculation's assumptions."
+    },
+    {
+      "title": "Statistics Perspective",
+      "description": "This is a classic case of model uncertainty. Error bars computed inside a model say nothing about whether the model is right, so a narrow range can be a sign of rigidity rather than knowledge."
+    },
+    {
+      "title": "Sociology of Science Perspective",
+      "description": "Kelvin's prestige, and the prestige of physics, shaped whose doubts were heard. Perry had the better argument and struggled to get it taken seriously, and the later popular history mostly left him out."
+    }
+  ],
+  "connections": [
+    "Mantle convection and plate tectonics",
+    "Radiometric dating and lead isotopes",
+    "Darwin's need for deep time",
+    "Fourier's theory of heat conduction",
+    "Model error versus parameter error in climate and economic forecasting",
+    "Uniformitarianism and catastrophism",
+    "The puzzle of what powers the Sun"
+  ],
+  "openQuestions": [
+    "How can a scientist estimate the chance that a model is structurally wrong, when the model itself cannot say?",
+    "When a precise theory and a broad body of qualitative evidence disagree, how should we decide which one to doubt?",
+    "How much of the Earth's present heat flow is left over from its formation, and how much comes from radioactive decay?",
+    "Which of today's confident calculations rest on an assumption as invisible to us as a rigid Earth was to Kelvin?"
+  ]
+}
