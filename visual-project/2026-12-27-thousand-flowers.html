@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Thousand Flowers</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#0c0806; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
+  #hud, #hint { position:fixed; left:16px; color:#f3ebe0; font-family:'Courier New', monospace; pointer-events:none; user-select:none;
+    background:rgba(16,9,5,.58); border-radius:4px; width:fit-content; }
+  #hud { top:14px; padding:6px 10px; font-size:12.5px; line-height:1.55; max-width:min(780px, calc(100% - 52px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #hud span { display:block; opacity:.85; }
+  #hud #l2 { color:#ffd9a0; opacity:1; }
+  #hint { bottom:14px; padding:4px 9px; font-size:11.5px; opacity:.85; max-width:calc(100% - 50px); }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#f3ebe0;
+    font-family:'Courier New', monospace; font-size:13px; padding:24px; text-align:center; }
+  @media (max-width:640px){ #hud{ font-size:10px; line-height:1.4; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Thousand Flowers</b><span id="cap"></span><span id="l1"></span><span id="l2"></span></div>
+<div id="hint">click a flower to find its rod &middot; &larr; &rarr; rod by rod &middot; drag to turn &middot; wheel closer &middot; G take the glass away &middot; C cut windows &middot; 1-4 pattern &middot; N another weight &middot; L light &middot; T turning &middot; E exposure &middot; H text &middot; space holds</div>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+// Thousand flowers. A millefiori paperweight on a desk by the window, two days after Christmas.
+//
+// Nobody paints the flowers. A gather of hot glass is pressed into a star mould, cased in another colour, pressed
+// again, until it is a fat cylinder with a picture running through it like the letters in a stick of rock. Two people
+// take an end each and walk apart. The cylinder gets thin and very long, and the picture gets small with it and stays
+// the same picture. Cold, it is cut into slices; the slices are stood on end, and clear glass is gathered over them.
+//
+// The dome is a real lens here: each pixel is a ray refracted at its surface, looking for the slices inside and
+// reflected back in when it meets the far side too steeply. The sun is traced the same way, forwards, as a few
+// hundred thousand rays in three colours, and where they land on the desk and on the flowers is the light there.
+
+const $ = id => document.getElementById(id), cv = $('c');
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false, powerPreference:'high-performance' });
+const fail = m => { $('err').style.display = 'flex'; $('err').textContent = m; };
+if (!gl) { fail('This piece needs WebGL2.'); return; }
+if (!gl.getExtension('EXT_color_buffer_float')) { fail('This piece needs floating-point render targets (EXT_color_buffer_float).'); return; }
+
+const TAU = Math.PI * 2, TS = 256, NR = 18, GN = 256, NC = 250;     // tile size, rods to a weight, index grid, most canes
+let seed = 1;
+const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const pickOf = a => a[Math.floor(rnd() * a.length)];
+
+// ---------------- the rods ----------------
+const GLASS = { white:'#f4f0e2', cobalt:'#1c3fae', ruby:'#b3122c', emerald:'#0f7a4a', turquoise:'#35b3bd', amethyst:'#6f3a9c',
+  lemon:'#f2cf45', pink:'#ee8ea3', coral:'#ea5a3c', apple:'#8fc258', sky:'#8dbcec', navy:'#141f5c' };
+const DARK = ['cobalt', 'ruby', 'emerald', 'amethyst', 'navy', 'coral'], PALE = ['white', 'lemon', 'pink', 'sky', 'apple', 'turquoise'];
+const tile = document.createElement('canvas'); tile.width = tile.height = TS;
+const g2 = tile.getContext('2d', { willReadFrequently:true });
+// one pressing of the mould: a closed outline with n points; hot glass rounds every corner
+function press(x, y, R, kind, n, col, turn) {
+  g2.beginPath(); const wob = rnd() * TAU, M = 240;
+  for (let i = 0; i < M; i++) {
+    const a = i / M * TAU, c = Math.cos(n * a); let r = 1;
+    if (kind === 'cog') r = 0.93 + 0.07 * Math.tanh(3 * c) / Math.tanh(3);
+    else if (kind === 'star') r = 0.62 + 0.38 * Math.pow(0.5 + 0.5 * c, 1.7);
+    else if (kind === 'petals') r = 0.70 + 0.30 * Math.pow(Math.abs(Math.cos(n * a / 2)), 0.55);
+    r *= R * (1 + 0.018 * Math.sin(2 * a + wob) + 0.010 * Math.sin(3 * a + 2 * wob));
+    g2.lineTo(x + r * Math.cos(a + turn), y + r * Math.sin(a + turn));
+  }
+  g2.closePath(); g2.fillStyle = GLASS[col]; g2.fill();
+}
+const NAMES = { cog:n => `cog of ${n}`, star:n => `star of ${n}`, petals:n => `flower of ${n}`, round:() => 'casing' };
+function makeRod(kind) {
+  const c = TS / 2, R = c * 0.985, dark = pickOf(DARK), pale = pickOf(PALE); let d2 = pickOf(DARK), p2 = pickOf(PALE);
+  while (d2 === dark) d2 = pickOf(DARK); while (p2 === pale) p2 = pickOf(PALE);
+  let words = '', outer = dark;
+  const base = k => { outer = k; g2.fillStyle = GLASS[k]; g2.fillRect(0, 0, TS, TS); };
+  if (kind === 'cogs') {
+    base(dark); let r = 0.90, odd = 1; const L = 4 + Math.floor(rnd() * 2), out = [dark]; const cols = [pickOf(['white', pale]), d2, 'white', dark, p2];
+    for (let i = 0; i < L; i++) { const k = pickOf(i < 2 ? ['cog', 'cog', 'petals'] : ['star', 'petals', 'round']), n = Math.max(5, Math.round((i < 2 ? 18 : 9) - 2 * i + rnd() * 4)); press(c, c, R * r, k, n, cols[i], odd++ * 0.4); out.push(k === 'round' ? cols[i] : `${cols[i]} ${NAMES[k](n)}`); r *= 0.70 + 0.08 * rnd(); }
+    words = out.reverse().join(' in ');
+  } else if (kind === 'bundle') {
+    base(dark); press(c, c, R * .94, 'cog', 20, 'white', 0); press(c, c, R * .86, 'round', 0, d2 , 0); const n = pickOf([6, 7, 8]), s = 0.30;
+    const k = pickOf(['star', 'petals']), m = pickOf([5, 6]);
+    for (let i = 0; i <= n; i++) { const a = i / n * TAU, q = i === n ? 0 : R * 0.57, rr = R * (i === n ? s : 0.57 * Math.sin(Math.PI / n) * 0.97), x = c + q * Math.cos(a), y = c + q * Math.sin(a);
+      press(x, y, rr, 'round', 0, i === n ? pale : 'white', 0); press(x, y, rr * .86, k, m, i === n ? dark : dark, a); press(x, y, rr * .34, 'round', 0, i === n ? 'white' : p2, 0); }
+    words = `${n + 1} small ${dark} ${k === 'star' ? 'stars' : 'flowers'} bundled in ${d2}`;
+  } else if (kind === 'stardust') {
+    base(d2); press(c, c, R * .93, 'cog', 24, pale, 0); press(c, c, R * .85, 'round', 0, dark, 0); const s = R * 0.165; let m = 0;
+    for (let ring = 0; ring < 3; ring++) for (let i = 0; i < Math.max(1, ring * 6); i++) { const a = i / Math.max(1, ring * 6) * TAU + ring * .26, q = ring * R * 0.335; m++;
+      press(c + q * Math.cos(a), c + q * Math.sin(a), s, 'star', 6, 'white', a); press(c + q * Math.cos(a), c + q * Math.sin(a), s * .36, 'round', 0, ring ? d2 : 'lemon', 0); }
+    words = `stardust: ${m} white stars in ${dark}, ${pale} cog`;
+  } else if (kind === 'flower') {
+    const n = pickOf([5, 6, 8, 10]); base(pickOf(['emerald', 'navy', dark])); press(c, c, R * .93, 'round', 0, 'white', 0); press(c, c, R * .87, 'round', 0, outer, 0);
+    press(c, c, R * .83, 'petals', n, 'white', 0); press(c, c, R * .75, 'petals', n, pickOf([pale, d2]), 0); press(c, c, R * .50, 'petals', n, 'white', 0); press(c, c, R * .42, 'star', n, d2, 0); press(c, c, R * .17, 'round', 0, 'lemon', 0);
+    words = `flower of ${n} petals on ${outer}`;
+  } else if (kind === 'arrows') {
+    const n = pickOf([6, 8]); base(pale === 'white' ? 'sky' : pale); press(c, c, R * .92, 'round', 0, 'white', 0); g2.strokeStyle = GLASS[dark]; g2.lineCap = 'round'; g2.lineWidth = R * .075;
+    for (let i = 0; i < n; i++) { const a = i / n * TAU; for (const b of [-.24, 0, .24]) { g2.beginPath(); g2.moveTo(c + R * .40 * Math.cos(a), c + R * .40 * Math.sin(a)); g2.lineTo(c + R * .80 * Math.cos(a + b), c + R * .80 * Math.sin(a + b)); g2.stroke(); } }
+    press(c, c, R * .36, 'round', 0, d2, 0); press(c, c, R * .28, 'star', 6, 'white', 0); press(c, c, R * .10, 'round', 0, dark, 0);
+    words = `${n} ${dark} crow's feet round a white star`;
+  } else if (kind === 'rose') {
+    const w = rnd() < .25 ? ['#f0dc8c', '#b9801a'] : ['#f0a0b2', '#b81f48']; base('emerald'); press(c, c, R * .93, 'cog', 12, 'apple', 0); press(c, c, R * .84, 'cog', 12, 'emerald', .1); press(c, c, R * .77, 'round', 0, 'white', 0);
+    // petals are flat ribbons of glass laid round one another, the outside ones first
+    for (let ring = 0; ring < 5; ring++) { const m = 7 - ring, q = R * (.56 - .12 * ring), s = R * (.25 - .028 * ring); for (let i = 0; i < m; i++) { const a = i / m * TAU + ring * .5; g2.save(); g2.translate(c + q * Math.cos(a), c + q * Math.sin(a)); g2.rotate(a); g2.beginPath(); g2.ellipse(0, 0, s * .62, s * 1.12, 0, 0, TAU); g2.fillStyle = w[0]; g2.fill(); g2.lineWidth = R * .042; g2.strokeStyle = w[1]; g2.stroke(); g2.restore(); } }
+    press(c, c, R * .07, 'round', 0, 'lemon', 0); words = 'a rose, ribbons of glass laid round one another, in green';
+  } else if (kind === 'comb') {
+    base(dark); press(c, c, R * .93, 'round', 0, 'white', 0); press(c, c, R * .86, 'round', 0, dark, 0); let m = 0; const s = R * .20;
+    for (let a = -3; a <= 3; a++) for (let b = -3; b <= 3; b++) { const x = s * 1.5 * a / 1.5 * 1.0, y = s * 1.155 * (b + a / 2); if (Math.hypot(x, y) > R * .70) continue; m++; g2.beginPath(); for (let i = 0; i < 6; i++) { const t = i / 6 * TAU; g2.lineTo(c + x + s * .56 * Math.cos(t), c + y + s * .56 * Math.sin(t)); } g2.closePath(); g2.fillStyle = GLASS[(a - b + 30) % 3 ? pale : 'white']; g2.fill(); press(c + x, c + y, s * .20, 'round', 0, d2, 0); }
+    words = `honeycomb of ${m} ${pale} and white cells in ${dark}`;
+  } else if (kind === 'date') {
+    base('navy'); press(c, c, R * .94, 'cog', 26, 'white', 0); press(c, c, R * .87, 'round', 0, 'white', 0); g2.fillStyle = GLASS.navy; g2.textAlign = 'center'; g2.textBaseline = 'middle';
+    g2.font = `bold ${R * .66}px Georgia, serif`; g2.fillText('2026', c, c + R * .20, R * 1.45); g2.font = `bold ${R * .46}px Georgia, serif`; g2.fillStyle = GLASS.ruby; g2.fillText('27·12', c, c - R * .34, R * 1.1);
+    words = 'the date, every numeral built from rods; there is only one';
+  }
+  return { kind, words, dia:pickOf([6, 7, 8, 9]), px:g2.getImageData(0, 0, TS, TS).data };
+}
+
+// ---------------- setting them ----------------
+const LAYOUTS = ['close packed', 'concentric', 'spaced on lace', 'garlands'];
+let rods = [], canes = [], layout = 0, groundCol = [.02, .05, .3], groundLace = 0, weightSeed = 0;
+const add = (x, z, r, rod, rot) => { if (canes.length < NC) canes.push({ x, z, r, rod, rot:rot === undefined ? rnd() * TAU : rot, dh:(rnd() - .5) * .012 }); };
+function setWeight(s) {
+  weightSeed = s; seed = s; canes = [];
+  const kinds = ['date', 'rose', 'cogs', 'bundle', 'stardust', 'flower', 'arrows', 'cogs', 'comb', 'flower', 'cogs', 'bundle', 'comb', 'cogs', 'stardust', 'flower', 'cogs', 'arrows'];
+  rods = kinds.map(makeRod); const any = () => 1 + Math.floor(rnd() * (NR - 1));
+  const lin = h => [1, 3, 5].map(i => Math.pow(parseInt(h.slice(i, i + 2), 16) / 255, 2.2)); groundLace = 0; groundCol = lin(GLASS[pickOf(['cobalt', 'ruby', 'emerald', 'amethyst'])]);
+  if (layout === 0) {
+    const P = [{ x:0, z:0, r:.108, m:0 }]; let area = .108 ** 2;
+    while (area < .575 && P.length < 200) { const r = .056 + .040 * rnd(), a = rnd() * TAU, q = .78 * Math.sqrt(rnd()); P.push({ x:q * Math.cos(a), z:q * Math.sin(a), r }); area += r * r; }
+    for (let it = 0; it < 260; it++) {
+      for (let i = 0; i < P.length; i++) for (let j = 0; j < i; j++) { const A = P[i], B = P[j], dx = A.x - B.x, dz = A.z - B.z, d = Math.hypot(dx, dz) || 1e-4, o = A.r + B.r - d; if (o > 0) { const k = o * .45 / d; A.x += dx * k; A.z += dz * k; B.x -= dx * k; B.z -= dz * k; } }
+      P[0].x = P[0].z = 0; for (const p of P) { const q = Math.hypot(p.x, p.z), m = .80 - p.r; if (q > m) { p.x *= m / q; p.z *= m / q; } }
+    }
+    P.forEach((p, i) => { let k = i ? any() : 1, tries = 0; while (i && tries++ < 12 && canes.some(c => c.rod === k && Math.hypot(c.x - p.x, c.z - p.z) < .26)) k = any(); p.k = k; add(p.x, p.z, p.r * 1.10, k); });
+    const out = canes.filter(c => { const q = Math.hypot(c.x, c.z); return q > .3 && q < .55 && c.r > .075; }); const one = pickOf(out.length ? out : canes.slice(1)); one.rod = 0; one.rot = Math.atan2(one.x, one.z) * 0;
+  } else if (layout === 1) {
+    add(0, 0, .118, 1); let R = .118; const rr = [.056, .062, .066, .066, .062]; let last = 1; const at = Math.floor(rnd() * 12);
+    rr.forEach((r, i) => { R += r; const n = Math.floor(Math.PI / Math.asin(r / R)), r2 = Math.min(r * 1.12, R * Math.sin(Math.PI / n)); let a = any(), b = any(); while (a === last) a = any(); while (b === a) b = any(); last = a; const alt = i % 2 === 1 && n % 2 === 0;
+      for (let k = 0; k < n; k++) { const t = k / n * TAU; add(R * Math.cos(t), R * Math.sin(t), r2, i === 2 && k === at ? 0 : alt && k % 2 ? b : a, i === 2 && k === at ? 0 : -t); } R += r; });
+  } else if (layout === 2) {
+    groundLace = 1; add(0, 0, .092, 1);
+    [[6, .235], [12, .455], [18, .675]].forEach(([n, R], i) => { const at = Math.floor(rnd() * n); for (let k = 0; k < n; k++) { const t = (k + i * .5) / n * TAU; add(R * Math.cos(t), R * Math.sin(t), .066 + .012 * rnd(), i === 1 && k === at ? 0 : any(), i === 1 && k === at ? 0 : undefined); } });
+  } else {
+    const a = any(), b = any(), r = .040, fits = (x, z, q) => canes.every(c => Math.hypot(c.x - x, c.z - z) > (c.r + q) * .94);
+    add(0, 0, .070, 1); let e = any(); for (let k = 0; k < 7; k++) add(.114 * Math.cos(k / 7 * TAU), .114 * Math.sin(k / 7 * TAU), .047, e);
+    // two closed garlands of three loops, one lying across the other
+    for (let g = 0; g < 2; g++) for (let i = 0; i < 1600; i++) { const t = i / 1600 * TAU, q = .50 + .20 * Math.cos(3 * t + g * Math.PI), x = q * Math.cos(t), z = q * Math.sin(t); if (fits(x, z, r)) add(x, z, r, g ? a : b, -t); }
+    const at = Math.floor(rnd() * 6); for (let k = 0; k < 6; k++) { const t = (k + 0) / 6 * TAU, x = .50 * Math.cos(t), z = .50 * Math.sin(t); if (fits(x, z, .062)) add(x, z, .062, k === at ? 0 : 2 + k, k === at ? 0 : -t); }
+  }
+  upload();
+}
+const ID = new Uint8Array(GN * GN * 4);
+function upload() {
+  bind(1, A, tRod); rods.forEach((r, i) => gl.texSubImage3D(A, 0, 0, 0, i, TS, TS, 1, gl.RGBA, gl.UNSIGNED_BYTE, r.px)); gl.generateMipmap(A);
+  const D = new Float32Array(256 * 2 * 4); canes.forEach((c, i) => { D.set([c.x, c.z, c.r, c.rod], 4 * i); D.set([Math.cos(c.rot), Math.sin(c.rot), c.dh, 0], 4 * (256 + i)); });
+  for (let i = canes.length; i < 256; i++) D.set([9, 9, .01, -1], 4 * i);
+  bind(2, D2, tCane); gl.texSubImage2D(D2, 0, 0, 0, 256, 2, gl.RGBA, gl.FLOAT, D);
+  // for every place, the four canes nearest to it
+  for (let j = 0; j < GN; j++) for (let i = 0; i < GN; i++) {
+    const x = (i + .5) / GN * 2 - 1, z = (j + .5) / GN * 2 - 1, b = [9, 9, 9, 9], n = [255, 255, 255, 255];
+    for (let k = 0; k < canes.length; k++) { const c = canes[k], d = Math.sqrt((c.x - x) ** 2 + (c.z - z) ** 2) - c.r; if (d >= b[3]) continue; let m = 3; while (m > 0 && b[m-1] > d) { b[m] = b[m-1]; n[m] = n[m-1]; m--; } b[m] = d; n[m] = k; }
+    ID.set(n, 4 * (j * GN + i));
+  }
+  bind(3, D2, tId); gl.texSubImage2D(D2, 0, 0, 0, GN, GN, gl.RGBA_INTEGER, gl.UNSIGNED_BYTE, ID); dirty = true;
+}
+
+// ---------------- shaders ----------------
+const GEOM = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2DArray; precision highp usampler2D;
+const float BASE = -0.62, RP = 1.3; const float PI = 3.14159265;
+uniform float uIor, uRot; uniform int uCut; uniform vec4 uC[7]; uniform vec3 uL; uniform int uMode;
+vec2 rot2(vec2 p, float a){ float c = cos(a), s = sin(a); return vec2(c*p.x - s*p.y, s*p.x + c*p.y); }
+float ytop(float r2){ return -0.17 - 0.40 * min(r2, 0.72); }
+// into the glass from outside; n points out of the glass
+bool enter(vec3 o, vec3 d, out float t, out vec3 n){
+  float b = dot(o, d), q = b*b - dot(o, o) + 1.0; if (q < 0.0) return false; t = -b - sqrt(q); if (t < 0.0) return false;
+  vec3 p = o + d*t; n = p; if (p.y < BASE) return false;
+  if (uCut == 1) for (int k = 0; k < 7; k++) { vec3 m = p - uC[k].xyz; if (dot(m, m) < RP*RP) { vec3 e = o - uC[k].xyz; float b2 = dot(e, d); t = -b2 + sqrt(max(0.0, b2*b2 - dot(e, e) + RP*RP)); p = o + d*t; n = (uC[k].xyz - p) / RP; return dot(p, p) < 1.0 && p.y > BASE; } }
+  return true;
+}
+// from inside to the next surface
+float leave(vec3 o, vec3 d, out vec3 n){
+  float b = dot(o, d), t = -b + sqrt(max(0.0, b*b - dot(o, o) + 1.0)); n = o + d*t;
+  if (d.y < 0.0) { float tb = (BASE - o.y) / d.y; if (tb < t) { t = max(tb, 0.0); n = vec3(0, -1, 0); } }
+  if (uCut == 1) for (int k = 0; k < 7; k++) { vec3 e = o - uC[k].xyz; float b2 = dot(e, d), q = b2*b2 - dot(e, e) + RP*RP; if (q < 0.0) continue; float s = -b2 - sqrt(q); if (s > 1e-3 && s < t) { t = s; n = -(e + d*s) / RP; } }
+  return t;
+}
+float fres(float ci, float eta){ // eta = n1/n2
+  float s2 = eta*eta*(1.0 - ci*ci); if (s2 >= 1.0) return 1.0; float ct = sqrt(1.0 - s2), a = (eta*ci - ct)/(eta*ci + ct), b = (ci - eta*ct)/(ci + eta*ct); return 0.5*(a*a + b*b);
+}
+// the window: 12 radii behind the weight, panes with bars between
+float panes(vec2 p, float w){
+  vec2 q = vec2(p.x + 15.0, p.y - 1.5); float a = smoothstep(-w, w, q.x) * smoothstep(-w, w, 22.0 - q.x) * smoothstep(-w, w, q.y) * smoothstep(-w, w, 22.5 - q.y);
+  vec2 c = abs(fract(q / vec2(5.5, 7.5) + 0.5) - 0.5) * vec2(5.5, 7.5); return a * smoothstep(.28 - w, .28 + w, c.x) * smoothstep(.28 - w, .28 + w, c.y);
+}
+float gobo(vec3 p){ if (uMode != 0) return 1.0; vec3 q = p + uL * ((-12.0 - p.z) / uL.z); return panes(q.xy, 0.16); }
+float h11(float n){ return fract(sin(n * 127.1) * 43758.5453); }
+float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0 - 2.0*f); return mix(mix(h21(i), h21(i + vec2(1,0)), f.x), mix(h21(i + vec2(0,1)), h21(i + 1.0), f.x), f.y); }
+float fbm(vec2 p){ float s = 0.0, a = .5; for (int i = 0; i < 5; i++) { s += a * vn(p); p = p * 2.03 + 17.1; a *= .5; } return s; }
+`;
+const VS = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0, 1); }`;
+// sunlight, forwards: one point for every ray, put down where the ray ends
+const PVS = GEOM + `
+uniform int uN, uTo; uniform float uExt, uRes, uPt; flat out vec3 vC;
+void main(){
+  int id = gl_VertexID; vec2 g = vec2(id % uN, id / uN); float ch = float(gl_InstanceID);
+  g += vec2(h21(g), h21(g.yx + 31.7)); g = g / float(uN) * 2.0 - 1.0;
+  vec3 U = normalize(cross(uL, vec3(0,1,0))), V = cross(U, uL); gl_Position = vec4(9, 9, 0, 1); gl_PointSize = uPt; vC = vec3(0);
+  vec2 j = vec2(h21(g * 91.7), h21(g * 57.3 + 4.0)) - .5; vec3 d = normalize(-uL + .010 * (U*j.x + V*j.y)), o = uL*4.0 + U*g.x + V*g.y, n; float t;
+  if (!enter(o, d, t, n)) return; float w = gobo(o), eta = 1.0 + (uIor - 1.0) * (1.0 + (ch - 1.0) * .016);
+  w *= 1.0 - fres(-dot(d, n), 1.0/eta); vec3 p = o + d*t; d = refract(d, n, 1.0/eta);
+  for (int s = 0; s < 4; s++) {
+    p += d * 1e-3; float te = leave(p, d, n), dt = te / 28.0; bool hit = false;
+    for (int i = 1; i <= 28; i++) { vec3 q = p + d * dt * float(i); float r2 = dot(q.xz, q.xz); if (r2 < .64 && q.y < ytop(r2)) {
+      float a = dt*float(i-1), b = dt*float(i); for (int k = 0; k < 6; k++) { float m = .5*(a+b); vec3 e = p + d*m; float rr = dot(e.xz, e.xz); if (rr < .64 && e.y < ytop(rr)) b = m; else a = m; } p += d*b; hit = true; break; } }
+    if (hit) { if (uTo == 1) { gl_Position = vec4(p.xz / uExt, 0, 1); break; } return; }
+    p += d*te; float F = fres(dot(d, n), eta);
+    if (F > .995) { d = reflect(d, -n); continue; }
+    if (uTo == 1 || n.y < -.99) return; w *= 1.0 - F; d = refract(d, -n, eta); if (d.y > -.02) return;
+    p += d * ((BASE - p.y) / d.y); gl_Position = vec4(p.xz / uExt, 0, 1); break;
+  }
+  float px = 2.0 * uExt / uRes; vC = (4.0 / float(uN*uN)) / (px*px) * w * vec3(ch == 0.0, ch == 1.0, ch == 2.0) * 2.0 / (PI * .25 * uPt * uPt);
+}`;
+const PFS = `#version 300 es
+precision highp float; flat in vec3 vC; out vec4 o; void main(){ vec2 q = gl_PointCoord * 2.0 - 1.0; float r = dot(q, q); if (r > 1.0) discard; o = vec4(vC * (1.0 - r), 1); }`;
+const WFS = GEOM + `
+uniform float uRes; out vec4 o;
+void main(){ // walnut, grain along x
+  vec2 p = gl_FragCoord.xy / uRes * 16.0 - 8.0; float pl = floor((p.y + 1.7) / 4.6), s = h11(pl + 3.0) * 40.0;
+  vec2 q = vec2(p.x * .16 + s, p.y + s); float w = fbm(q * vec2(1.0, .55)) * 3.2 + fbm(q * vec2(2.6, 2.0)) * .5, r = p.y * 2.2 + w * 2.4; float ring = fract(r); ring = smoothstep(0.0, .75, ring) * (1.0 - smoothstep(.86, 1.0, ring));
+  float fine = fbm(vec2(p.x * 2.2, p.y * 30.0 + w * 9.0)), pore = smoothstep(.62, .80, vn(vec2(p.x * 3.6 + s, p.y * 66.0)));
+  vec3 c = mix(vec3(.120, .058, .030), vec3(.040, .019, .011), ring * .75); c *= .68 + .62 * fine; c *= 1.0 - .26 * pore; c *= .90 + .25 * h11(pl);
+  float e = abs(fract((p.y + 1.7) / 4.6 + .5) - .5) * 4.6; c *= smoothstep(.0, .035, e) * .8 + .2; o = vec4(sqrt(c), 1);
+}`;
+const FS = GEOM + `
+out vec4 outC;
+uniform sampler2D uTab, uCush, uCane, uWood, uLace; uniform sampler2DArray uRod; uniform usampler2D uId;
+uniform vec2 uRes, uTan; uniform vec3 uEye, uF, uR, uU, uSun, uAmb, uGCol; uniform float uGLace, uSel, uGrow, uEV, uPx, uEdge; uniform int uAA; uniform vec4 uPick;
+const float EXT = 3.2;
+int gId; float gRho, gTop; vec2 gV;           // the cane last measured: which, how far out in it, its top, the way out from its middle
+float cane(vec3 p, vec2 q, float yt, int id, float pl, vec2 v){
+  vec4 c = texelFetch(uCane, ivec2(id, 0), 0); float top = yt + texelFetch(uCane, ivec2(id, 1), 0).z + (abs(c.w - uSel) < .5 ? uGrow : 0.0);
+  float K = .010; vec2 a = vec2(pl, p.y - top) + K; return length(max(a, 0.0)) + min(max(a.x, a.y), 0.0) - K;
+}
+float map(vec3 p){
+  vec2 q = rot2(p.xz, uRot); float yt = ytop(dot(q, q)), h = max(yt - p.y, 0.0); q *= 1.0 + .7*h; gId = -1; gTop = yt;
+  float dg = max(p.y - (yt - .045), length(q) - .79); if (max(abs(q.x), abs(q.y)) > .99) return dg;
+  uvec4 ids = texelFetch(uId, ivec2((q*.5 + .5) * ${GN}.0), 0); float d1 = 9.0, d2 = 9.0; int i1 = -1, i2 = -1; vec2 v1 = vec2(0), v2 = vec2(0);
+  for (int i = 0; i < 4; i++) { int k = int(ids[i]); if (k > 250) break; vec4 c = texelFetch(uCane, ivec2(k, 0), 0); vec2 v = q - c.xy; float d = length(v) - c.z;
+    if (d < d1) { d2 = d1; i2 = i1; v2 = v1; d1 = d; i1 = k; v1 = v; } else if (d < d2) { d2 = d; i2 = k; v2 = v; } }
+  if (i1 < 0) return dg; float p1 = max(d1, (d1 - d2)*.5 + .0022), a = cane(p, q, yt, i1, p1, v1), r = dg;
+  if (a < r) { r = a; gId = i1; float l = length(v1); gRho = l / (l + max(-p1, 0.0) + 1e-5); gV = v1 / max(l, 1e-5); }
+  if (i2 >= 0) { float b = cane(p, q, yt, i2, max(d2, (d2 - d1)*.5 + .0022), v2); if (b < r) { r = b; gId = i2; gRho = 1.0; gV = normalize(v2); } }
+  // a rod drawn out can be met from two cells away
+  if (uGrow > .001) for (int i = 0; i < 4; i++) { int k = int(ids[i]); if (k > 250) break; if (k == i1 || k == i2) continue; vec4 c = texelFetch(uCane, ivec2(k, 0), 0); vec2 v = q - c.xy; float d = length(v) - c.z, b = cane(p, q, yt, k, max(d, (d - d1)*.5 + .0022), v); if (b < r) { r = b; gId = k; gRho = 1.0; gV = normalize(v); } }
+  return r;
+}
+vec3 env(vec3 o, vec3 d, float w){
+  vec3 c; float up = d.y;
+  if (d.z < -.01) {
+    vec3 p = o + d * ((-12.0 - o.z) / d.z); float win = panes(p.xy, w), frame = panes((p.xy - vec2(-4, 12.75)) * .955 + vec2(-4, 12.75), w);
+    vec3 wall = uMode == 2 ? vec3(.090, .055, .032) : vec3(.095, .088, .085); wall *= .55 + .45 * exp(-abs(p.x + 4.0) * .05); if (p.y > 0.0) wall = mix(wall, wall * 1.9, clamp(frame, 0.0, 1.0));
+    vec2 a = vec2(d.x / -d.z, d.y / -d.z); float hill = .13 + .055 * sin(a.x * 3.1 + 1.0) + .03 * sin(a.x * 7.3), tw = .012 + w * .06, tree = hill + .05 + .05 * vn(vec2(a.x * 26.0, 3.0));
+    vec3 sky = mix(vec3(.92, .86, .80), vec3(.42, .60, .90), smoothstep(.1, 1.1, a.y)) * 1.55, snow = vec3(.78, .86, 1.0) * 1.15;
+    vec3 oc = mix(snow, vec3(.16, .17, .20), smoothstep(hill - tw, hill + tw, a.y) * .85); oc = mix(oc, sky, smoothstep(tree - tw, tree + tw, a.y));
+    if (uMode == 1) oc = mix(oc, vec3(.80, .86, .95) * 1.25, .55); if (uMode == 2) oc = vec3(.020, .032, .075) * (.5 + oc * .7);
+    c = mix(wall, oc, win);
+  } else { float s = smoothstep(-.2, 1.0, up); c = mix(vec3(.060, .038, .024), vec3(.150, .125, .105), s); float az = atan(d.x, d.z); c *= .65 + .7 * vn(vec2(az * 9.0, floor(up * 7.0) * 3.1)); if (uMode == 2) c *= vec3(1.25, .9, .62); }
+  if (uMode == 2) { float k = dot(d, uL); c += vec3(9.0, 5.6, 2.7) * smoothstep(.955 - w*.1, .975, k); }
+  if (uMode == 0) { float k = dot(d, uL); c += (vec3(260, 215, 160) * smoothstep(.99965, .99990, k) + vec3(1.6, 1.3, .9) * exp((k - 1.0) * 260.0)) * gobo(o); }
+  return c;
+}
+vec3 table(vec3 p, vec3 d, float under){
+  float dist = length(p.xz); vec2 uv = p.xz / 16.0 + .5; float lod = log2(max(1.0, uPx * length(p - uEye) / max(.12, -d.y) * 2048.0 / 16.0 * .6)); vec3 al = textureLod(uWood, uv, lod).rgb; al *= al;
+  float t; vec3 n; vec3 E = vec3(0);
+  if (under < .5) { float s = 0.0; if (uIor > 1.002) { vec3 a = normalize(cross(uL, vec3(0,1,0))); float jj = h21(gl_FragCoord.xy); for (int i = 0; i < 5; i++) s += enter(p + vec3(0, 1e-3, 0), normalize(uL + a * (float(i) + jj - 2.5) * .009), t, n) ? 0.0 : 1.0; s /= 5.0; }
+    else { s = 1.0; vec3 q = p; for (int i = 0; i < 14; i++) { q += uL * .06; float r2 = dot(q.xz, q.xz); if (r2 < .64 && q.y < ytop(r2)) s = 0.0; } }
+    E += uSun * s * uL.y * gobo(p); }
+  vec2 m = p.xz / EXT; if (max(abs(m.x), abs(m.y)) < 1.0 && under < .5 && uIor > 1.002) E += uSun * textureLod(uTab, m*.5 + .5, 0.0).rgb * smoothstep(1.0, .9, max(abs(m.x), abs(m.y)));
+  // soft light: the window over there, and what the weight takes of it here
+  vec2 s = p.xz - vec2(.12, .30); float ao = 1.0 - .62 * exp(-max(0.0, dist - .72) * 3.2) * smoothstep(-1.4, .7, p.z + .4) - .22 * exp(-dot(s, s) * .5); vec3 a = uAmb * (.55 + .45 * smoothstep(9.0, -9.0, p.z)) * max(ao, .1);
+  E += a * (under > .5 ? .35 : 1.0); vec3 c = al * E;
+  if (under < .5) { vec3 r = reflect(d, normalize(vec3((vn(p.xz * vec2(3.0, 30.0)) - .5) * .02, 1, 0))); float F = .035 + .965 * pow(1.0 - max(-d.y, 0.0), 5.0); if (enter(p + vec3(0, 1e-3, 0), r, t, n)) c += F * uAmb * .12; else c += F * .55 * min(env(p, r, 1.1), vec3(4.0)); }
+  return c;
+}
+vec3 lit(vec3 p, vec3 d, float far){
+  float e = .0025; int id = gId; float rho = gRho; vec2 v = gV; vec2 k = vec2(1, -1);
+  vec3 n = normalize(k.xyy * map(p + k.xyy*e) + k.yyx * map(p + k.yyx*e) + k.yxy * map(p + k.yxy*e) + k.xxx * map(p + k.xxx*e)); map(p); vec3 al; float gain = 1.0; float deep = max(gTop - p.y, 0.0);
+  float foot = uPx * far / max(.25, abs(dot(n, d)));
+  if (id >= 0) { vec4 c = texelFetch(uCane, ivec2(id, 0), 0), b = texelFetch(uCane, ivec2(id, 1), 0); vec2 w = v * min(rho, .97); w = vec2(b.x*w.x - b.y*w.y, b.y*w.x + b.x*w.y);
+    al = textureLod(uRod, vec3(w * .5 + .5, c.w), max(0.0, log2(foot / (2.0*c.z) * ${TS}.0 * .55))).rgb; al *= 1.0 - .5 * smoothstep(.93, 1.0, rho) * step(.5, n.y);
+    bool mine = abs(c.w - uSel) < .5; float g = smoothstep(0.0, .22, uGrow); gain = mine ? 1.0 + .35*g : 1.0 - .62*g; if (mine) deep = 0.0;
+  } else { vec2 q = rot2(p.xz, uRot); vec4 l = textureLod(uLace, q * .5 + .5, max(0.0, log2(foot * 512.0 * .5))); al = mix(uGCol * (.75 + .5 * vn(q * 9.0)), mix(vec3(.10, .13, .20), vec3(.90, .90, .86), l.r), uGLace); gain = 1.0 - .55 * smoothstep(0.0, .22, uGrow); deep *= .45; }
+  vec3 W = normalize(vec3(-.25, .75, -.62)); float occ = exp(-deep * 7.0); vec3 E = uAmb * (.62 + .50 * dot(n, W)) * (.25 + .75*occ);
+  vec3 S = uIor > 1.002 ? textureLod(uCush, p.xz * .5 + .5, 0.0).rgb : vec3(uL.y); if (uIor <= 1.002) S *= gobo(p);
+  E += uSun * S * mix(.35, 1.0, smoothstep(.0, .8, n.y)) * (.3 + .7*occ); al = pow(al, vec3(1.22)); return al * E * gain * .60;
+}
+int gHit;
+bool canes(vec3 o, vec3 d, float tm, out float t){
+  float ym = -.150 + uGrow; t = 0.0; if (o.y > ym) { if (d.y >= 0.0) return false; t = (ym - o.y) / d.y; } if (d.y > 0.0) tm = min(tm, (ym - o.y) / d.y);
+  float a = dot(d.xz, d.xz), b = dot(o.xz, d.xz), q = b*b - a*(dot(o.xz, o.xz) - .70); if (q < 0.0) return false; q = sqrt(q); t = max(t, (-b - q)/a); tm = min(tm, (-b + q)/a);
+  for (int i = 0; i < 80; i++) { if (t > tm) return false; float h = map(o + d*t); if (h < .0009) { gHit = gId; return true; } t += min(h * .82, .055); } return false;
+}
+vec3 trace(vec3 o, vec3 d){
+  float t; vec3 n; gHit = -1;
+  if (uIor <= 1.002) { if (canes(o, d, d.y < 0.0 ? (BASE - o.y) / d.y : 40.0, t)) return lit(o + d*t, d, t); }
+  else if (enter(o, d, t, n)) {
+    float F = fres(-dot(d, n), 1.0/uIor), far = t; vec3 p = o + d*t, r = reflect(d, n), c = vec3(0); float T = 1.0;
+    vec3 R = r.y < -.001 ? table(p + r * ((BASE - p.y)/r.y), r, 0.0) : env(p, r, .05); c += F * min(R, vec3(60)); T = 1.0 - F; d = refract(d, n, 1.0/uIor);
+    for (int s = 0; s < 5; s++) {
+      p += d * 1e-3; float te = leave(p, d, n), h; if (canes(p, d, te, h)) { c += T * lit(p + d*h, d, (far + h) * .72); return c; }
+      p += d*te; far += te; float f = fres(dot(d, n), uIor);
+      if (f < .999) { vec3 x = refract(d, -n, uIor); vec3 O; if (n.y < -.99) O = table(p, d, 1.0); else if (x.y < -.001) O = table(p + x * ((BASE - p.y)/x.y), x, 0.0); else O = env(p, x, .05); c += T * (1.0 - f) * min(O, vec3(60)); }
+      T *= f; if (T < .02) break; d = reflect(d, -n); }
+    return c + T * vec3(.05);
+  }
+  if (d.y < 0.0) { float tt = (BASE - o.y)/d.y; vec3 p = o + d*tt; if (p.z > -12.0) return table(p, d, 0.0); }
+  return env(o, d, .5);
+}
+vec3 tone(vec3 x){ x = max(x, 0.0); return clamp((x*(2.51*x + .03))/(x*(2.43*x + .59) + .14), 0.0, 1.0); }
+void main(){
+  if (uPick.z > 0.0) { vec2 q = uPick.xy; trace(uEye, normalize(uF + uR*q.x*uTan.x + uU*q.y*uTan.y)); outC = vec4(float(gHit + 1) / 255.0, 0, 0, 1); return; }
+  vec3 c = vec3(0); for (int i = 0; i < uAA; i++) { vec2 j = uAA == 1 ? vec2(0) : uAA == 2 ? vec2(.25, -.25) * (float(i)*2.0 - 1.0) : (i == 0 ? vec2(-.125, -.375) : i == 1 ? vec2(.375, -.125) : i == 2 ? vec2(.125, .375) : vec2(-.375, .125));
+    vec2 q = (gl_FragCoord.xy + j) / uRes * 2.0 - 1.0; c += tone(trace(uEye, normalize(uF + uR*q.x*uTan.x + uU*q.y*uTan.y)) * uEV); }
+  c /= float(uAA); vec2 v = gl_FragCoord.xy / uRes - .5; c *= 1.0 - .55 * dot(v, v); c = pow(c, vec3(1.0/2.2)); outC = vec4(c + (h21(gl_FragCoord.xy) - .5) / 255.0, 1);
+}`;
+function prog(vs, fs) {
+  const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); gl.attachShader(p, h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(h) || 'shader'); }
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p));
+  const U = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const k = gl.getActiveUniform(p, i).name.replace('[0]', ''); U[k] = gl.getUniformLocation(p, k); } return { p, U };
+}
+let pMain, pPh, pWood; try { pMain = prog(VS, FS); pPh = prog(PVS, PFS); pWood = prog(VS, WFS); } catch (e) { fail('The shaders did not compile here: ' + e.message); return; }
+const D2 = gl.TEXTURE_2D, A = gl.TEXTURE_2D_ARRAY, fbo = gl.createFramebuffer(); gl.bindVertexArray(gl.createVertexArray());
+const bind = (u, k, t, loc) => { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(k, t); if (loc) gl.uniform1i(loc, u); };
+function tex(k, fmt, w, h, layers, min, mag, wrap, levels = 1) { const t = gl.createTexture(); bind(7, k, t); if (k === A) gl.texStorage3D(k, levels, fmt, w, h, layers); else gl.texStorage2D(k, levels, fmt, w, h); gl.texParameteri(k, gl.TEXTURE_MIN_FILTER, min); gl.texParameteri(k, gl.TEXTURE_MAG_FILTER, mag); gl.texParameteri(k, gl.TEXTURE_WRAP_S, wrap); gl.texParameteri(k, gl.TEXTURE_WRAP_T, wrap); return t; }
+const LM = gl.LINEAR_MIPMAP_LINEAR, LN = gl.LINEAR, NE = gl.NEAREST, CL = gl.CLAMP_TO_EDGE, PT = 640, PC = 256;
+const tRod = tex(A, gl.SRGB8_ALPHA8, TS, TS, NR, LM, LN, CL, 9), tCane = tex(D2, gl.RGBA32F, 256, 2, 0, NE, NE, CL), tId = tex(D2, gl.RGBA8UI, GN, GN, 0, NE, NE, CL);
+const tTab = tex(D2, gl.RGBA16F, PT, PT, 0, LN, LN, CL), tCush = tex(D2, gl.RGBA16F, PC, PC, 0, LN, LN, CL), tWood = tex(D2, gl.RGBA8, 2048, 2048, 0, LM, LN, gl.MIRRORED_REPEAT, 12), tLace = tex(D2, gl.RGBA8, 512, 512, 0, LM, LN, CL, 10), tPick = tex(D2, gl.RGBA8, 1, 1, 0, NE, NE, CL);
+function target(t, w, h) { gl.bindFramebuffer(gl.FRAMEBUFFER, t ? fbo : null); if (t) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, D2, t, 0); gl.viewport(0, 0, w, h); }
+target(tWood, 2048, 2048); gl.useProgram(pWood.p); gl.uniform1f(pWood.U.uRes, 2048); gl.drawArrays(gl.TRIANGLES, 0, 3); bind(7, D2, tWood); gl.generateMipmap(D2);
+{ // lace: broken lengths of clear rod with white threads twisted round inside
+  const L = document.createElement('canvas'); L.width = L.height = 512; const g = L.getContext('2d'); g.fillStyle = '#000'; g.fillRect(0, 0, 512, 512); seed = 77;
+  for (let i = 0; i < 2600; i++) { const x = rnd() * 512, y = rnd() * 512, a = rnd() * TAU, l = 14 + 26 * rnd(), w = 4.6; g.save(); g.translate(x, y); g.rotate(a); g.fillStyle = 'rgba(0,0,0,.45)'; g.fillRect(-l/2, -w - 1, l, 2*w + 2); g.lineWidth = 1.5; for (let s = 0; s < 3; s++) { g.beginPath(); for (let u = -l/2; u <= l/2; u += 1.5) g.lineTo(u, w * Math.sin(u * .42 + s * TAU / 3)); g.strokeStyle = `rgba(255,255,255,${.65 + .35 * rnd()})`; g.stroke(); } g.restore(); }
+  bind(7, D2, tLace); gl.texSubImage2D(D2, 0, 0, 0, gl.RGBA, gl.UNSIGNED_BYTE, L); gl.generateMipmap(D2); }
+
+// ---------------- light ----------------
+const norm = v => { const l = Math.hypot(...v); return v.map(x => x / l); };
+const LIGHTS = [
+  { n:'morning sun off the snow', L:norm([-.45, .44, -.79]), sun:[5.6, 4.7, 3.6], amb:[1.15, 1.22, 1.36], ev:.80 },
+  { n:'overcast, more snow coming', L:norm([-.3, .8, -.5]), sun:[.35, .37, .40], amb:[1.45, 1.58, 1.78], ev:.88 },
+  { n:'evening, by the lamp', L:norm([.62, .62, -.30]), sun:[3.7, 2.5, 1.4], amb:[.50, .32, .20], ev:1.0 }];
+let W = 1, H = 1, qual = 1, aa = 2, mode = 0, dirty = true, paused = false, turning = true, hide = false, evI = 1, cut = 0, bare = 0, ior = 1.53, sel = -1, selShow = -1, grow = 0;
+let ang = 0, angV = 0, el = .84, elT = .84, dist = 5.3, distT = 5.3, frameN = 0;
+const EVS = [.7, 1, 1.45], FOV = 34 * Math.PI / 180, IOR = 1.53;
+function cuts() {
+  const o = [], put = (n, al) => { const c = Math.cos(al), D = c + Math.sqrt(c * c - 1 + 1.69); o.push(n[0] * D, n[1] * D, n[2] * D, 0); };
+  put([0, 1, 0], .42); for (let k = 0; k < 6; k++) { const a = k / 6 * TAU - ang + .52, e = .53; put([Math.cos(e) * Math.cos(a), Math.sin(e), Math.cos(e) * Math.sin(a)], .39); } return o;
+}
+function shape(U) { gl.uniform1f(U.uIor, ior); gl.uniform1f(U.uRot, ang); gl.uniform1i(U.uCut, cut); gl.uniform4fv(U.uC, cuts()); gl.uniform3fv(U.uL, LIGHTS[mode].L); gl.uniform1i(U.uMode, mode); }
+function photons() {
+  dirty = false; const U = pPh.U; gl.useProgram(pPh.p); shape(U); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.clearColor(0, 0, 0, 0);
+  const N = qual < .7 ? 280 : 480; gl.uniform1i(U.uN, N);
+  for (const [to, t, res, ext, pt] of [[0, tTab, PT, 3.2, 6], [1, tCush, PC, 1, 8]]) { target(t, res, res); gl.clear(gl.COLOR_BUFFER_BIT); gl.uniform1i(U.uTo, to); gl.uniform1f(U.uExt, ext); gl.uniform1f(U.uRes, res); gl.uniform1f(U.uPt, pt); gl.drawArraysInstanced(gl.POINTS, 0, N * N, 3); }
+  gl.disable(gl.BLEND);
+}
+
+// ---------------- at the desk ----------------
+function resize() { const r = Math.min(devicePixelRatio || 1, 1.5) * qual, w = Math.max(2, Math.round(innerWidth * r)), h = Math.max(2, Math.round(innerHeight * r)); if (w !== W || h !== H) { W = cv.width = w; H = cv.height = h; } }
+function scene(px, py) {
+  const pick = px !== undefined, U = pMain.U, M = LIGHTS[mode], asp = innerWidth / innerHeight, ty = Math.tan(FOV / 2) * Math.max(1, 1.12 / asp), ce = Math.cos(el), se = Math.sin(el), T = -.20;
+  target(pick ? tPick : null, pick ? 1 : W, pick ? 1 : H); gl.useProgram(pMain.p); shape(U);
+  bind(1, A, tRod, U.uRod); bind(2, D2, tCane, U.uCane); bind(3, D2, tId, U.uId); bind(4, D2, tTab, U.uTab); bind(5, D2, tCush, U.uCush); bind(6, D2, tWood, U.uWood); bind(0, D2, tLace, U.uLace); gl.activeTexture(gl.TEXTURE7);
+  gl.uniform2f(U.uRes, W, H); gl.uniform2f(U.uTan, ty * asp, ty); gl.uniform3f(U.uEye, 0, T + dist * se, dist * ce); gl.uniform3f(U.uF, 0, -se, -ce); gl.uniform3f(U.uR, 1, 0, 0); gl.uniform3f(U.uU, 0, ce, -se);
+  gl.uniform3fv(U.uSun, M.sun); gl.uniform3fv(U.uAmb, M.amb); gl.uniform3fv(U.uGCol, groundCol); gl.uniform1f(U.uGLace, groundLace); gl.uniform1f(U.uSel, selShow); gl.uniform1f(U.uGrow, grow); gl.uniform1f(U.uEV, M.ev * EVS[evI]); gl.uniform1f(U.uPx, 2 * ty / H); gl.uniform1i(U.uAA, aa); gl.uniform4f(U.uPick, px || 0, py || 0, pick ? 1 : 0, 0);
+  gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function pickAt(mx, my) { scene(mx / innerWidth * 2 - 1, 1 - my / innerHeight * 2); const b = new Uint8Array(4); gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, b); return b[0] ? canes[b[0] - 1].rod : -1; }
+function choose(r) { sel = r; if (r >= 0) { if (r !== selShow) grow = 0; selShow = r; } hud(); }
+function hud() {
+  $('hud').style.display = $('hint').style.display = hide ? 'none' : ''; if (hide) return;
+  $('cap').textContent = 'slices of patterned glass rod under a clear dome: millefiori';
+  $('l1').textContent = `${canes.length} slices of ${new Set(canes.map(c => c.rod)).size} rods, ${LAYOUTS[layout]} · ${LIGHTS[mode].n}${bare ? ' · without the dome' : ''}${cut ? ' · seven windows cut' : ''}${paused ? ' · held' : ''}`;
+  if (sel < 0) { $('l2').textContent = ''; return; }
+  // a glass this size is 75 mm across, so one unit is 37.5 mm; pulling keeps the volume
+  const r = rods[sel], own = canes.filter(c => c.rod === sel), mm = own.reduce((s, c) => s + 2 * c.r * 37.5, 0) / own.length, k = (r.dia * 10 / mm) ** 2;
+  $('l2').textContent = `${r.words}. ${own.length === 1 ? 'One slice' : own.length + ' slices'} here. Made ${r.dia} cm thick and pulled to ${mm.toFixed(1)} mm, so each centimetre of it became ${(k / 100).toFixed(1)} m`;
+}
+let ptr = null, moved = 0;
+cv.addEventListener('pointerdown', e => { ptr = [e.clientX, e.clientY]; moved = 0; angV = 0; cv.setPointerCapture(e.pointerId); });
+cv.addEventListener('pointermove', e => { if (!ptr) return; const dx = e.clientX - ptr[0], dy = e.clientY - ptr[1]; moved += Math.abs(dx) + Math.abs(dy); ptr = [e.clientX, e.clientY]; if (moved > 5) { ang -= dx * .007; angV = -dx * .007 * 30; elT = Math.max(.16, Math.min(1.52, elT + dy * .005)); if (cut) dirty = true; } });
+cv.addEventListener('pointerup', e => { if (ptr && moved <= 5) { const r = pickAt(e.clientX, e.clientY); choose(r === sel ? -1 : r); } ptr = null; });
+cv.addEventListener('pointercancel', () => { ptr = null; });
+cv.addEventListener('wheel', e => { e.preventDefault(); distT = Math.max(2.3, Math.min(9, distT * Math.exp(Math.max(-60, Math.min(60, e.deltaY)) * .0015))); }, { passive:false });
+function another(l, s) { layout = l; sel = selShow = -1; grow = 0; setWeight(s); hud(); }
+addEventListener('keydown', e => {
+  if (e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key.toLowerCase();
+  if (k === 'g') bare = 1 - bare;
+  else if (k === 'c') { cut = 1 - cut; dirty = true; }
+  else if (k >= '1' && k <= '4') another(+k - 1, weightSeed);
+  else if (k === 'n') another(layout, (Math.random() * 1e9) | 0);
+  else if (k === 'l') { mode = (mode + 1) % LIGHTS.length; dirty = true; }
+  else if (k === 't') turning = !turning;
+  else if (k === 'e') evI = (evI + 1) % EVS.length;
+  else if (k === 'h') hide = !hide;
+  else if (k === ' ') { paused = !paused; e.preventDefault(); }
+  else if (k === 'escape') choose(-1);
+  else if (k === 'arrowright' || k === 'arrowleft') { const here = [...new Set(canes.map(c => c.rod))].sort((a, b) => a - b), s = k === 'arrowright' ? 1 : -1, i = here.indexOf(sel); choose(here[i < 0 ? (s > 0 ? 0 : here.length - 1) : (i + s + here.length) % here.length]); e.preventDefault(); }
+  else return; hud();
+});
+function advance(dt) {
+  const k = 1 - Math.exp(-dt / .16); el += (elT - el) * k; dist += (distT - dist) * k; grow += ((sel >= 0 ? .22 : 0) - grow) * (1 - Math.exp(-dt / .35));
+  if (!ptr) { const v = turning && !paused ? .07 : 0; angV += (v - angV) * (1 - Math.exp(-dt / .5)); if (Math.abs(angV) > 1e-4) { ang += angV * dt; if (cut && ior > 1.002 && frameN % 2 === 0) dirty = true; } }
+  const goal = bare ? 1 : IOR, was = ior; if (ior !== goal) { const s = dt * .38; ior = Math.abs(goal - ior) <= s ? goal : ior + Math.sign(goal - ior) * s; } if (ior !== was) dirty = true; frameN++;
+}
+let last = performance.now(), slow = 0, nF = 0;
+function draw() { if (dirty) photons(); scene(); }
+function frame(now) {
+  requestAnimationFrame(frame); if (window.WEIGHT.manual) return;
+  const raw = (now - last) / 1000; last = now; resize(); advance(Math.min(.05, raw)); draw();
+  if (raw < 1) { slow += raw; if (++nF === 30) { const m = slow / nF; if (m > .034) { if (aa > 1) aa = 1; else if (qual > .4) qual *= .8; } else if (m < .0175 && aa === 2 && qual === 1 && !upTried) { aa = 4; upTried = true; } slow = nF = 0; } }
+}
+let upTried = false;
+window.WEIGHT = { manual:/[?&]manual/.test(location.search), pickAt, choose, another, get state() { return { sel, layout, n:canes.length, rods, canes, ior, ang, grow, el, dist, cut, mode }; },
+  set(o) { if ('el' in o) el = elT = o.el; if ('dist' in o) dist = distT = o.dist; if ('ang' in o) ang = o.ang; if ('mode' in o) mode = o.mode; if ('cut' in o) cut = o.cut; if ('ior' in o) { ior = o.ior; bare = ior < 1.1 ? 1 : 0; } if ('aa' in o) aa = o.aa; if ('sel' in o) { choose(o.sel); grow = o.sel >= 0 ? .22 : 0; } dirty = true; hud(); },
+  shot() { resize(); draw(); hud(); gl.finish(); return gl.getError(); } };
+setWeight(20261227); resize(); hud(); requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

@@ -24,6 +24,32 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-27** — `2026-12-27-thousand-flowers.html`: a
+  hundred-and-forty-fourth technique, and the archive's first paperweight. A
+  millefiori glass on a walnut desk by the window, with the sun coming in low
+  off the snow. Nobody paints the flowers. Hot glass is pressed into a star
+  mould, cased in another colour and pressed again until it is a fat cylinder
+  with a picture running all through it; then two people take an end each and
+  walk apart, and the picture gets small with the rod and stays the same
+  picture. Cold, it is cut into slices, the slices are stood on end, and
+  clear glass is gathered over them. Each weight here has eighteen rods made
+  that way, mould by mould, and the slices press one another out of round
+  where they touch. The dome is a real lens: each pixel is a ray refracted at
+  its surface, finding the slices or being reflected back in where it meets
+  the far side too steeply. The sun is traced the same way, forwards, as some
+  seven hundred thousand rays in three colours, and the bright knot in the
+  shadow is where they land. The soft light from the window, the wood and the
+  lace ground are shaped by eye, and the glass is clearer than old glass is.
+  Click a flower and every slice of its rod stands up again, as if it had
+  never been cut, with what it is made of and how far it was pulled. One
+  slice in each weight carries the date. G takes the glass away, to show how
+  much of the size was the lens; C cuts seven hollow windows in the dome, and
+  each has the whole garden in it, small. Left and right go rod by rod, drag
+  to turn, wheel closer, 1-4 pattern (close packed, concentric, spaced on
+  lace, garlands), N another weight, L light (sun, overcast, lamp), T
+  turning, E exposure, H hides text, space holds. Open the file directly in
+  a browser (WebGL2).
+
 - **2026-12-26** — `2026-12-26-forty-nights.html`: a
   hundred-and-forty-third technique, and the archive's first lake ice. The
   day after Christmas, standing on clear black ice under mountains, looking
