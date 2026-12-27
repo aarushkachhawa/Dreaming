@@ -1,0 +1,48 @@
+{
+  "id": "20261226-the-longitude-problem-how-time-a4c5e0",
+  "date": "2026-12-26T10:10:52.601724",
+  "title": "The Longitude Problem: How Time Became a Place",
+  "question": "Why was finding your east-west position at sea so much harder than finding your north-south one, and what did it take to solve it?",
+  "summary": "Latitude is written in the sky, but longitude is a difference in time. Solving it set a carpenter's clock against the motions of the Moon.",
+  "content": "\n<p>A navigator in 1700 could find latitude with modest skill. Measure the height of the Pole Star, or of the noon Sun with a table of dates, and you know how far north or south you are. Longitude offered no such help. Ships crossed oceans by estimating speed and heading, letting the errors pile up day after day, and sometimes discovering the coast by striking it.</p>\n\n<h2>An Asymmetry in the Planet</h2>\n<p>The difference is not a matter of poor instruments. The Earth spins, and its spin singles out two poles and an equator. Latitude is measured against that natural axis. But nothing physical distinguishes one meridian from another; as the globe turns, each passes beneath the same stars. Zero longitude has to be chosen, and only in 1884 did an international conference recommend Greenwich.</p>\n<p>What does distinguish two meridians is <em>when</em> the sky reaches them. The Earth turns fifteen degrees an hour, so if your local noon falls three hours after noon in Greenwich, you are forty-five degrees west. Longitude is simply a time difference. The question \"where am I?\" becomes \"what time is it somewhere else?\"</p>\n\n<h2>Two Clocks, One in the Sky</h2>\n<p>In 1714 the British Parliament offered up to \u00a320,000 for a method accurate to half a degree. That equals two minutes of time. Over a six-week voyage, it allowed a clock to drift by only about three seconds a day, on a pitching deck, through changing heat and damp. Good pendulum clocks could manage this on land. At sea they were useless, and Isaac Newton doubted that a watch could do the job.</p>\n<p>Many astronomers therefore looked to a clock that could not be jostled. The Moon moves against the stars by roughly its own width each hour, like a hand across a dial. Measure its distance from a known star, compare it with predictions for a reference meridian, and you can read off the time there. The catch was that the Moon's motion is fiendishly complicated, tugged by both Earth and Sun. Only in the 1750s did Tobias Mayer produce tables good enough to use.</p>\n<p>John Harrison, a self-taught Yorkshire clockmaker trained as a carpenter, chose the machine. He spent decades on large sea clocks full of inventions to defeat friction and temperature, then changed course and built something resembling an oversized pocket watch. On its 1761&ndash;62 trial to Jamaica, H4 was reported to be only about five seconds in error once its known rate was allowed for.</p>\n\n<h2>Who Solved It?</h2>\n<p>The popular story casts Harrison as a genius obstructed by jealous astronomers, above all Nevil Maskelyne. There was real friction, and Harrison received his final large payment from Parliament only in 1773, at the age of eighty. But the Board of Longitude had a fair question: was H4 a method, or a single marvel? One superb watch that took years to build could not guide a fleet. The lunar method needed laborious calculation, yet its tables could be printed for anyone, and Maskelyne's <em>Nautical Almanac</em> did so from 1767.</p>\n<p>In practice the rivals became partners. Captains used chronometers for convenience and lunar observations to check them, until later makers simplified the design and brought prices down. The solution was not only an invention but a system of workshops, tables, observatories and training.</p>\n\n<h2>The Same Trick, Still Running</h2>\n<p>Satellite navigation works on a close cousin of Harrison's principle. Each GPS satellite carries atomic clocks and broadcasts the time; a receiver turns tiny delays into distances. Light covers about thirty centimetres in a nanosecond, so the clocks must even be corrected for relativity. We still find out where we are by asking, very carefully, what time it is somewhere else.</p>\n",
+  "tags": [
+    "history-of-science",
+    "navigation",
+    "technology",
+    "astronomy",
+    "time"
+  ],
+  "perspectives": [
+    {
+      "title": "Astronomy Perspective",
+      "description": "The heavens already contain a universal clock. The challenge was prediction, which made the Moon's orbit one of the most practically important problems in Newtonian physics."
+    },
+    {
+      "title": "Engineering Perspective",
+      "description": "Harrison's insight was partly to abandon his own approach. A small, fast-beating balance resisted a ship's motion better than the large machines he had refined for decades."
+    },
+    {
+      "title": "Economics Perspective",
+      "description": "The longitude reward is a classic innovation prize. It drew in outsiders, but it also exposed how hard it is to specify in advance what counts as a solution."
+    },
+    {
+      "title": "Imperial History Perspective",
+      "description": "Better navigation saved sailors' lives and also served naval power, colonization and the slave trade. The meridian that became zero reflects who dominated the charts."
+    }
+  ],
+  "connections": [
+    "GPS and relativistic clock corrections",
+    "The three-body problem and lunar theory",
+    "Pacific wayfinding without instruments",
+    "Innovation prizes and incentive design",
+    "Standard time zones and the railways",
+    "Tacit craft knowledge versus published method",
+    "Symmetry breaking and natural coordinate systems"
+  ],
+  "openQuestions": [
+    "When is a brilliant one-off device a solution, and when is it only a proof that a solution exists?",
+    "Do prizes attract better ideas than grants, or mainly ideas that are easy to judge?",
+    "How should societies back up satellite navigation now that so much depends on one fragile time signal?",
+    "How would we define position and time for travellers far from any planet?"
+  ]
+}
