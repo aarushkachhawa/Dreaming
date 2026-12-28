@@ -1,0 +1,48 @@
+{
+  "id": "20261228-glass-the-solid-that-never-dec-423164",
+  "date": "2026-12-28T10:10:52.221285",
+  "title": "Glass: The Solid That Never Decided to Be One",
+  "question": "Is glass a true solid, or a liquid that ran out of time?",
+  "summary": "Glass has the rigidity of a crystal and the disorder of a liquid. Explaining why it stops flowing remains one of the deepest open problems in condensed matter physics.",
+  "content": "\n    <p>There is a popular story that medieval cathedral windows are thicker at the bottom because glass is secretly a liquid, sagging over the centuries. It is false. The unevenness comes from how the panes were made, and glaziers often seated the heavier edge at the bottom. Estimates of how long window glass would take to flow noticeably at room temperature exceed the age of the universe by an enormous margin. But the myth is a wrong answer to a very good question: if glass is not a liquid, what exactly makes it a solid?</p>\n\n    <h2>Freezing Without Freezing</h2>\n    <p>When water becomes ice, something definite happens. At a sharp temperature the molecules abandon their disorder, snap into a lattice and release latent heat. The solidity of a crystal has a clear explanation: its atoms sit in a repeating pattern, and pushing one means pushing them all.</p>\n\n    <p>Cool a liquid fast enough, though, and it can miss its appointment. It slips below its freezing point still disordered, and as it cools further its viscosity climbs by more than a dozen orders of magnitude over a modest range of temperature. Eventually it is too sluggish to rearrange on any timescale we care to wait for. We call the result a glass. Take a snapshot of its atoms and you would struggle to tell it from the liquid. Nothing obvious about the structure has changed, yet one flows and the other shatters.</p>\n\n    <h2>A Transition Defined by Patience</h2>\n    <p>The glass transition temperature is conventionally set where viscosity reaches about a trillion pascal-seconds, a threshold chosen for human convenience. Cool more slowly and the transition shifts lower, because the liquid has had longer to keep up. So the line between liquid and glass depends partly on the observer's patience. Pitch makes the point vividly: it breaks under a hammer, yet in a famous experiment begun in Queensland in 1927 it has dripped from a funnel roughly once a decade.</p>\n\n    <h2>Kauzmann's Unsettling Extrapolation</h2>\n    <p>In 1948 Walter Kauzmann noticed something odd. A supercooled liquid loses entropy faster than its crystal does as both are cooled. Extend the trend and, at a temperature well above absolute zero, the disordered liquid would have <em>less</em> entropy than the ordered crystal. The glass transition always intervenes before this can be observed. Is that a lucky accident of slowness, or is the slowness a shadow cast by a genuine phase transition hiding underneath, one we could reach only by cooling infinitely slowly?</p>\n\n    <p>Here the theories divide. One family says yes: there is an ideal glass state, a kind of perfect disorder with almost no alternative arrangements left. Another says the thermodynamics is a distraction, and the real story is dynamic: particles are caged by their neighbors, and motion in one place becomes possible only when motion nearby permits it, as in a traffic jam. Both can account for much of the data.</p>\n\n    <h2>Why It Matters</h2>\n    <p>The difficulty is that physics is best at two extremes: perfect order, where symmetry does the work, and perfect randomness, where averages do. Glass is neither. It is a system stuck in one of an astronomical number of nearly equivalent arrangements, carrying a memory of how it got there. That description also fits folding proteins, hard optimization problems and neural networks in training, and tools invented for disordered magnets have migrated into all of these. The windowpane is an everyday reminder that matter need not find its best state. Sometimes it only stops looking.</p>\n    ",
+  "tags": [
+    "physics",
+    "materials-science",
+    "glass",
+    "disorder",
+    "statistical-mechanics"
+  ],
+  "perspectives": [
+    {
+      "title": "Thermodynamic Perspective",
+      "description": "The slowdown reflects a real, hidden phase transition. As a liquid cools it runs out of distinct configurations, and an ideal glass would be the endpoint of that shrinking landscape."
+    },
+    {
+      "title": "Dynamical Perspective",
+      "description": "Nothing special happens to the structure. Glassiness is a jam: mobility spreads only from already mobile regions, and these become vanishingly rare as temperature falls."
+    },
+    {
+      "title": "Materials Perspective",
+      "description": "Disorder is a feature. With no grain boundaries or slip planes, glasses can be transparent, uniform and strong, and depositing them slowly from vapor can yield films as stable as if they had aged for ages."
+    },
+    {
+      "title": "Philosophical Perspective",
+      "description": "If a category depends on how long we are willing to watch, is 'solid' a fact about matter or about the relationship between matter's timescales and ours?"
+    }
+  ],
+  "connections": [
+    "Spin glasses and the physics of disordered magnets",
+    "Jamming in sand, foams and traffic",
+    "Protein folding and rugged energy landscapes",
+    "Optimization problems and simulated annealing",
+    "Entropy and the third law of thermodynamics",
+    "Amber as a naturally aged glass",
+    "Vague boundaries and the sorites paradox"
+  ],
+  "openQuestions": [
+    "Does an ideal glass transition exist, or is it an artifact of extrapolating past what can be measured?",
+    "Is there a hidden structural order in glass that our usual measurements fail to see?",
+    "Why do such chemically different liquids slow down in such similar ways?",
+    "Can any material be made into a glass if it is cooled quickly enough?"
+  ]
+}
