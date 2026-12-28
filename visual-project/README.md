@@ -24,6 +24,30 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-28** — `2026-12-28-golden-joinery.html`: a
+  hundred-and-forty-fifth technique, and the archive's first kintsugi. A tea
+  bowl on a lacquer table, by a paper screen with snow light behind it. It is
+  struck, comes apart, and is mended the Japanese way: the edges glued with
+  lacquer, a red line of it laid over each join, and gold dust put down while
+  the line is still tacky. Then it is used again, and broken again. The
+  cracks are grown, not drawn. Left alone each would run straight, which on a
+  curved wall means along a geodesic; the grain of the clay makes it wander,
+  near the rim it turns to meet the edge square, and it stops where it meets
+  another crack of the same blow. It runs clean through an old mend, because
+  a mended wall pulls like a whole one. All of it happens on one flat disc,
+  the bowl unrolled from the middle of its floor to its rim: shards are what
+  is left between the lines, gold is the distance to the nearest one, and the
+  crumbs too small to find are filled with gold. Shadows come from twelve
+  places on the screen. The steering is a rule of thumb and not a stress
+  calculation; the shards hang in the air where real ones would drop; the
+  glazes are painted by eye; and the lacquer, which takes weeks to harden,
+  takes seconds. After six mends another bowl is brought. Click the bowl to
+  break it there. O opens every seam it has ever had, drag to turn, wheel
+  closer, 1-4 bowl (black Raku, celadon, Hagi, hare's fur tenmoku), N another
+  like it, M gold, silver or red lacquer, L light (snow, late sun, a paper
+  lamp), A stops it breaking by itself, E exposure, H hides text, space
+  holds. Open the file directly in a browser (WebGL2).
+
 - **2026-12-27** — `2026-12-27-thousand-flowers.html`: a
   hundred-and-forty-fourth technique, and the archive's first paperweight. A
   millefiori glass on a walnut desk by the window, with the sun coming in low

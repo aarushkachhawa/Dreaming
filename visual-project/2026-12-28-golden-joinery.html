@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Golden Joinery</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#0b0908; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
+  #hud, #hint { position:fixed; left:16px; color:#f1e9dc; font-family:'Courier New', monospace; pointer-events:none; user-select:none;
+    background:rgba(12,8,6,.55); border-radius:4px; width:fit-content; }
+  #hud { top:14px; padding:6px 10px; font-size:12.5px; line-height:1.55; max-width:min(720px, calc(100% - 52px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #hud span { display:block; opacity:.85; }
+  #hud #l2 { color:#f3cd7e; opacity:1; }
+  #hint { bottom:14px; padding:4px 9px; font-size:11.5px; opacity:.85; max-width:calc(100% - 50px); }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#f1e9dc;
+    font-family:'Courier New', monospace; font-size:13px; padding:24px; text-align:center; }
+  @media (max-width:640px){ #hud{ font-size:10px; line-height:1.4; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Golden Joinery</b><span id="l1"></span><span id="l2"></span></div>
+<div id="hint">click the bowl to break it there &middot; drag to turn &middot; wheel closer &middot; O open every seam &middot; 1-4 bowl &middot; N another like it &middot; M gold, silver, red lacquer &middot; L light &middot; A by itself &middot; E exposure &middot; H text &middot; space holds</div>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+// Golden joinery. A tea bowl, broken and mended, and broken and mended.
+//
+// A crack here is a line grown across the curved wall of the bowl. Left alone it would run straight, which on a curved
+// surface means along a geodesic; the grain of the clay makes it wander, and near the rim it turns to meet the edge
+// square, because there is nothing beyond the edge to pull along it. It stops when it runs into another crack of the
+// same blow. It runs straight through an old mend, because a mended wall pulls like a whole one.
+//
+// Everything is worked out on one flat disc: the bowl unrolled from the middle of its floor (centre) to its rim (edge).
+// Cracks are lines on the disc, shards are what is left between them, and the gold is the distance to the nearest line.
+
+const $ = id => document.getElementById(id), cv = $('c');
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false, powerPreference:'high-performance' });
+const fail = m => { $('err').style.display = 'flex'; $('err').textContent = m; };
+if (!gl) { fail('This piece needs WebGL2.'); return; }
+if (!gl.getExtension('EXT_color_buffer_float')) { fail('This piece needs floating-point render targets (EXT_color_buffer_float).'); return; }
+
+const TAU = Math.PI * 2, AT = 2048, SMAX = 1.03, K = 0.5 / 1.04;          // atlas size, how far past the rim it goes, its scale
+const NS = 132, NL = 14, NT = 320, NSH = 12, SHR = 1024;                  // rows, rows round the lip, columns, shadow maps
+const clamp = (x, a, b) => Math.min(b, Math.max(a, x)), sm = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); };
+let seed = 1;
+const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+const gauss = () => Math.sqrt(-2 * Math.log(1 - rnd())) * Math.cos(TAU * rnd());
+
+// ---------------- the bowls (centimetres) ----------------
+const BOWLS = [
+  { name:'black Raku', p:[[0,1.15],[2,1.15],[3.9,1.42],[4.95,2.4],[5.35,4],[5.38,6],[5.22,8.1]], t:.58, foot:2.5, wob:1.5 },
+  { name:'celadon', p:[[0,1.0],[1.8,1.05],[3.6,1.75],[5.3,3.25],[6.5,5.0],[7.15,6.9]], t:.38, foot:2.35, wob:.35 },
+  { name:'Hagi', p:[[0,1.1],[2,1.12],[3.9,1.75],[5.15,3.2],[5.8,5.1],[6.25,7.4]], t:.50, foot:2.5, wob:1.2 },
+  { name:"hare's fur tenmoku", p:[[0,1.0],[1.5,1.1],[3.0,2.05],[4.7,3.9],[5.95,5.7],[6.1,6.3],[6.5,7.0]], t:.42, foot:2.0, wob:.4 } ];
+let kind = 0, bowlSeed = 1, B, M, R, S, ph = [], H = 7;                  // M: middle line of the wall; S its length
+function shape() {
+  B = BOWLS[kind]; const P = B.p, cr = (a, b, c, d, t) => .5 * (2*b + (c - a)*t + (2*a - 5*b + 4*c - d)*t*t + (3*b - a - 3*c + d)*t*t*t), F = [];
+  for (let i = 0; i < P.length - 1; i++) { const a = i ? P[i-1] : [-P[1][0], P[1][1]], d = P[i+2] || [2*P[i+1][0] - P[i][0], 2*P[i+1][1] - P[i][1]];
+    for (let k = 0; k < 60; k++) F.push([cr(a[0], P[i][0], P[i+1][0], d[0], k/60), cr(a[1], P[i][1], P[i+1][1], d[1], k/60)]); }
+  F.push(P[P.length-1]); const L = [0]; for (let i = 1; i < F.length; i++) L.push(L[i-1] + Math.hypot(F[i][0] - F[i-1][0], F[i][1] - F[i-1][1]));
+  S = L[L.length-1]; M = []; let j = 0; for (let i = 0; i <= 512; i++) { const q = i / 512 * S; while (j < L.length - 2 && L[j+1] < q) j++; const f = clamp((q - L[j]) / (L[j+1] - L[j]), 0, 1); M.push([F[j][0] + (F[j+1][0] - F[j][0])*f, F[j][1] + (F[j+1][1] - F[j][1])*f]); }
+  H = P[P.length-1][1]; ph = []; for (let i = 0; i < 8; i++) ph.push(rnd() * TAU);
+}
+const mid = s => { const x = clamp(s, 0, 1) * 512, i = Math.min(511, Math.floor(x)), f = x - i, a = M[i], b = M[i+1]; return [a[0] + (b[0]-a[0])*f, a[1] + (b[1]-a[1])*f, (b[0]-a[0])*512/S, (b[1]-a[1])*512/S]; };
+// a place in the wall: s from floor to rim, th round, k through the wall from inside (0) to outside (1)
+function wall(s, th, k) {
+  s = clamp(s, 0, 1); const m = mid(s), e = .32 / S, l = s > 1 - e ? Math.sqrt(Math.max(0, 1 - ((s - 1 + e) / e) ** 2)) : 1, w = B.wob;
+  let t = B.t * (1.35 - .35 * sm(.1, .5, s)) * l * (k - .5), r = m[0] + m[3] * t, y = m[1] - m[2] * t;
+  r = Math.max(r, 0); const o = k * sm(0, .3, s); r += o * w * .030 * Math.sin(y * 4.2 + th + ph[0]) + (1 - k) * .016 * sm(.1, .5, s) * Math.sin(y * 5.0 + th);
+  const f = k * sm(B.foot - .55, B.foot - .42, m[0]) * sm(B.foot + .46, B.foot + .30, m[0]); y = y * (1 - f) + f * 0;
+  const a = sm(.25, 1, s) * w; r *= 1 + a * (.013 * Math.sin(2*th + ph[1] + y*.12) + .009 * Math.sin(3*th + ph[2] - y*.2) + .006 * Math.sin(5*th + ph[3]));
+  y += a * s*s*s * (.13 * Math.sin(th + ph[4]) + .09 * Math.sin(3*th + ph[5]) + .04 * Math.sin(5*th + ph[6]));
+  return [r * Math.cos(th), y, r * Math.sin(th)];
+}
+const wallXY = (x, y, k) => wall(Math.hypot(x, y), Math.atan2(y, x), k);
+const sub = (a, b) => [a[0]-b[0], a[1]-b[1], a[2]-b[2]], cross = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]], dot = (a, b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+const nrm = a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0]/l, a[1]/l, a[2]/l]; };
+
+// ---------------- cracks ----------------
+// a crack is [[x, y, run], ...] on the disc, run being the distance the break had travelled
+let old = [], now = [], hit = null;
+const step = (x, y, al, h) => { const s = Math.hypot(x, y), th = Math.atan2(y, x), f = al - th, m = mid(s), g = s < .02 ? 1/S : s / Math.max(m[0], 1e-3), a = Math.cos(f) * h / S, b = Math.sin(f) * h * g; return [x + a * Math.cos(th) - b * Math.sin(th), y + a * Math.sin(th) + b * Math.cos(th)]; };
+function meets(ax, ay, bx, by, list) {
+  let best = null; for (const c of list) for (let i = 1; i < c.length; i++) { const p = c[i-1], q = c[i], rx = bx-ax, ry = by-ay, sx = q[0]-p[0], sy = q[1]-p[1], d = rx*sy - ry*sx; if (Math.abs(d) < 1e-14) continue;
+    const t = ((p[0]-ax)*sy - (p[1]-ay)*sx) / d, u = ((p[0]-ax)*ry - (p[1]-ay)*rx) / d; if (t > 1e-6 && t <= 1 && u >= 0 && u <= 1 && (!best || t < best[0])) best = [t, ax + rx*t, ay + ry*t]; }
+  return best;
+}
+function run(x, y, al, d0, list) {
+  const h = .09, c = [[x, y, d0]]; let curl = 0, d = d0;
+  for (let i = 0; i < 420; i++) {
+    const s = Math.hypot(x, y), th = Math.atan2(y, x), m = mid(s), f = al - th;
+    al += Math.sin(f) * (s < .02 ? 0 : (1 - m[2]) / Math.max(m[0], .05)) * h;                                   // straight on, on a curved wall
+    curl += -curl * .10 + gauss() * .085; al += curl * h + gauss() * .055; if (rnd() < .020) al += gauss() * .33;  // the grain of the clay
+    if (Math.cos(f) > -.2) al -= Math.sin(f) * .16 * sm(1 - 2.4 / S, 1, s);                                        // square to the free edge
+    const q = step(x, y, al, h); d += h; const e = i ? meets(x, y, q[0], q[1], list) : null;
+    if (e) { c.push([e[1], e[2], d]); return c; }
+    c.push([q[0], q[1], d]); x = q[0]; y = q[1]; if (Math.hypot(x, y) > SMAX + .012) return c;
+  }
+  return c;
+}
+function strike(x, y) {
+  const list = [], n = 3 + Math.floor(rnd() * 2.6), R0 = .20 + .22 * rnd() * rnd() + .05, loop = [], a0 = rnd() * TAU, m = 18;
+  for (let i = 0; i < m; i++) { const a = a0 + i / m * TAU, p = step(x, y, a, R0 * (1 + .55 * (rnd() - .5) + .28 * Math.sin(2*a + a0))); loop.push([p[0], p[1], 0]); }
+  loop.push(loop[0].slice()); list.push(loop);
+  for (let i = 0; i < n; i++) { const j = Math.round((i + (rnd() - .5) * .55) / n * m + m) % m, p = loop[j]; if (Math.hypot(p[0], p[1]) > .985) continue; const c = run(p[0], p[1], a0 + j / m * TAU, 0, list); if (c.length > 6) list.push(c); }
+  // the wall bends round the blow and gives way across, from one crack to the next
+  const rays = list.slice(1); let want = 1 + Math.floor(rnd() * 2.4);
+  for (let t = 0; t < 14 && want > 0; t++) { const c = rays[Math.floor(rnd() * rays.length)]; if (!c) break; const i = 24 + Math.floor(rnd() * 70); if (i > c.length - 14) continue; const p = c[i], q = c[i+1], side = rnd() < .5 ? 1 : -1;
+    const th = Math.atan2(p[1], p[0]), s = Math.hypot(p[0], p[1]), md = mid(s), dx = q[0]-p[0], dy = q[1]-p[1], u = (dx*Math.cos(th) + dy*Math.sin(th)) * S, v = (-dx*Math.sin(th) + dy*Math.cos(th)) * md[0] / Math.max(s, .02);
+    if (s > .95) continue; const e = run(p[0], p[1], th + Math.atan2(v, u) + side * (.75 + .8 * rnd()), p[2], list); if (e.length > 16) { list.push(e); want--; } }
+  let far = 0; for (const c of list) for (const p of c) far = Math.max(far, p[2]); for (const c of list) for (const p of c) p[2] /= far;
+  return list;
+}
+const lengthOf = list => { let L = 0; for (const c of list) for (let i = 1; i < c.length; i++) if (Math.hypot(c[i][0], c[i][1]) <= 1) { const a = wallXY(c[i-1][0], c[i-1][1], 1), b = wallXY(c[i][0], c[i][1], 1); L += Math.hypot(a[0]-b[0], a[1]-b[1], a[2]-b[2]); } return L; };
+
+// ---------------- shards ----------------
+const lab = new Uint8Array(AT * AT), lost = new Uint8Array(AT * AT * 2), stack = new Int32Array(AT * AT), quadOf = new Int32Array(AT * AT).fill(-1);
+const rows = []; const px = v => (v * K + .5) * AT;
+let pieces = [], baseIdx;
+function rowTable() {
+  rows.length = 0; const e = .32 / S; for (let i = 0; i <= NS; i++) rows.push(i / NS * (1 - e)); for (let i = 1; i <= NL; i++) rows.push(1 - e + e * Math.sin(i / NL * Math.PI / 2));
+  const at = new Uint8Array(4097); let r = 0; for (let i = 0; i <= 4096; i++) { while (r < rows.length - 2 && rows[r+1] < i / 4096) r++; at[i] = r; }
+  for (let j = 0; j < AT; j++) for (let i = 0; i < AT; i++) { const x = ((i + .5) / AT - .5) / K, y = ((j + .5) / AT - .5) / K, s = Math.sqrt(x*x + y*y); if (s > SMAX) { quadOf[j*AT+i] = -1; continue; }
+    let t = Math.atan2(y, x) / TAU; if (t < 0) t += 1; quadOf[j*AT+i] = at[Math.min(4096, Math.floor(s * 4096))] * NT + Math.min(NT - 1, Math.floor(t * NT)); }
+}
+function shards(list) {
+  for (let i = 0; i < AT * AT; i++) lab[i] = quadOf[i] < 0 ? 254 : 0;
+  for (const c of list) for (let i = 1; i < c.length; i++) { let x0 = Math.floor(px(c[i-1][0])), y0 = Math.floor(px(c[i-1][1])); const x1 = Math.floor(px(c[i][0])), y1 = Math.floor(px(c[i][1])), dx = Math.abs(x1-x0), dy = -Math.abs(y1-y0), sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1; let e = dx + dy;
+    for (;;) { if (x0 >= 0 && y0 >= 0 && x0 < AT && y0 < AT) lab[y0*AT + x0] = 255; if (x0 === x1 && y0 === y1) break; const e2 = 2*e; if (e2 >= dy) { e += dy; x0 += sx; } if (e2 <= dx) { e += dx; y0 += sy; } } }
+  pieces = []; let id = 0;
+  for (let i0 = 0; i0 < AT * AT; i0++) { if (lab[i0] !== 0) continue; id++; if (id > 250) { lab[i0] = 250; continue; } let sp = 0, n = 0, area = 0, cx = 0, cy = 0, cz = 0; stack[sp++] = i0; lab[i0] = id;
+    while (sp) { const p = stack[--sp]; if (n++ % 97 === 0) { const x = ((p % AT + .5) / AT - .5) / K, y = ((Math.floor(p / AT) + .5) / AT - .5) / K, s = Math.hypot(x, y); if (s <= 1) { const w = wallXY(x, y, .5), a = mid(s)[0] / Math.max(s, .01) * S; area += a; cx += w[0]*a; cy += w[1]*a; cz += w[2]*a; } }
+      if (lab[p-1] === 0) { lab[p-1] = id; stack[sp++] = p-1; } if (lab[p+1] === 0) { lab[p+1] = id; stack[sp++] = p+1; } if (lab[p-AT] === 0) { lab[p-AT] = id; stack[sp++] = p-AT; } if (lab[p+AT] === 0) { lab[p+AT] = id; stack[sp++] = p+AT; } }
+    const cell = 1 / (AT * K) ** 2; pieces.push({ id, n, area:n * cell * (area ? area / Math.ceil(n / 97) : 40), c:area ? [cx/area, cy/area, cz/area] : [0, 3, 0], none:!area }); }
+  for (let pass = 0; pass < 3; pass++) for (let p = AT; p < AT * AT - AT; p++) if (lab[p] === 255) { for (const q of [p-1, p-AT, p+1, p+AT]) if (lab[q] < 251) { lab[p] = lab[q]; break; } }
+  // which quads of the bowl each shard needs
+  const lists = pieces.map(() => []), seen = new Uint8Array(NT * (rows.length - 1) * 4), last = new Int32Array(pieces.length + 256).fill(-1);
+  const own = new Map();
+  for (let p = 0; p < AT * AT; p++) { const l = lab[p], q = quadOf[p]; if (l > 250 || l === 0 || q < 0) continue; if (last[l] === q) continue; last[l] = q; const a = q * 4; let k = 0; while (k < 4 && seen[a+k] && seen[a+k] !== l) k++; if (k < 4) { if (seen[a+k] === l) continue; seen[a+k] = l; } else { const key = q * 256 + l; if (own.has(key)) continue; own.set(key, 1); } if (lists[l-1]) lists[l-1].push(q); }
+  // a quad can be smaller than a texel near the middle of the floor
+  for (let q = 0; q < NT * (rows.length - 1); q++) if (!seen[q*4]) { const r = Math.floor(q / NT), s = (rows[r] + rows[r+1]) / 2, t = (q % NT + .5) / NT * TAU, l = lab[Math.floor(px(s*Math.sin(t))) * AT + Math.floor(px(s*Math.cos(t)))]; if (lists[l-1]) lists[l-1].push(q); }
+  const idx = []; pieces.forEach((P, i) => { P.at = idx.length; for (const q of lists[i]) quad(idx, q); P.cnt = idx.length - P.at; });
+  gl.bindVertexArray(vaoS); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, iboS); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), gl.DYNAMIC_DRAW);
+  edges(list); bind(3, gl.TEXTURE_2D, tId); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, AT, AT, gl.RED_INTEGER, gl.UNSIGNED_BYTE, lab);
+  // how each goes when the bowl comes apart; the one with the middle of the floor stays where it is
+  const mid0 = lab[(AT/2) * AT + AT/2];
+  for (const P of pieces) { const l = P.c[1] / H; P.stay = P.id === mid0 && P.area > 14; P.lost = P.area < .55 || P.none; const out = nrm([P.c[0], 0, P.c[2]]), k = 1.5 + 1.6 * l; P.go = [out[0]*k, .35 + 2.3 * l * l, out[2]*k]; P.ax = nrm([gauss(), gauss() * .5, gauss()]); P.an = (.10 + .42 * l) * (.6 + .6 * rnd()); }
+}
+function quad(idx, q) { const r = Math.floor(q / NT), t = q % NT, a = r * (NT + 1) + t, b = a + NT + 1, o = rows.length * (NT + 1); idx.push(a, b, a+1, a+1, b, b+1, o+a, o+a+1, o+b, o+a+1, o+b+1, o+b); }
+// the broken faces: every crack drawn through the thickness of the wall, once for the shard on either side
+function edges(list) {
+  const V = [], per = pieces.map(() => []), T = 4, at = (x, y) => lab[clamp(Math.floor(px(y)), 0, AT-1) * AT + clamp(Math.floor(px(x)), 0, AT-1)];
+  for (const c of list) for (let i = 1; i < c.length; i++) { const a = c[i-1], b = c[i]; if (Math.hypot(a[0], a[1]) > 1.004 && Math.hypot(b[0], b[1]) > 1.004) continue; const l = Math.hypot(b[0]-a[0], b[1]-a[1]); if (l < 1e-7) continue; const nx = -(b[1]-a[1]) / l, ny = (b[0]-a[0]) / l, mx = (a[0]+b[0])/2, my = (a[1]+b[1])/2, o = 2.2 / (AT * K);
+    const A = [], C = []; for (let k = 0; k <= T; k++) { A.push(wallXY(a[0], a[1], k/T)); C.push(wallXY(b[0], b[1], k/T)); }
+    let n = nrm(cross(sub(C[2], A[2]), sub(A[T], A[0]))); const u = sub(wallXY(mx + nx*.01, my + ny*.01, .5), wallXY(mx, my, .5)); if (dot(n, u) < 0) n = n.map(v => -v);
+    for (const sd of [1, -1]) { const id = at(mx + nx*o*sd, my + ny*o*sd); if (!per[id-1]) continue; const b0 = V.length / 9; for (let k = 0; k <= T; k++) { V.push(...A[k], -n[0]*sd, -n[1]*sd, -n[2]*sd, a[0], a[1], 2 + k/T, ...C[k], -n[0]*sd, -n[1]*sd, -n[2]*sd, b[0], b[1], 2 + k/T); if (k < T) { const j = b0 + 2*k; per[id-1].push(j, j+1, j+2, j+1, j+3, j+2); } } } }
+  const idx = []; pieces.forEach((P, i) => { P.eat = idx.length; for (const v of per[i]) idx.push(v); P.ecnt = idx.length - P.eat; });
+  gl.bindVertexArray(vaoE); gl.bindBuffer(gl.ARRAY_BUFFER, vboE); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(V), gl.DYNAMIC_DRAW); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, iboE); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), gl.DYNAMIC_DRAW);
+}
+
+// ---------------- shaders ----------------
+const COM = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2DArrayShadow; precision highp usampler2D;
+uniform vec3 uLC, uLU, uLV, uLN, uLCol, uBack, uRoom; uniform float uBars;
+float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float h31(vec3 p){ p = fract(p * .1031); p += dot(p, p.zyx + 31.32); return fract((p.x + p.y) * p.z); }
+vec3 h33(vec3 p){ p = fract(p * vec3(.1031, .1030, .0973)); p += dot(p, p.yxz + 33.33); return fract((p.xxy + p.yxx) * p.zyx); }
+float vn3(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3.0 - 2.0*f); vec2 e = vec2(0, 1);
+  return mix(mix(mix(h31(i), h31(i+e.yxx), f.x), mix(h31(i+e.xyx), h31(i+e.yyx), f.x), f.y), mix(mix(h31(i+e.xxy), h31(i+e.yxy), f.x), mix(h31(i+e.xyy), h31(i+e.yyy), f.x), f.y), f.z); }
+float fbm3(vec3 p){ float s = 0.0, a = .5; for (int i = 0; i < 4; i++) { s += a * vn3(p); p = p * 2.03 + 11.7; a *= .5; } return s; }
+float box(float x, float w){ return smoothstep(-w, w, x + 1.0) * smoothstep(-w, w, 1.0 - x); }
+// paper screens: a lit one that is the light, and a dim one across the room
+float shoji(vec2 q, vec2 n, vec2 w){ float m = box(q.x, w.x) * box(q.y, w.y); vec2 c = abs(fract((q*.5 + .5) * n + .5) - .5) / n * 2.0; vec2 bw = vec2(.012, .010), g = smoothstep(bw - w*.6, bw + w*.6 + .003, c); vec2 k = clamp(w * n * .9, 0.0, 1.0); g = mix(g, vec2(.93), k); return m * mix(1.0, g.x * g.y, uBars); }
+vec3 env(vec3 o, vec3 d, float w){
+  float up = d.y; vec3 c = uRoom * (.55 + .45 * smoothstep(-.3, .8, up)) * (1.0 + .8 * max(0.0, dot(normalize(vec3(d.x, 0, d.z) + 1e-4), -normalize(uLC * vec3(1, 0, 1)))));
+  if (d.z < -.02) { float t = (-95.0 - o.z) / d.z; vec3 p = o + d*t; float ww = w*t; vec2 q = (p.xy - vec2(-34, 31)) / vec2(41, 27); 
+    float s = shoji(q, vec2(6, 4), ww / vec2(41, 27)); vec3 wl = uRoom * (.75 + .9 * exp(-abs(p.x + 60.0) * .018)) * (.85 + .3 * vn3(vec3(p.xy * .09, 2.0))); c = mix(wl, c, smoothstep(75.0, 110.0, p.y)); if (p.y < 1.0) c *= .6; c = mix(c, uBack * (.75 + .25 * q.y), s); }
+  float dn = dot(d, uLN); if (dn < -.01) { float t = dot(uLC - o, uLN) / dn; if (t > 0.0) { vec3 q = o + d*t - uLC; vec2 h = vec2(length(uLU), length(uLV)), a = vec2(dot(q, uLU), dot(q, uLV)) / (h*h), ww = w*t/h + .004; float s = shoji(a, vec2(5, 5), ww); c = mix(c, uLCol * (.86 + .14 * a.y), s / (1.0 + .5*dot(ww, ww))); } }
+  return c;
+}
+`;
+const SHD = `
+uniform sampler2DArrayShadow uSh; uniform mat4 uLM[${NSH}]; uniform vec3 uLP[${NSH}]; uniform float uArea;
+vec4 light(vec3 p, vec3 n, float bias){ // what reaches here from each part of the screen; w: the share of it that is not blocked
+  float E = 0.0, F = 0.0, rot = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))) * 6.2831853;
+  for (int i = 0; i < ${NSH}; i++) { vec3 l = uLP[i] - p; float d2 = dot(l, l); l /= sqrt(d2); float g = max(0.0, dot(n, l)) * max(0.0, -dot(l, uLN)) * uArea / (d2 * float(${NSH})); if (g <= 0.0) continue; F += g;
+    vec4 q = uLM[i] * vec4(p + n * bias, 1); q.xyz = q.xyz / q.w * .5 + .5; if (q.x < 0.0 || q.y < 0.0 || q.x > 1.0 || q.y > 1.0) { E += g; continue; }
+    float a = rot + float(i) * 2.4; vec2 o = vec2(cos(a), sin(a)) * .0045; E += g * .5 * (texture(uSh, vec4(q.xy + o, float(i), q.z - .0004)) + texture(uSh, vec4(q.xy - o*.45, float(i), q.z - .0004))); }
+  return vec4(vec3(E / 3.14159), F > 0.0 ? E / F : 0.0);
+}
+`;
+const VB = `#version 300 es
+precision highp float; layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec2 aA; layout(location=3) in float aS;
+uniform mat4 uVP, uM; out vec3 vP, vW, vN; out vec2 vA; out float vS;
+void main(){ vP = aP; vec4 w = uM * vec4(aP, 1); vW = w.xyz; vN = mat3(uM) * aN; vA = aA; vS = aS; gl_Position = uVP * w; }`;
+const IDF = `
+uniform usampler2D uId; uniform int uMe;
+bool mine(vec2 a){ if (uMe == 0) return true; vec2 q = (a * ${K} + .5) * ${AT}.0 - .5, i = floor(q), f = q - i; ivec2 p = ivec2(i); uint m = uint(uMe);
+  float s = 0.0; if (texelFetch(uId, p, 0).r == m) s += (1.0-f.x)*(1.0-f.y); if (texelFetch(uId, p + ivec2(1,0), 0).r == m) s += f.x*(1.0-f.y); if (texelFetch(uId, p + ivec2(0,1), 0).r == m) s += (1.0-f.x)*f.y; if (texelFetch(uId, p + 1, 0).r == m) s += f.x*f.y; return s >= .499; }
+`;
+const DF = `#version 300 es
+precision highp float; precision highp int; precision highp usampler2D; in vec2 vA; in float vS;` + IDF + `void main(){ if (vS < 1.5 && !mine(vA)) discard; }`;
+const BF = COM + SHD + IDF + `
+in vec3 vP, vW, vN; in vec2 vA; in float vS; out vec4 o;
+uniform vec3 uEye, uMet, uDraw; uniform float uS, uH, uRim, uOpen, uSeed, uFront[3], uLostMe, uAllOld; uniform int uKind; uniform sampler2D uOld, uNew, uLost; uniform vec3 uTabC;
+float cells(vec3 p){ vec3 i = floor(p), f = fract(p); float a = 9.0, b = 9.0; for (int x = -1; x <= 1; x++) for (int y = -1; y <= 1; y++) for (int z = -1; z <= 1; z++) { vec3 g = vec3(x, y, z), r = g + h33(i + g) - f; float d = dot(r, r); if (d < a) { b = a; a = d; } else if (d < b) b = d; } return sqrt(b) - sqrt(a); }
+float lowAt(float th){ return 1.0 + .55 * vn3(vec3(cos(th)*1.6, sin(th)*1.6, uSeed)) + .25 * vn3(vec3(cos(th)*5.0, sin(th)*5.0, uSeed + 4.0)) - (uKind == 0 ? 9.0 : 0.0); }
+// the relief of the glaze, as a height at a place, so that its slope can be asked for exactly
+float relief(vec3 P, float in_, bool face, float fine){
+  vec3 p = P + uSeed * 7.31; if (face) return .045 * vn3(p * 7.0) + .020 * vn3(p * 19.0) * fine; float h = 0.0;
+  if (uKind == 0) h = -.030 * smoothstep(.62, .88, vn3(p * 5.5)) * fine + .045 * vn3(p * 1.1) + .008 * vn3(p * 3.7);
+  else if (uKind == 1) h = .012 * vn3(p * .9);
+  else if (uKind == 2) h = .040 * vn3(p * 1.5) + .010 * vn3(p * 4.0) - .018 * smoothstep(.74, .88, vn3(p * 5.0)) * fine;
+  else h = .018 * vn3(p * .9) + .004 * vn3(p * vec3(6.0, .8, 6.0)) * fine;
+  float e = P.y - lowAt(atan(P.z, P.x)), o = 1.0 - in_; return h + o * .11 * smoothstep(0.0, .10, e) * (1.0 + .7 * exp(-max(e, 0.0) * 5.0)) + o * .006 * vn3(p * 15.0) * fine * smoothstep(.02, -.02, e);
+}
+// uphill on the disc, turned into a direction on the bowl
+vec3 slope(sampler2D T, vec3 n, float inS){ float s = max(length(vA), .02), th = atan(vA.y, vA.x), q = 1.5 / (${K} * ${AT}.0); vec2 e = vA / s, f = vec2(-e.y, e.x), a = vA * ${K} + .5; float k = ${K};
+  float ds = texture(T, a + e*q*k).r - texture(T, a - e*q*k).r, dt = texture(T, a + f*q*k).r - texture(T, a - f*q*k).r; vec3 et = vec3(-sin(th), 0, cos(th)), es = normalize(cross(n, et)); if (dot(es, vec3(cos(th), 1.0, sin(th))) < 0.0) es = -es;
+  return es * ds / (2.0*q*uS) + et * dt / (2.0*q * max(length(vP.xz), .02) / s); }
+void main(){
+  bool face = vS > 1.5; if (!face && !mine(vA)) discard;
+  vec3 n = normalize(vN), v = normalize(uEye - vW), alb, p = vP + uSeed * 7.31; if (dot(n, v) < 0.0 && face) n = -n;
+  float rough = .3, F0 = .045, in_ = face ? .5 : 1.0 - vS, th = atan(vP.z, vP.x), clay = 0.0, px = max(length(fwidth(vP)), 1e-4), y = vP.y; vec3 raw;
+  // ---- glaze
+  float low = lowAt(th), n1 = fbm3(p * .55), n2 = fbm3(p * 1.9 + 5.0), n3 = vn3(p * 13.0);
+  if (uKind == 0) { // black Raku: pulled from the kiln glowing, and cooled in air
+    float r = smoothstep(.50, .72, n1 + .25 * (n2 - .5)); alb = mix(vec3(.0105, .0092, .0088), vec3(.070, .022, .012), r * .8); alb = mix(alb, vec3(.035, .030, .026), smoothstep(.55, .75, n2) * .6);
+    float pit = smoothstep(.66, .84, vn3(p * 6.5)) ; rough = .20 + .22 * n2 + .22 * pit; raw = vec3(.20, .13, .085);
+  } else if (uKind == 1) { // celadon: a little iron, starved of air, in a glaze deep enough to be a colour
+    float pool = in_ * smoothstep(2.6, 1.0, y) + (1.0 - in_) * smoothstep(.6, 0.0, y - low) * .8, thin = smoothstep(uH - .35, uH + .05, y); alb = mix(vec3(.330, .455, .372), vec3(.165, .300, .235), clamp(pool + .55 * (n1 - .35), 0.0, 1.0)); alb = mix(alb, vec3(.50, .44, .34), thin * .7); alb *= .93 + .14 * n2;
+    vec3 q = p * 1.15 + .35 * vec3(n2, n1, n2); float c1 = cells(q), c2 = cells(q * 2.7 + 9.0); float a = 1.0 - smoothstep(.004, .010 + px * 1.6, c1), b = 1.0 - smoothstep(.012, .012 + px * 6.0 + .02, c2); alb = mix(alb, vec3(.115, .070, .035), .58 * a + .20 * b * (1.0 - a)); rough = .075; raw = vec3(.19, .075, .035);
+  } else if (uKind == 2) { // Hagi: soft clay, a milky ash glaze that crawls, and pink where the fire got to it
+    float run = vn3(vec3(cos(th)*3.2, sin(th)*3.2, y*.22 + uSeed)), wh = smoothstep(.38, .72, run * .6 + n1 * .5 + .05 * (y - 4.0)); alb = mix(vec3(.50, .270, .175), vec3(.70, .60, .50), wh); float sp = smoothstep(.62, .74, vn3(p * 1.5 + 30.0)); alb = mix(alb, vec3(.56, .255, .185), sp * .55 * (1.0 - .5*wh)); alb *= .88 + .24 * n2;
+    float c1 = cells(p * 2.1 + .5 * n2), a = 1.0 - smoothstep(.004, .010 + px * 2.4, c1); alb = mix(alb, vec3(.24, .13, .085), .34 * a * smoothstep(.30, .60, n1)); rough = .27; raw = vec3(.46, .27, .17);
+  } else { // hare's fur: iron coming out of a black glaze as it runs
+    float a = th * 1.0, down = clamp((uH - y) / uH, 0.0, 1.0), fur = vn3(vec3(cos(a)*46.0, sin(a)*46.0, y*.55 + uSeed)) * .6 + vn3(vec3(cos(a)*95.0, sin(a)*95.0, y*1.1)) * .4; float f = smoothstep(.40 + .33 * down, .78 + .20 * down, fur + .13 * n1);
+    alb = mix(vec3(.0085, .0080, .0105), vec3(.30, .165, .060), f * smoothstep(1.0, .15, down)); alb = mix(alb, vec3(.115, .038, .012), smoothstep(.13, .0, down) * .92); rough = .085 + .10 * f; raw = vec3(.060, .038, .030);
+  }
+  if (!face) { float edge = y - low, out_ = 1.0 - in_; clay = out_ * smoothstep(px, -px, edge); }
+  if (face) { clay = 1.0; float e = min(vS - 2.0, 3.0 - vS); float g = smoothstep(.07, .04, e + .02 * (n3 - .5)); raw = mix(raw, vec3(dot(raw, vec3(.33))) * vec3(1.15, 1.0, .88), .45) * 1.3; raw = mix(raw, alb, g * .85); }
+  if (clay > 0.0) { float g = vn3(p * 17.0); vec3 c = raw * (.72 + .5 * n2) * (.86 + .28 * g); alb = mix(alb, c, clay); rough = mix(rough, .78, clay); F0 = mix(F0, .028, clay); }
+  // ---- mends
+  float gold = 0.0, dust = 0.0; vec2 uv = vA * ${K} + .5; vec3 G = vec3(0); float flat_ = 0.0;
+  if (!face) {
+    vec4 A = texture(uOld, uv), C = texture(uNew, uv); vec2 L = texture(uLost, uv).rg; float wv = vn3(vP * 2.1 + 3.0), wf = vn3(vP * 8.0), w = .040 + .050 * wv * wv + .012 * wf, aa = px * .75;
+    float k = max(smoothstep(w + aa, w - aa, A.r), smoothstep(.5 - .1, .5 + .1, L.r)), rim = max(smoothstep(w + .016 + aa, w + .016 - aa, A.r), k);
+    alb = mix(alb, vec3(.105, .012, .007), rim * .9); rough = mix(rough, .25, rim); gold = k; flat_ = k; if (k > 0.0) G = slope(uOld, n, in_) * -1.1 * min(1.0, A.r / w) * k * (1.0 - smoothstep(.2, .6, L.r));
+    // the newest break: a hairline, then lacquer, then metal, each following the way the crack ran
+    float f = C.g, cr = smoothstep(uFront[0], uFront[0] - .01, f), lq = smoothstep(uFront[1], uFront[1] - .03, f), gd = smoothstep(uFront[2], uFront[2] - .10, f + .05 * (wf - .5)); float hl = max(.006, px * .6);
+    float ins = smoothstep(.4, .6, L.g); if (ins > .0) { lq = max(lq, ins * step(.001, uFront[1])); }
+    float hair = smoothstep(hl + aa, hl, C.r) * cr * (1.0 - uOpen); alb = mix(alb, vec3(.012, .008, .006), hair * .85); rough = mix(rough, .8, hair); F0 *= 1.0 - .8*hair; gold *= 1.0 - hair;
+    float k2 = max(smoothstep(w + aa, w - aa, C.r), ins), rim2 = max(smoothstep(w + .016 + aa, w + .016 - aa, C.r), k2) * lq;
+    alb = mix(alb, vec3(.135, .014, .008), rim2); rough = mix(rough, .13, rim2); F0 = mix(F0, .045, rim2); gold = mix(gold, gd, k2 * lq); dust = k2 * lq * (1.0 - gd) * smoothstep(uFront[2] + .12, uFront[2] - .05, f) * step(.72, h31(floor(vP * 55.0)));
+    if (k2 * lq > 0.0) { float m = k2 * lq; G = mix(G, slope(uNew, n, in_) * -1.1 * min(1.0, C.r / w) * (1.0 - smoothstep(.2, .6, L.g)), m); flat_ = max(flat_, m); }
+    gold = max(gold, dust);
+  }
+  float fine = smoothstep(.11, .025, px), he = max(.012, px * .8), h0 = relief(vP, in_, face, fine); vec3 gz = (vec3(relief(vP + vec3(he,0,0), in_, face, fine), relief(vP + vec3(0,he,0), in_, face, fine), relief(vP + vec3(0,0,he), in_, face, fine)) - h0) / he;
+  G = G + gz * (1.0 - .75 * flat_); G -= n * dot(G, n); n = normalize(n - G); float nv = max(dot(n, v), .03);
+  float g1 = vn3(vP * 24.0), g2 = h31(floor(vP * 60.0));
+  if (gold > 0.0) { rough = mix(rough, .30 + .16 * g1, gold); n = normalize(mix(n, normalize(n + (h33(floor(vP * 70.0)) - .5) * .42), gold)); }
+  // ---- light
+  float hh = clamp(y / uH, 0.0, 1.0), inside = face ? 0.0 : in_, ao = mix(mix(.30, 1.0, smoothstep(0.0, .5, hh)), mix(.26, .95, hh*hh), inside); ao = mix(ao, 1.0, uOpen * .55);
+  vec4 E = light(vW, n, .035); vec3 dif = E.rgb * uLCol + uRoom * (1.0 + .5 * n.y) * ao * 1.25 + uBack * .10 * max(0.0, .3 - n.z * .7) * ao; dif += inside * alb * uLCol * .20 * (1.0 - .6 * hh) * (1.0 - uOpen); dif += uTabC * uLCol * .22 * max(0.0, -n.y + .25) * (1.0 - inside);
+  vec3 r = reflect(-v, n); float w = rough * rough * 1.6 + .006; vec3 sp = env(vW, r, w); float occ = 1.0;
+  if (inside > .5 && uOpen < .5) { float t = (uH - vW.y) / max(r.y, .02); vec2 q = vW.xz + r.xz * t; float esc = smoothstep(uRim * (1.06 + w), uRim * (.94 - .5*w), length(q)) * smoothstep(-.02, .10, r.y); sp = mix(alb * uLCol * .16 + uRoom * .3, sp, esc); }
+  else { float dn = smoothstep(.03 + w*.4, -.03 - w*.4, r.y); sp = mix(sp, uTabC * uLCol * .16 + uRoom * .35 * mix(.4, 1.0, hh), dn); sp *= mix(mix(.15, 1.0, smoothstep(0.0, 1.0, y)), 1.0, uOpen); }
+  float lit = dot(r, normalize(uLC - vW)); sp *= mix(1.0, mix(.35, 1.0, E.w), smoothstep(.2, .7, lit));
+  float F = F0 + (max(1.0 - rough, F0) - F0) * pow(1.0 - nv, 5.0); vec3 c = alb * dif * (1.0 - F) + sp * F;
+  if (gold > 0.0) { vec3 Fm = uMet + (1.0 - uMet) * pow(1.0 - nv, 5.0) * .6; vec3 mg = sp * Fm * .92 + uMet * (E.rgb * uLCol * .55 + (uRoom * 1.3 + uBack * .10) * ao); mg *= .84 + .32 * g1; mg += uMet * uLCol * .9 * step(.986, g2) * pow(max(0.0, dot(normalize(n + (h33(floor(vP*60.0)+7.0) - .5)), normalize(normalize(uLC - vW) + v))), 30.0) * E.w; c = mix(c, mg, gold); }
+  o = vec4(c, 1);
+}`;
+const TV = `#version 300 es
+precision highp float; uniform mat4 uVP; out vec3 vW; const vec2 q[4] = vec2[4](vec2(-1,-1), vec2(1,-1), vec2(-1,1), vec2(1,1)); void main(){ vec2 p = q[gl_VertexID] * 92.0; vW = vec3(p.x, 0, p.y); gl_Position = uVP * vec4(vW, 1); }`;
+const TF = COM + SHD + `
+in vec3 vW; out vec4 o; uniform vec3 uEye, uTabC; uniform sampler2D uMir; uniform vec2 uRes; uniform float uFoot, uOpen;
+void main(){
+  vec3 v = normalize(uEye - vW), n = vec3(0, 1, 0); vec2 p = vW.xz; float d = length(vW - uEye);
+  // red lacquer over black, rubbed through where hands have been
+  float worn = fbm3(vec3(p.x * .05, p.y * .10, 3.0)) * .5 + fbm3(vec3(p.x * .35, p.y * 2.6, 8.0)) * .5, br = vn3(vec3(p.x * .6, p.y * 9.0, 1.0)); float w = .55 * smoothstep(.47, .66, worn + .05 * (br - .5));
+  vec3 alb = mix(uTabC, uTabC * .10 + .003, w * .85) * (.86 + .22 * br);
+  vec4 E = light(vW, n, .02); float r = length(p), ao = 1.0 - .80 * exp(-max(0.0, r - uFoot) * .55) * mix(1.0, .75, uOpen);
+  vec3 dif = E.rgb * uLCol + uRoom * ao * 1.3; float nz = (vn3(vec3(p * .35, 5.0)) - .5) * .012; vec2 uv = gl_FragCoord.xy / uRes + vec2(nz * .5, nz); uv.y += 0.0;
+  vec3 R = reflect(-v, normalize(n + vec3(nz, 0, nz))); vec3 sp = env(vW, R, .035); float lod = 1.6; vec4 m = textureLod(uMir, uv, lod) * .5 + textureLod(uMir, uv, lod + 1.5) * .5; sp = mix(sp, m.rgb / max(m.a, .02), m.a);
+  float F = .045 + .955 * pow(1.0 - max(v.y, 0.0), 5.0); F *= mix(1.0, .55, w); vec3 c = alb * dif * (1.0 - F) + sp * F * mix(1.0, .5 + .5*ao, 1.0 - m.a);
+  c = mix(c, env(uEye, -v, .02), smoothstep(60.0, 92.0, max(abs(p.x), -p.y))); o = vec4(c, 1);
+}`;
+const FSV = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, .99999, 1); }`;
+const SKF = COM + `out vec4 o; uniform mat4 uIV; uniform vec2 uRes; uniform vec3 uEye; void main(){ vec2 q = gl_FragCoord.xy / uRes * 2.0 - 1.0; vec4 f = uIV * vec4(q, 1, 1); o = vec4(env(uEye, normalize(f.xyz / f.w - uEye), .022), 1); }`;
+// distance to the nearest crack, laid down segment by segment with the depth test keeping the nearest
+const CV = `#version 300 es
+precision highp float; layout(location=0) in vec4 aS; layout(location=1) in vec2 aF; flat out vec4 vS; flat out vec2 vF; out vec2 vQ; const vec2 q[4] = vec2[4](vec2(-1,-1), vec2(1,-1), vec2(-1,1), vec2(1,1));
+void main(){ vS = aS; vF = aF; vec2 a = min(aS.xy, aS.zw) - .055, b = max(aS.xy, aS.zw) + .055; vQ = mix(a, b, q[gl_VertexID]*.5 + .5); gl_Position = vec4(vQ * ${2*K}, 0, 1); }`;
+const CF = `#version 300 es
+precision highp float; flat in vec4 vS; flat in vec2 vF; in vec2 vQ; out vec4 o; uniform float uS; uniform sampler2D uMid;
+void main(){ float s = length(vQ); vec2 e = s > 1e-4 ? vQ / s : vec2(1, 0), f = vec2(-e.y, e.x); float r = s < .02 ? uS : texture(uMid, vec2((min(s, 1.0) * 512.0 + .5) / 513.0, .5)).r / s;
+  vec2 a = vS.xy - vQ, b = vS.zw - vQ; a = vec2(dot(a, e) * uS, dot(a, f) * r); b = vec2(dot(b, e) * uS, dot(b, f) * r); vec2 d = b - a; float t = clamp(-dot(a, d) / max(dot(d, d), 1e-9), 0.0, 1.0), l = length(a + d*t); if (l > .32) discard; o = vec4(l, mix(vF.x, vF.y, t), 0, 1); gl_FragDepth = l / .4; }`;
+const PV = `#version 300 es
+precision highp float; layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec4 aR; uniform mat4 uVP, uM; uniform float uG, uPx, uTime; out float vA;
+void main(){ float t = (uG - aR.x) * 5.0 + .9 - aR.y * .5, k = clamp(t, 0.0, 1.0); float h = (1.0 - k) * (1.0 - k); vec3 p = aP + aN * (.03 + h * 1.5) + vec3(0, h * 1.1, 0) + h * .45 * vec3(sin(aR.z*40.0 + uTime*1.3), 0, cos(aR.w*40.0 + uTime*1.1)); vA = smoothstep(0.0, .25, t) * smoothstep(1.12, .95, t) * (.35 + .65 * pow(.5 + .5 * sin(uTime * 7.0 + aR.w * 90.0), 3.0)); gl_Position = uVP * uM * vec4(p, 1); gl_PointSize = uPx / gl_Position.w * (.6 + aR.z); if (vA <= 0.0) gl_Position = vec4(9, 9, 9, 1); }`;
+const PF = `#version 300 es
+precision highp float; in float vA; out vec4 o; uniform vec3 uMet, uLCol; void main(){ vec2 q = gl_PointCoord*2.0 - 1.0; float r = dot(q, q); if (r > 1.0) discard; o = vec4(uMet * (uLCol * .55 + .15) * vA * (1.0 - r), 0.0); }`;
+const BLF = `#version 300 es
+precision highp float; uniform sampler2D uT; uniform vec2 uD; uniform float uTh; out vec4 o; void main(){ vec2 s = vec2(textureSize(uT, 0)), u = gl_FragCoord.xy * uD.x; vec3 c = vec3(0); if (uTh > 0.0) { c = texture(uT, u / s).rgb; c = min(c, 12.0); c *= smoothstep(uTh, uTh * 2.5, max(c.r, max(c.g, c.b))); }
+  else { vec2 d = uD.y > .5 ? vec2(0, 1) : vec2(1, 0); float w = 0.0; for (int i = -7; i <= 7; i++) { float g = exp(-float(i*i) / 18.0); c += g * texture(uT, (gl_FragCoord.xy + d * float(i) * 1.6) / s).rgb; w += g; } c /= w; } o = vec4(c, 1); }`;
+const OUT = `#version 300 es
+precision highp float; uniform sampler2D uT, uB; uniform vec2 uRes; uniform float uEV, uFade; out vec4 o;
+void main(){ vec2 u = gl_FragCoord.xy / uRes; vec3 c = texture(uT, u).rgb + texture(uB, u).rgb * .22; vec2 q = (u - .5) * vec2(1.0, .9); c *= uEV * uFade * (1.0 - .85 * dot(q, q)); c = c * (2.51*c + .03) / (c * (2.43*c + .59) + .14); c = pow(clamp(c, 0.0, 1.0), vec3(1.0/2.2)); float g = fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(.06711056, .00583715)))); o = vec4(c + (g - .5) / 200.0, 1); }`;
+
+function prog(v, f) { const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(h)); gl.attachShader(p, h); }
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); const u = {}; for (let i = 0; i < gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i++) { const n = gl.getActiveUniform(p, i).name.replace('[0]', ''); u[n] = gl.getUniformLocation(p, n); } return { p, u }; }
+let pB, pD, pT, pK, pC, pP, pL, pO;
+try { pB = prog(VB, BF); pD = prog(VB, DF); pT = prog(TV, TF); pK = prog(FSV, SKF); pC = prog(CV, CF); pP = prog(PV, PF); pL = prog(FSV, BLF); pO = prog(FSV, OUT); } catch (e) { fail('Shader trouble: ' + e.message); return; }
+let P; const use = p => { P = p; gl.useProgram(p.p); }, f1 = (n, v) => gl.uniform1f(P.u[n], v), i1 = (n, v) => gl.uniform1i(P.u[n], v), f2 = (n, a, b) => gl.uniform2f(P.u[n], a, b), f3 = (n, v) => gl.uniform3fv(P.u[n], v), m4 = (n, v) => gl.uniformMatrix4fv(P.u[n], false, v);
+const bind = (u, t, x) => { gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(t, x); }, D2 = gl.TEXTURE_2D;
+const tex = (w, h, f, filt, mips) => { const t = gl.createTexture(); bind(15, D2, t); gl.texStorage2D(D2, mips || 1, f, w, h); gl.texParameteri(D2, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : filt); gl.texParameteri(D2, gl.TEXTURE_MAG_FILTER, filt); gl.texParameteri(D2, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(D2, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; };
+const fbo = (t, d) => { const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, D2, t, 0); if (d) gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, d); return f; };
+const tId = tex(AT, AT, gl.R8UI, gl.NEAREST), tLost = tex(AT, AT, gl.RG8, gl.LINEAR), tOld = tex(AT, AT, gl.RGBA16F, gl.LINEAR), tNew = tex(AT, AT, gl.RGBA16F, gl.LINEAR), tMid = tex(513, 1, gl.R32F, gl.NEAREST);
+const rAt = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, rAt); gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, AT, AT);
+const fOld = fbo(tOld, rAt), fNew = fbo(tNew, rAt);
+const tSh = gl.createTexture(), A2 = gl.TEXTURE_2D_ARRAY; bind(4, A2, tSh); gl.texStorage3D(A2, 1, gl.DEPTH_COMPONENT24, SHR, SHR, NSH); for (const [a, b] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE], [gl.TEXTURE_COMPARE_FUNC, gl.LEQUAL], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(A2, a, b);
+const fSh = []; for (let i = 0; i < NSH; i++) { const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTextureLayer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, tSh, 0, i); gl.drawBuffers([gl.NONE]); gl.readBuffer(gl.NONE); fSh.push(f); }
+const vaoS = gl.createVertexArray(), vaoW = gl.createVertexArray(), vaoE = gl.createVertexArray(), vaoC = gl.createVertexArray(), vaoP = gl.createVertexArray(), vao0 = gl.createVertexArray();
+const vboS = gl.createBuffer(), iboS = gl.createBuffer(), iboW = gl.createBuffer(), vboE = gl.createBuffer(), iboE = gl.createBuffer(), vboC = gl.createBuffer(), vboP = gl.createBuffer();
+const lay = (vao, vbo, st, at, div) => { gl.bindVertexArray(vao); gl.bindBuffer(gl.ARRAY_BUFFER, vbo); at.forEach(([n, o], i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, st * 4, o * 4); if (div) gl.vertexAttribDivisor(i, 1); }); };
+const VL = [[3, 0], [3, 3], [2, 6], [1, 8]]; lay(vaoS, vboS, 9, VL); lay(vaoW, vboS, 9, VL); lay(vaoE, vboE, 9, VL); lay(vaoC, vboC, 6, [[4, 0], [2, 4]], 1); lay(vaoP, vboP, 10, [[3, 0], [3, 3], [4, 6]]);
+let grid = null, wholeCount = 0, dustN = 0;
+function mesh() {
+  rowTable(); const n = rows.length, V = new Float32Array(n * (NT + 1) * 2 * 9); let o = 0;
+  for (let side = 0; side < 2; side++) for (let r = 0; r < n; r++) for (let t = 0; t <= NT; t++) { const s = rows[r], th = (t % NT) / NT * TAU, p = wall(s, th, side), e = s > 1 - .33/S ? 2e-4 : 1.5e-3; let nn;
+      if (r === n - 1) nn = [0, 1, 0]; else if (r === 0) nn = [0, side ? -1 : 1, 0]; else { const a = sub(wall(s + e, th, side), wall(s - e, th, side)), b = sub(wall(s, th + .01, side), wall(s, th - .01, side)); nn = nrm(cross(b, a)); if (side) nn = nn.map(v => -v); }
+      V.set(p, o); V.set(nn, o + 3); V[o+6] = s * Math.cos(th); V[o+7] = s * Math.sin(th); V[o+8] = side; o += 9; }
+  // cross(d/dth, d/ds) should point into the bowl on the inside; check once and turn if it does not
+  const c = 40 * (NT + 1) * 9; if (V[c+4] < 0) for (let i = 0; i < V.length; i += 9) if (Math.abs(V[i+4]) < 1 || (V[i+3] || V[i+5])) { V[i+3] *= -1; V[i+4] *= -1; V[i+5] *= -1; }
+  grid = V; gl.bindBuffer(gl.ARRAY_BUFFER, vboS); gl.bufferData(gl.ARRAY_BUFFER, V, gl.DYNAMIC_DRAW); const idx = []; for (let q = 0; q < NT * (n - 1); q++) quad(idx, q); wholeCount = idx.length;
+  gl.bindVertexArray(vaoW); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, iboW); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(idx), gl.DYNAMIC_DRAW);
+  bind(6, D2, tMid); gl.texSubImage2D(D2, 0, 0, 0, 513, 1, gl.RED, gl.FLOAT, new Float32Array(M.map(m => m[0])));
+}
+function chart(f, list) {
+  const a = []; for (const c of list) for (let i = 1; i < c.length; i++) a.push(c[i-1][0], c[i-1][1], c[i][0], c[i][1], c[i-1][2], c[i][2]);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, AT, AT); gl.clearColor(9, 9, 0, 1); gl.clearDepth(1); gl.depthMask(true); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); if (!a.length) return;
+  use(pC); f1('uS', S); i1('uMid', 6); bind(6, D2, tMid); gl.bindVertexArray(vaoC); gl.bindBuffer(gl.ARRAY_BUFFER, vboC); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(a), gl.DYNAMIC_DRAW); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, a.length / 6);
+}
+const sendLost = () => { bind(5, D2, tLost); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texSubImage2D(D2, 0, 0, 0, AT, AT, gl.RG, gl.UNSIGNED_BYTE, lost); };
+function dustFor(list) {
+  const a = []; for (const c of list) for (let i = 1; i < c.length; i++) { if (Math.hypot(c[i][0], c[i][1]) > 1) continue; for (let k = 0; k < 5; k++) { const sd = rnd() < .5 ? 0 : 1, f = rnd(), x = c[i-1][0] + (c[i][0]-c[i-1][0])*f, y = c[i-1][1] + (c[i][1]-c[i-1][1])*f, p = wallXY(x, y, sd), q = wallXY(x, y, 1 - sd); a.push(...p, ...nrm(sub(p, q)), c[i][2], rnd(), rnd(), rnd()); } }
+  dustN = a.length / 10; gl.bindBuffer(gl.ARRAY_BUFFER, vboP); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(a), gl.DYNAMIC_DRAW);
+}
+
+// ---------------- the life of a bowl ----------------
+let phase = 'rest', clock = 0, open = 0, opened = 0, mends = 0, cm = 0, count = 0, auto = true, fade = 0, fadeTo = 1, next = null, restFor = 9;
+const MAXM = 6;
+function commit() { if (!now.length) return; for (const c of now) old.push(c); for (let i = 0; i < AT * AT; i++) if (lost[2*i+1]) { lost[2*i] = 255; lost[2*i+1] = 0; } now = []; chart(fOld, old); chart(fNew, []); sendLost(); }
+function breakAt(x, y) {
+  commit(); let best = null; for (let t = 0; t < 6; t++) { const l = strike(x, y); shards(l); const real = pieces.filter(p => !p.lost).length, big = Math.max(...pieces.map(p => p.area)) / pieces.reduce((a, p) => a + p.area, 0); best = l; if (real >= 3 && real <= 8 && big < .80) break; }
+  now = best; count = pieces.filter(p => !p.lost).length; const L = new Set(pieces.filter(p => p.lost).map(p => p.id)); for (let i = 0; i < AT * AT; i++) lost[2*i+1] = L.has(lab[i]) ? 255 : 0; sendLost(); chart(fNew, now); dustFor(now); mends++; cm += lengthOf(now); phase = 'break'; clock = 0; allSh = NSH;
+}
+const anywhere = () => { const s = .45 + .53 * Math.sqrt(rnd()), t = rnd() * TAU; return [s * Math.cos(t), s * Math.sin(t)]; };
+function newBowl(k, s, pre) {
+  kind = k; bowlSeed = s; seed = s * 7919 + k * 101; shape(); mesh(); old = []; now = []; lost.fill(0); mends = 0; cm = 0; phase = 'rest'; clock = 0; open = opened = 0; pieces = [];
+  for (let i = 0; i < pre; i++) breakAt(...anywhere()); commit(); if (!pre) { chart(fOld, []); chart(fNew, []); sendLost(); } phase = 'rest'; clock = 0; allSh = NSH; restFor = 9;
+}
+// seconds: crack .5, apart, held, together, lacquer, metal
+const T0 = .55, T1 = 7.2, T2 = 10.4, T3 = 13.2, T4 = 18.6;
+function front() { // how far the crack, the lacquer and the metal have got
+  if (phase !== 'break') return [now.length ? 2 : 0, now.length ? 2 : 0, now.length ? 2 : 0]; return [clock / .42 * 1.05, clock < T2 - .3 ? 0 : (clock - T2 + .3) / (T3 - T2) * 1.1, clock < T3 ? 0 : (clock - T3) / (T4 - T3) * 1.25];
+}
+function tick(dt) {
+  if (fade !== fadeTo) { fade = clamp(fade + Math.sign(fadeTo - fade) * dt * 1.6, 0, 1); if (fade === 0 && next) { const n = next; next = null; newBowl(...n); fadeTo = 1; } }
+  if (phase === 'open') { open += ((opened ? 1 : 0) - open) * (1 - Math.exp(-dt * 2.2)); if (!opened && open < .003) { open = 0; phase = 'rest'; clock = 0; } return; }
+  clock += dt;
+  if (phase === 'break') { const a = Math.max(0, clock - T0); open = clock < T1 ? .22 * (1 - Math.exp(-a * 7)) + .78 * (1 - Math.exp(-a * .75)) : (1 - sm(T1, T2, clock)) * (.22 + .78 * (1 - Math.exp(-(T1 - T0) * .75))); if (clock > T2) open = 0; if (clock > T4 + .6) { phase = 'rest'; clock = 0; restFor = 11; commit(); } }
+  else if (auto && clock > restFor && !next) { if (mends >= MAXM) go((kind + 1) % 4, bowlSeed + 1, 0); else breakAt(...anywhere()); }
+}
+const go = (k, s, pre) => { next = [k, s, pre]; fadeTo = 0; };
+
+// ---------------- camera and light ----------------
+const LIGHTS = [
+  { c:[-46, 27, 13], u:[13, 0, 30], v:[0, 23, 0], col:[5.6, 5.7, 5.9], back:[.62, .68, .80], room:[.060, .058, .060], bars:1 },     // snow light through paper
+  { c:[-46, 21, -6], u:[-10, 0, 30], v:[0, 17, 0], col:[7.6, 4.5, 2.1], back:[.50, .30, .24], room:[.050, .036, .038], bars:1 },      // the sun going
+  { c:[27, 17, 17], u:[5, 0, -7], v:[0, 9.5, 0], col:[15, 8.3, 3.6], back:[.028, .045, .100], room:[.026, .021, .022], bars:.8 } ];   // a paper lamp
+const LN = ['snow light through paper', 'late sun through paper', 'a paper lamp'], METAL = [['gold', [1.0, .70, .30]], ['silver', [.90, .88, .84]], ['red lacquer', [.30, .022, .012]]];
+const TABLE = [[.150, .017, .010], [.020, .013, .011], [.030, .024, .024], [.120, .018, .010]];
+let li = 0, met = 0, ev = 1, yaw = 0, pitch = .50, dist = 1, spin = 0, held = false, allSh = NSH, shAt = 0, lm = [], lp = [];
+const mul = (a, b) => { const o = new Float32Array(16); for (let c = 0; c < 4; c++) for (let r = 0; r < 4; r++) { let s = 0; for (let k = 0; k < 4; k++) s += a[k*4+r] * b[c*4+k]; o[c*4+r] = s; } return o; };
+const persp = (f, as, n, r) => { const t = 1 / Math.tan(f / 2); return new Float32Array([t/as,0,0,0, 0,t,0,0, 0,0,(r+n)/(n-r),-1, 0,0,2*r*n/(n-r),0]); };
+const look = (e, c) => { const z = nrm(sub(e, c)), x = nrm(cross([0,1,0], z)), y = cross(z, x); return new Float32Array([x[0],y[0],z[0],0, x[1],y[1],z[1],0, x[2],y[2],z[2],0, -dot(x,e),-dot(y,e),-dot(z,e),1]); };
+const inv = m => { const a = Array.from(m), o = [1,0,0,0,0,1,0,0,0,0,1,0,0,0,0,1]; for (let c = 0; c < 4; c++) { let p = c; for (let r = c+1; r < 4; r++) if (Math.abs(a[c*4+r]) > Math.abs(a[c*4+p])) p = r; for (let k = 0; k < 4; k++) { [a[k*4+c], a[k*4+p]] = [a[k*4+p], a[k*4+c]]; [o[k*4+c], o[k*4+p]] = [o[k*4+p], o[k*4+c]]; } const d = a[c*4+c]; for (let k = 0; k < 4; k++) { a[k*4+c] /= d; o[k*4+c] /= d; } for (let r = 0; r < 4; r++) if (r !== c) { const f = a[c*4+r]; for (let k = 0; k < 4; k++) { a[k*4+r] -= f * a[k*4+c]; o[k*4+r] -= f * o[k*4+c]; } } } return new Float32Array(o); };
+function setLight(i) {
+  li = i; const L = LIGHTS[i]; L.n = nrm(cross(L.u, L.v)); if (dot(L.n, L.c) > 0) L.n = L.n.map(v => -v); L.area = 4 * Math.hypot(...L.u) * Math.hypot(...L.v); lm = []; lp = [];
+  for (let k = 0; k < NSH; k++) { const a = ((k + .5) / NSH) * 2 - 1, b = ((k * .618034 + .31) % 1) * 2 - 1, p = [0, 1, 2].map(j => L.c[j] + L.u[j]*a*.95 + L.v[j]*b*.95), c = [0, 3.5, 0], d = Math.hypot(...sub(p, c)); lp.push(p); lm.push(mul(persp(2 * Math.asin(Math.min(.95, 15 / d)), 1, Math.max(2, d - 16), d + 26), look(p, c))); } allSh = NSH;
+}
+const setL = () => { const L = LIGHTS[li]; f3('uLC', L.c); f3('uLU', L.u); f3('uLV', L.v); f3('uLN', L.n); f3('uLCol', L.col); f3('uBack', L.back); f3('uRoom', L.room); f1('uBars', L.bars); if (P.u.uSh) { i1('uSh', 4); bind(4, A2, tSh); m4('uLM', FL); f3('uLP', FP); f1('uArea', L.area); } };
+let FL, FP, W = 0, Hh = 0, rt = {};
+function size() {
+  const dpr = Math.min(window.devicePixelRatio || 1, 2) * qual, w = Math.max(2, Math.round(innerWidth * dpr)), h = Math.max(2, Math.round(innerHeight * dpr)); if (w === W && h === Hh) return; W = cv.width = w; Hh = cv.height = h;
+  for (const k in rt) { const x = rt[k]; x.t && gl.deleteTexture(x.t); x.r && gl.deleteRenderbuffer(x.r); x.d && gl.deleteRenderbuffer(x.d); gl.deleteFramebuffer(x.f); } rt = {};
+  const ms = Math.min(4, gl.getParameter(gl.MAX_SAMPLES)), rb = (f, w, h, s) => { const r = gl.createRenderbuffer(); gl.bindRenderbuffer(gl.RENDERBUFFER, r); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, s, f, w, h); return r; };
+  const r = rb(gl.RGBA16F, W, Hh, ms), d = rb(gl.DEPTH_COMPONENT24, W, Hh, ms), f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, r); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, d); rt.ms = { r, d, f };
+  let t = tex(W, Hh, gl.RGBA16F, gl.LINEAR); rt.hdr = { t, f:fbo(t) }; const mw = Math.max(16, W >> 1), mh = Math.max(16, Hh >> 1); t = tex(mw, mh, gl.RGBA16F, gl.LINEAR, 5); const md = rb(gl.DEPTH_COMPONENT24, mw, mh, 0); rt.mir = { t, d:md, f:fbo(t, md), w:mw, h:mh };
+  const bw = Math.max(2, W >> 2), bh = Math.max(2, Hh >> 2); for (const k of ['b0', 'b1']) { t = tex(bw, bh, gl.RGBA16F, gl.LINEAR); rt[k] = { t, f:fbo(t), w:bw, h:bh }; }
+}
+const rotY = a => { const c = Math.cos(a), s = Math.sin(a); return new Float32Array([c,0,-s,0, 0,1,0,0, s,0,c,0, 0,0,0,1]); };
+function place(p, base, e, t) { // where a shard is when the bowl is this far open
+  if (p.stay || e <= 0) return base; const a = p.an * e + .02 * e * Math.sin(t * .6 + p.id), [x, y, z] = p.ax, c = Math.cos(a), s = Math.sin(a), q = 1 - c, r = [c+x*x*q, y*x*q+z*s, z*x*q-y*s, x*y*q-z*s, c+y*y*q, z*y*q+x*s, x*z*q+y*s, y*z*q-x*s, c+z*z*q], k = p.c, d = [k[0] + p.go[0]*e, k[1] + p.go[1]*e + .05*e*Math.sin(t*.8 + p.id*2), k[2] + p.go[2]*e];
+  return mul(base, new Float32Array([r[0],r[1],r[2],0, r[3],r[4],r[5],0, r[6],r[7],r[8],0, d[0]-r[0]*k[0]-r[3]*k[1]-r[6]*k[2], d[1]-r[1]*k[0]-r[4]*k[1]-r[7]*k[2], d[2]-r[2]*k[0]-r[5]*k[1]-r[8]*k[2], 1]));
+}
+function drawBowl(t) {
+  const base = rotY(spin); if (open <= .0005 || !pieces.length) { m4('uM', base); i1('uMe', 0); gl.bindVertexArray(vaoW); gl.drawElements(gl.TRIANGLES, wholeCount, gl.UNSIGNED_INT, 0); return; }
+  for (const p of pieces) { if (p.lost && phase !== 'open') continue; m4('uM', place(p, base, open, t)); i1('uMe', p.id); gl.bindVertexArray(vaoS); gl.drawElements(gl.TRIANGLES, p.cnt, gl.UNSIGNED_INT, p.at * 4); if (p.ecnt) { gl.bindVertexArray(vaoE); gl.drawElements(gl.TRIANGLES, p.ecnt, gl.UNSIGNED_INT, p.eat * 4); } }
+}
+let cam = null;
+function camera() {
+  const as = W / Hh, fov = .46, d = 37 * dist * Math.max(1, 1.12 / as) * (1 + .13 * open), c = [0, 3.35 + .9 * open, 0], e = [c[0] + d * Math.cos(pitch) * Math.sin(yaw), c[1] + d * Math.sin(pitch), c[2] + d * Math.cos(pitch) * Math.cos(yaw)];
+  const pr = persp(fov, as, 2, 400), vp = mul(pr, look(e, c)); cam = { e, vp, iv:inv(vp) }; const fl = new Float32Array([1,0,0,0, 0,-1,0,0, 0,0,1,0, 0,0,0,1]); cam.mvp = mul(vp, fl); cam.me = [e[0], -e[1], e[2]];
+}
+function bowlU() {
+  setL(); f1('uH', H); f1('uS', S); f1('uRim', B.p[B.p.length-1][0]); f1('uOpen', clamp(open * 1.6, 0, 1)); f1('uSeed', (bowlSeed * 1.37) % 19); gl.uniform1fv(P.u.uFront, front()); i1('uKind', kind); f3('uMet', METAL[met][1]); f3('uTabC', TABLE[kind]);
+  i1('uId', 3); bind(3, D2, tId); i1('uOld', 1); bind(1, D2, tOld); i1('uNew', 2); bind(2, D2, tNew); i1('uLost', 5); bind(5, D2, tLost);
+}
+function draw(t) {
+  size(); camera(); FL = new Float32Array(NSH * 16); FP = new Float32Array(NSH * 3); lm.forEach((m, i) => { FL.set(m, i * 16); FP.set(lp[i], i * 3); });
+  gl.disable(gl.BLEND); gl.disable(gl.CULL_FACE); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LESS); gl.depthMask(true); gl.clearDepth(1);
+  // shadows: the bowl from a dozen places on the paper screen, a few of them each frame
+  bind(4, A2, null); use(pD); i1('uId', 3); bind(3, D2, tId); gl.viewport(0, 0, SHR, SHR); let n = open > 0 ? NSH / 2 : 2; if (allSh) { n = NSH; allSh = 0; } gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(2, 3);
+  while (n--) { const i = shAt = (shAt + 1) % NSH; gl.bindFramebuffer(gl.FRAMEBUFFER, fSh[i]); gl.clear(gl.DEPTH_BUFFER_BIT); m4('uVP', lm[i]); drawBowl(t); } gl.disable(gl.POLYGON_OFFSET_FILL);
+  use(pB); bowlU(); f3('uEye', cam.me); m4('uVP', cam.mvp); gl.bindFramebuffer(gl.FRAMEBUFFER, rt.mir.f); gl.viewport(0, 0, rt.mir.w, rt.mir.h); gl.clearColor(0, 0, 0, 0); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); drawBowl(t); bind(7, D2, rt.mir.t); gl.generateMipmap(D2);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, rt.ms.f); gl.viewport(0, 0, W, Hh); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); f3('uEye', cam.e); m4('uVP', cam.vp); drawBowl(t);
+  use(pT); setL(); f3('uEye', cam.e); f3('uTabC', TABLE[kind]); m4('uVP', cam.vp); i1('uMir', 7); f2('uRes', W, Hh); f1('uFoot', B.foot); f1('uOpen', clamp(open, 0, 1)); gl.bindVertexArray(vao0); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+  use(pK); setL(); f3('uEye', cam.e); m4('uIV', cam.iv); f2('uRes', W, Hh); gl.depthFunc(gl.LEQUAL); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  const g = front()[2]; if (phase === 'break' && clock > T3 - .8 && dustN) { use(pP); m4('uVP', cam.vp); m4('uM', rotY(spin)); f1('uG', clock < T3 ? (clock - T3) / (T4 - T3) * 1.25 : g); f1('uPx', Hh * .085); f1('uTime', t); f3('uMet', METAL[met][1]); f3('uLCol', LIGHTS[li].col); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.depthMask(false); gl.bindVertexArray(vaoP); gl.drawArrays(gl.POINTS, 0, dustN); gl.disable(gl.BLEND); gl.depthMask(true); gl.bindVertexArray(vao0); }
+  gl.bindFramebuffer(gl.READ_FRAMEBUFFER, rt.ms.f); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, rt.hdr.f); gl.blitFramebuffer(0, 0, W, Hh, 0, 0, W, Hh, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+  gl.disable(gl.DEPTH_TEST); use(pL); i1('uT', 0); gl.viewport(0, 0, rt.b0.w, rt.b0.h); for (const [src, dst, x, y, th] of [[rt.hdr, rt.b0, 4, 0, 1.3], [rt.b0, rt.b1, 1, 0, 0], [rt.b1, rt.b0, 1, 1, 0]]) { gl.bindFramebuffer(gl.FRAMEBUFFER, dst.f); bind(0, D2, src.t); f2('uD', x, y); f1('uTh', th); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+  gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, W, Hh); use(pO); i1('uT', 0); bind(0, D2, rt.hdr.t); i1('uB', 8); bind(8, D2, rt.b0.t); f2('uRes', W, Hh); f1('uEV', 1.25 * ev); f1('uFade', fade * fade); gl.drawArrays(gl.TRIANGLES, 0, 3); bind(8, D2, null); bind(7, D2, null);
+}
+
+// ---------------- hands ----------------
+function pick(mx, my) {
+  const q = [mx / innerWidth * 2 - 1, 1 - my / innerHeight * 2], u = (z) => { const m = cam.iv, r = [0, 1, 2, 3].map(i => m[i]*q[0] + m[4+i]*q[1] + m[8+i]*z + m[12+i]); return [r[0]/r[3], r[1]/r[3], r[2]/r[3]]; };
+  const un = p => { const c = Math.cos(spin), s = Math.sin(spin); return [c*p[0] - s*p[2], p[1], s*p[0] + c*p[2]]; }, o = un(cam.e), d = nrm(sub(un(u(1)), o)), n = rows.length, st = NT + 1; let best = 1e9, hit = null;
+  for (let side = 0; side < 2; side++) for (let r = 0; r < n - 1; r += 3) for (let t = 0; t < NT; t += 4) { const r2 = Math.min(n - 1, r + 3), id = [[r, t], [r2, t], [r, t+4], [r2, t+4]], v = id.map(([a, b]) => { const i = ((side * n + a) * st + b) * 9; return [grid[i], grid[i+1], grid[i+2]]; });
+    for (const [a, b, c] of [[0, 1, 2], [2, 1, 3]]) { const e1 = sub(v[b], v[a]), e2 = sub(v[c], v[a]), pv = cross(d, e2), det = dot(e1, pv); if (Math.abs(det) < 1e-9) continue; const tv = sub(o, v[a]), x = dot(tv, pv) / det; if (x < 0 || x > 1) continue; const qv = cross(tv, e1), y = dot(d, qv) / det; if (y < 0 || x + y > 1) continue; const z = dot(e2, qv) / det; if (z > 0 && z < best) { best = z; const s = [a, b, c].reduce((k, i, j) => k + rows[id[i][0]] * [1-x-y, x, y][j], 0), th = [a, b, c].reduce((k, i, j) => k + id[i][1] * [1-x-y, x, y][j], 0) / NT * TAU; hit = [s * Math.cos(th), s * Math.sin(th)]; } } }
+  return hit;
+}
+let drag = null, pinch = 0; const pts = new Map();
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 1) drag = { x:e.clientX, y:e.clientY, far:0 }; else { drag && (drag.far = 99); const a = [...pts.values()]; pinch = Math.hypot(a[0][0]-a[1][0], a[0][1]-a[1][1]); } });
+cv.addEventListener('pointermove', e => { if (!pts.has(e.pointerId)) return; pts.set(e.pointerId, [e.clientX, e.clientY]); if (pts.size === 2) { const a = [...pts.values()], d = Math.hypot(a[0][0]-a[1][0], a[0][1]-a[1][1]); dist = clamp(dist * pinch / Math.max(d, 1), .3, 1.6); pinch = d; return; }
+  if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.far += Math.abs(dx) + Math.abs(dy); drag.x = e.clientX; drag.y = e.clientY; if (drag.far > 5) { spin += dx * .007; pitch = clamp(pitch + dy * .005, .10, 1.35); allSh = NSH; } });
+const up = e => { pts.delete(e.pointerId); if (drag && drag.far <= 5 && e.type === 'pointerup' && phase === 'rest' && !next) { const h = pick(e.clientX, e.clientY); if (h) { if (mends >= 12) go(kind, bowlSeed + 1, 0); else { held = false; breakAt(...h); } } } if (!pts.size) drag = null; };
+cv.addEventListener('pointerup', up); cv.addEventListener('pointercancel', up);
+cv.addEventListener('wheel', e => { e.preventDefault(); dist = clamp(dist * Math.exp(e.deltaY * .001), .3, 1.6); }, { passive:false });
+addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key.toLowerCase();
+  if (k === ' ') { held = !held; e.preventDefault(); } else if ('1234'.includes(k)) go(+k - 1, bowlSeed + 1, 2); else if (k === 'n') go(kind, bowlSeed + 1, 0); else if (k === 'l') setLight((li + 1) % 3); else if (k === 'm') met = (met + 1) % 3; else if (k === 'a') auto = !auto; else if (k === 'e') ev = ev > 1.9 ? .5 : ev * 1.41421; else if (k === 'h') { for (const i of ['hud', 'hint']) $(i).style.display = $(i).style.display === 'none' ? '' : 'none'; }
+  else if (k === 'o') { if (phase === 'open') opened = opened ? 0 : 1; else if (phase === 'rest' && old.length && !next) { shards(old); count = pieces.filter(p => p.area > .1).length; phase = 'open'; opened = 1; } } });
+let said = '';
+function say() {
+  const m = METAL[met][0], w = ['never broken', 'mended once', 'mended twice'][mends] || `mended ${mends} times`; let b;
+  if (phase === 'open') b = `every seam open: ${count} pieces, not counting crumbs`; else if (phase === 'break') b = clock < T0 ? 'struck' : clock < T1 ? `${count} shards, and crumbs that will not be found` : clock < T2 ? 'every edge wet with lacquer, and pressed home' : clock < T3 ? 'a line of red lacquer over the join' : met === 2 ? 'a last coat of red' : `${m} dust, while the lacquer is still tacky`;
+  else b = mends ? `${w} \u00b7 ${Math.round(cm)} cm of ${m}` : 'never broken'; const s = `${B.name} tea bowl \u00b7 ${LN[li]}${auto ? '' : ' \u00b7 waits for you'}${held ? ' \u00b7 held' : ''}|${b}`; if (s !== said) { said = s; const [x, y] = s.split('|'); $('l1').textContent = x; $('l2').textContent = y; }
+}
+let qual = 1, lastT = 0, slow = 0, T = 0;
+function frame(ms) {
+  const raw = (ms - lastT) / 1000; lastT = ms; const dt = Math.min(.05, Math.max(0, raw)); if (raw > .034 && raw < .5) slow++; else slow = Math.max(0, slow - 2); if (slow > 70 && qual > .5) { qual *= .8; slow = 0; }
+  if (!held) { T += dt; tick(dt); if (!drag) spin += dt * .10; } draw(T); say(); requestAnimationFrame(frame);
+}
+window.__viz = { set:o => { if (o.kind !== undefined) newBowl(o.kind, o.seed || 1, o.pre === undefined ? 2 : o.pre); if (o.light !== undefined) setLight(o.light); if (o.spin !== undefined) spin = o.spin; if (o.pitch !== undefined) pitch = o.pitch; if (o.dist !== undefined) dist = o.dist; if (o.strike) breakAt(...(o.strike === 1 ? anywhere() : o.strike)); if (o.clock !== undefined) { clock = o.clock; tick(0); } if (o.open) { shards(old); phase = 'open'; opened = 1; open = 1; count = pieces.filter(p => p.area > .1).length; } allSh = NSH; fade = fadeTo = 1; }, draw:() => { draw(T); say(); }, info:() => ({ phase, clock, open, count, mends, cm, areas:pieces.map(p => +p.area.toFixed(1)), err:gl.getError() }), hold:() => { held = true; } };
+setLight(0); newBowl(0, 28, 2);
+if (!/still/.test(location.hash)) requestAnimationFrame(ms => { lastT = ms; frame(ms); });
+})();
+</script>
+</body>
+</html>
