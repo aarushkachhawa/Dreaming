@@ -1,0 +1,48 @@
+{
+  "id": "20261228-how-civilizations-forget-how-t-066164",
+  "date": "2026-12-28T10:10:52.607006",
+  "title": "How Civilizations Forget How to Make Things",
+  "question": "If the instructions survive, how can a skill still be lost?",
+  "summary": "From Roman concrete to a classified warhead material, technologies vanish even when records remain. Their loss reveals how much knowledge lives in hands, habits and communities.",
+  "content": "\n    <p>Around the turn of this century, the United States set out to refurbish some aging nuclear warheads and ran into an embarrassing problem. One component, a classified material code-named Fogbank, could no longer be made. The original facility was gone, few records had been kept, and most of the experts had retired or left. After years and many millions of dollars, engineers recreated the process, and the product still came out wrong. The eventual explanation was remarkable. The original recipe had depended on an impurity in a starting material. Modern purification removed it, and the original makers had apparently never known that it mattered.</p>\n\n    <h2>What the Recipe Leaves Out</h2>\n    <p>We picture knowledge as information: write it down, store it safely, and it is preserved. The philosopher Michael Polanyi disagreed, observing that \"we can know more than we can tell.\" A cyclist cannot state the physics that keeps them upright. A baker knows by touch when the dough is ready.</p>\n\n    <p>This holds for advanced science too. In the 1970s the sociologist Harry Collins studied laboratories trying to copy a new type of laser. In his account, no team succeeded using published papers alone. Those who managed it had been in personal contact with someone who had already built one. The missing pieces were not secrets. Often the experts did not realize there was anything to mention.</p>\n\n    <h2>Three Ways to Lose a Technology</h2>\n    <p>First, <strong>the chain of apprentices breaks</strong>. Skills that travel from person to person need continuous practice, and a single generation's gap can end them.</p>\n\n    <p>Second, <strong>the supporting world disappears</strong>. Roman builders made marine concrete that has lasted two thousand years, and Vitruvius described the ingredients. But large-scale use relied on volcanic ash, shipping, trained labor and a state that wanted harbors. As that network shrank in the West, so did the craft. Researchers are still working out why the material endures, and some suggest that lumps of lime once dismissed as sloppy mixing help it heal its own cracks.</p>\n\n    <p>Third, <strong>the population becomes too small</strong>. Copying is imperfect, so most learners fall a little short of their teachers. A large community contains enough exceptional learners to offset the loss, while a small isolated one may not. The anthropologist Joseph Henrich used this model to explain the apparent simplification of toolkits in Tasmania after rising seas cut it off from the mainland. The case is seriously contested, and critics argue that the changes were sensible adaptations rather than losses. The general mechanism, however, is a sobering one: a society's technical ability may depend on its connectedness as well as its individual brilliance.</p>\n\n    <h2>Forgetting as the Default</h2>\n    <p>Seen this way, the puzzle turns around. Loss needs no special catastrophe. Skills decay unless they are actively performed, and what looks like a stable stock of knowledge is really a flow, renewed by each generation. Japan's Ise shrine embodies the insight. It is ritually rebuilt about every twenty years, and each rebuilding trains the carpenters who will teach the next. The building is always new; the thing being preserved is the ability to build it.</p>\n\n    <h2>The Modern Version</h2>\n    <p>We might assume that digital archives protect us. Yet organizations routinely run software that nobody left on staff understands, and factories closed for a decade cannot simply be switched back on. Automation raises the stakes: as machines take over routine practice, people may lose the experience that once produced experts able to notice when the machine is wrong. An archive can store everything we thought to say. It cannot store what we never noticed we knew.</p>\n    ",
+  "tags": [
+    "history",
+    "technology",
+    "epistemology",
+    "tacit-knowledge",
+    "anthropology"
+  ],
+  "perspectives": [
+    {
+      "title": "Epistemological Perspective",
+      "description": "Knowing how may not reduce to knowing that. If so, no document, however detailed, can fully replace a practitioner, and rules always need unwritten skill to apply them."
+    },
+    {
+      "title": "Anthropological Perspective",
+      "description": "Culture is a collective brain. Techniques accumulate over generations beyond what any individual could invent, which makes them powerful and also vulnerable to isolation."
+    },
+    {
+      "title": "Engineering Perspective",
+      "description": "Much of the loss is preventable. Keep production lines warm, record failures as well as successes, and test documentation by having newcomers actually use it."
+    },
+    {
+      "title": "Economic Perspective",
+      "description": "Forgetting is often rational. Societies drop techniques that no longer repay their cost, and the loss looks tragic only when circumstances change and the skill is wanted again."
+    }
+  ],
+  "connections": [
+    "Michael Polanyi and tacit knowledge",
+    "Cumulative cultural evolution",
+    "The replication crisis in science",
+    "Language death and oral tradition",
+    "Legacy software and institutional memory",
+    "Deskilling and automation",
+    "The Ise shrine and preservation through renewal"
+  ],
+  "openQuestions": [
+    "Is any knowledge tacit in principle, or only knowledge nobody has yet managed to spell out?",
+    "How many active practitioners does a complex technology need to survive?",
+    "Can video, simulation or AI capture skills that writing cannot?",
+    "Which skills are we losing now without noticing?"
+  ]
+}
