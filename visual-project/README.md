@@ -24,6 +24,34 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-29** — `2026-12-29-star-taker.html`: a hundred-and-forty-sixth
+  technique, and the archive's first astrolabe. Gilt brass and a silvered
+  plate on a dark leather table, cut for the sky of the day you open it.
+  Everything on it is one projection. Stand at the south pole of the sky and
+  look at the plane of the equator: a star of declination d falls R tan((90
+  - d)/2) from the middle, and circles stay circles, so the horizon, the
+  lines of equal height and the sun's yearly road could all be drawn with a
+  compass. The plate is the place where you stand and keeps still; the
+  pierced net is the sky and turns over it. Thirty-one stars are set at
+  their places for tonight, moved on from the year 2000 by precession, under
+  the names medieval makers used or near them (Sirius is Alhabor, Capella is
+  Alhaiot). Each is the point of a brass leaf, and the leaves are not placed
+  by hand: each grows back from its star to a near part of the frame,
+  steering clear of its neighbours. A drop of red wax marks the sun's place
+  in the zodiac, and the rule laid across it reads the hour on the rim. The
+  relief is one height field, traced with its shadows; the scratches run
+  round the metal and smear the light across them. The room, the tarnish and
+  the scrollwork are shaped by eye. The hours are sun time, starting from
+  your device's clock as if it were a sundial, and bending of light at the
+  horizon is left out. After a few seconds the sphere it was all made from
+  stands up out of the brass, with a line from its south pole through every
+  star. Click a star's pointer and the sky turns until it rises, again for
+  its highest, again for its setting. Drag the net to turn the sky, drag
+  outside it to look round, wheel closer, S the sphere, 1-4 plate (Cairo,
+  Toledo, Paris, Uppsala), left and right the date (shift for thirty days),
+  N now, L light (lamp and dusk, morning window, one candle), E exposure, H
+  hides text, space holds. Open the file directly in a browser (WebGL2).
+
 - **2026-12-28** — `2026-12-28-golden-joinery.html`: a
   hundred-and-forty-fifth technique, and the archive's first kintsugi. A tea
   bowl on a lacquer table, by a paper screen with snow light behind it. It is
