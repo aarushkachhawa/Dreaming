@@ -1,0 +1,433 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Caught and Let Go</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#08090c; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
+  #hud, #hint { position:fixed; left:16px; color:#ece8e0; font-family:'Courier New', monospace; pointer-events:none; user-select:none;
+    background:rgba(8,9,13,.6); border-radius:4px; width:fit-content; }
+  #hud { top:14px; padding:6px 10px; font-size:12.5px; line-height:1.55; max-width:min(720px, calc(100% - 52px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #hud span { display:block; opacity:.88; }
+  #hud #l3 { color:#f3cd8e; opacity:1; }
+  #hint { bottom:14px; padding:4px 9px; font-size:11.5px; opacity:.85; max-width:calc(100% - 50px); }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#ece8e0;
+    font-family:'Courier New', monospace; font-size:13px; padding:24px; text-align:center; }
+  @media (max-width:640px){ #hud{ font-size:10px; line-height:1.4; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Caught and Let Go</b><span id="l1"></span><span id="l2"></span><span id="l3"></span></div>
+<div id="hint">click a wheel to ask about it &middot; drag to turn &middot; wheel closer &middot; 1-4 where to look &middot; left, right slower, faster &middot; B lift the bridges &middot; S sound &middot; L light &middot; E exposure &middot; H text &middot; space holds</div>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+// Caught and let go. The back of a hand-wound watch, running.
+//
+// A coiled spring wants to unwind at once. Four wheels carry its push to a fifth, the escape wheel, and there it is
+// stopped by a ruby. Five times a second the swinging balance knocks the ruby aside; the tooth slips past, gives the
+// balance a small shove as it goes, and the next ruby catches the next tooth. That is all a watch is.
+//
+// The tooth counts are a real train's: 84 on 12, 80 on 10, 60 on 8, 70 on 7, and an escape wheel of 15. Nothing turns
+// at a speed that was typed in. The balance swings; the lever goes where the balance's ruby pin puts it; the escape
+// wheel turns as far as the pallet stones let it, found by pushing the outlines together; the rest follows by teeth.
+// Millimetres throughout. x right, y up the screen, z toward the eye.
+
+const $ = id => document.getElementById(id), cv = $('c');
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false, powerPreference:'high-performance' });
+const fail = m => { $('err').style.display = 'flex'; $('err').textContent = m; };
+if (!gl) { fail('This piece needs WebGL2.'); return; }
+if (!gl.getExtension('EXT_color_buffer_float')) { fail('This piece needs floating-point render targets (EXT_color_buffer_float).'); return; }
+gl.getExtension('OES_texture_float_linear');
+
+const { sin, cos, tan, atan2, sqrt, abs, hypot, floor, ceil, min, max, PI, exp, sign } = Math, TAU = PI * 2, D = PI / 180;
+const clamp = (x, a, b) => min(b, max(a, x)), sm = (a, b, x) => { x = clamp((x - a) / (b - a), 0, 1); return x * x * (3 - 2 * x); }, mix = (a, b, t) => a + (b - a) * t;
+const pol = (o, r, a) => [o[0] + r * cos(a), o[1] + r * sin(a)], rot = (p, a) => [p[0]*cos(a) - p[1]*sin(a), p[0]*sin(a) + p[1]*cos(a)], dirOf = (a, b) => atan2(b[1] - a[1], b[0] - a[0]);
+
+// ---------------- the train: teeth, module, where each arbor stands ----------------
+const G = { barrel:[84, .22], centreP:[12, .22], centre:[80, .20], thirdP:[10, .20], third:[60, .17], fourthP:[8, .17], fourth:[70, .14], escapeP:[7, .14] };
+const pr = k => G[k][0] * G[k][1] / 2, RE = 2.8, CP = RE / cos(30 * D), LD = 4.8;        // escape wheel, its distance to the lever, the lever's to the balance
+const cC = [0, 0], cBar = pol(cC, pr('barrel') + pr('centreP'), 130 * D), c3 = pol(cC, pr('centre') + pr('thirdP'), 35 * D), c4 = pol(c3, pr('third') + pr('fourthP'), -85 * D);
+const cE = pol(c4, pr('fourth') + pr('escapeP'), -95 * D), LINE = 205 * D, cP = pol(cE, CP, LINE), cB = pol(cP, LD, LINE), GAM = LINE - PI / 2;
+
+// ---------------- the escapement ----------------
+// Drawn with the escape wheel at the origin and the lever straight above it. The wheel goes clockwise.
+const SW = 5 * D, LOCK = 2 * D, PIN = LD * tan(SW) / (sin(26 * D) + tan(SW) * cos(26 * D));       // swing either side, depth of lock, ruby pin's circle
+const TOE = .968 * RE, tooth = [[TOE, 0], [RE, 3.4], [.955 * RE, 4.5], [.80 * RE, 7.6], [.76 * RE, 9.4], [.76 * RE, 2.2], [.82 * RE, 3.4], [.90 * RE, 2.0]].map(([r, a]) => pol([0, 0], r, PI / 2 + a * D));
+const LP = [0, CP], stones = [-1, 1].map(s => {
+  // where a circle of radius r about the lever cuts the wheel's own circle, as an angle about the lever
+  const at = (r, R) => { const y = (R*R + CP*CP - r*r) / (2 * CP), x = s * sqrt(max(0, R*R - y*y)); return atan2(y - CP, x); };
+  const mid = CP * sin(30 * D), hw = .150, rl = mid - s * hw, ro = mid + s * hw, deep = -s * SW;   // the locking edge meets the tooth, the other lets it go
+  const al = at(rl, TOE) - (deep - sign(deep) * LOCK), ao = at(ro, RE) - (-deep + sign(deep) * .5 * D), L = pol([0, 0], rl, al), O = pol([0, 0], ro, ao);
+  const back = (al + (s > 0 ? 1 : -1) * PI / 2) - 12 * D, u = [cos(back), sin(back)], len = 1.05;   // leaning so that a locked tooth pulls the stone in
+  const p = [L, O, [O[0] + u[0]*len*.86, O[1] + u[1]*len*.86], [L[0] + u[0]*len, L[1] + u[1]*len]]; return p; });
+const inside = (p, P) => { let c = false; for (let i = 0, j = P.length - 1; i < P.length; j = i++) { const a = P[i], b = P[j]; if ((a[1] > p[1]) !== (b[1] > p[1]) && p[0] < (b[0]-a[0]) * (p[1]-a[1]) / (b[1]-a[1]) + a[0]) c = !c; } return c; };
+const cutsSeg = (a, b, c, d) => { const o = (p, q, r) => (q[0]-p[0])*(r[1]-p[1]) - (q[1]-p[1])*(r[0]-p[0]); return o(a,b,c) * o(a,b,d) < 0 && o(c,d,a) * o(c,d,b) < 0; };
+function clash(psi, S) {
+  for (let k = -2; k <= 2; k++) { const a = psi - Math.round(psi / (24*D)) * 24 * D + k * 24 * D, t = tooth.map(p => rot(p, a)); for (const s of S) { if (hypot(t[0][0] - s[0][0], t[0][1] - s[0][1]) > 1.6) continue;
+    for (let i = 0; i < 4; i++) if (inside(s[i], t) || inside(t[i], s)) return true; for (let i = 0; i < 4; i++) for (let j = 0; j < 4; j++) if (cutsSeg(t[i], t[i+1], s[j], s[(j+1) % 4])) return true; } }
+  return false;
+}
+const NTAB = 120, tabA = [], tabB = [];
+(function fit() {
+  const h = .02 * D; let psi = 0; const set = f => stones.map(P => P.map(p => { const q = rot(p, f); return [q[0] + LP[0], q[1] + LP[1]]; }));
+  const settle = f => { const S = set(f); let n = 0; while (clash(psi, S) && n++ < 1200) psi += h; n = 0; while (!clash(psi - h, S) && n++ < 1200) psi -= h; };
+  psi = 33 * D; { const S = set(SW); let n = 0; while (clash(psi, S) && n++ < 2400) psi += h; } settle(SW);
+  for (let i = 0; i <= NTAB; i++) { settle(SW * (1 - 2 * i / NTAB)); tabA.push(psi); } for (let i = 0; i <= NTAB; i++) { settle(-SW * (1 - 2 * i / NTAB)); tabB.push(psi); }
+})();
+if (/table/.test(location.hash)) window.__esc = { tabA:tabA.map(v => v / D), tabB:tabB.map(v => v / D), PIN };
+const lookup = (T, u) => { u = clamp(u, 0, 1) * NTAB; const i = min(NTAB - 1, floor(u)); return mix(T[i], T[i+1], u - i); };
+
+// ---------------- the hairspring ----------------
+// A strip clamped at the outside and carried round by the staff at the inside. Its bending changes by a + bx + cy along
+// its length (a twist and a sideways pull); a, b, c are whatever puts the inner end where the staff has taken it.
+const HN = 420, HR0 = .72, HR1 = 2.95, HTURN = 11, HK = 48, STUD = dirOf(cB, [-9.6, -14.6]), spring = [];
+(function wind() {
+  const rest = []; for (let i = 0; i <= HN; i++) { const u = sqrt(mix(1, (HR0 / HR1) ** 2, i / HN)), r = HR1 * u, a = STUD - (HR1 - r) / (HR1 - HR0) * HTURN * TAU; rest.push([r * cos(a), r * sin(a)]); }
+  const tau = [], ds = []; for (let i = 0; i < HN; i++) { let t = dirOf(rest[i], rest[i+1]); if (i) t = tau[i-1] + atan2(sin(t - tau[i-1]), cos(t - tau[i-1])); tau.push(t); ds.push(hypot(rest[i+1][0] - rest[i][0], rest[i+1][1] - rest[i][1])); }
+  const go = (q, ref) => { let x = rest[0][0], y = rest[0][1], m = 0; const P = [[x, y]]; for (let i = 0; i < HN; i++) { m += (q[0] + q[1] * ref[i][0] + q[2] * ref[i][1]) * ds[i]; x += ds[i] * cos(tau[i] + m); y += ds[i] * sin(tau[i] + m); P.push([x, y]); } return { P, m }; };
+  const A = 4.9;
+  for (const sg of [1, -1]) { let q = [0, 0, 0], ref = rest; for (let k = 0; k <= HK; k++) { const th = sg * A * k / HK, end = rot(rest[HN], th);
+      for (let it = 0; it < 5; it++) { const er = o => [o.m - th, o.P[HN][0] - end[0], o.P[HN][1] - end[1]], e0 = er(go(q, ref)), J = []; for (let j = 0; j < 3; j++) { const p = q.slice(), h = 1e-5; p[j] += h; J.push(er(go(p, ref)).map((v, i) => (v - e0[i]) / h)); }
+        const det = (a, b, c) => a[0]*(b[1]*c[2]-b[2]*c[1]) - b[0]*(a[1]*c[2]-a[2]*c[1]) + c[0]*(a[1]*b[2]-a[2]*b[1]), d = det(...J), m = e0.map(v => -v); q = [q[0] + det(m, J[1], J[2]) / d, q[1] + det(J[0], m, J[2]) / d, q[2] + det(J[0], J[1], m) / d]; ref = go(q, ref).P; }
+      spring[HK + sg * k] = go(q, ref).P; } }
+  spring.A = A;
+})();
+
+// ---------------- making solids ----------------
+// every vertex: place, normal, the middle its grain is struck about, material
+const bodies = {}; let cur;
+const body = n => { cur = bodies[n] || (bodies[n] = { v:[], n }); };
+const M = { plate:0, bridge:1, bevel:2, brass:3, steel:4, ruby:5, blue:6, gold:7, ratchet:8, cased:9, cloth:10, spring:11, dark:12, pin:13 };
+let mid = [0, 0];
+const vert = (p, n, m) => cur.v.push(p[0], p[1], p[2], n[0], n[1], n[2], mid[0], mid[1], m);
+const tri = (a, b, c, n, m) => { vert(a, n, m); vert(b, n, m); vert(c, n, m); };
+const quad = (a, b, c, d, na, nb, m) => { vert(a, na, m); vert(b, nb, m); vert(c, nb, m); vert(a, na, m); vert(c, nb, m); vert(d, na, m); };  // a,d share na; b,c share nb
+function ears(P) {
+  const I = P.map((_, i) => i), T = [], cr = (a, b, c) => (b[0]-a[0])*(c[1]-a[1]) - (b[1]-a[1])*(c[0]-a[0]); let i = 0, miss = 0;
+  while (I.length > 3 && miss < I.length) { const n = I.length, a = P[I[(i+n-1) % n]], b = P[I[i % n]], c = P[I[(i+1) % n]]; let ok = cr(a, b, c) > 1e-12;
+    if (ok) for (const k of I) { const p = P[k]; if (p === a || p === b || p === c) continue; if (cr(a, b, p) >= 0 && cr(b, c, p) >= 0 && cr(c, a, p) >= 0) { ok = false; break; } }
+    if (ok) { T.push([I[(i+n-1) % n], I[i % n], I[(i+1) % n]]); I.splice(i % n, 1); miss = 0; i = i % n; } else { i = (i + 1) % n; miss++; } }
+  if (I.length === 3) T.push(I); return T;
+}
+function extrude(P, z0, z1, b, mTop, mSide) {
+  let A = 0; const n = P.length; for (let i = 0; i < n; i++) { const p = P[i], q = P[(i+1) % n]; A += p[0]*q[1] - q[0]*p[1]; } if (A < 0) P = P.slice().reverse();
+  const en = P.map((p, i) => { const q = P[(i+1) % n], l = hypot(q[0]-p[0], q[1]-p[1]) || 1; return [(q[1]-p[1]) / l, -(q[0]-p[0]) / l]; });
+  const vn = P.map((_, i) => { const a = en[(i+n-1) % n], c = en[i], s = [a[0]+c[0], a[1]+c[1]], l = hypot(...s) || 1, d = a[0]*c[0] + a[1]*c[1]; return { m:[s[0]/l, s[1]/l], k:min(2, 1 / max(.3, sqrt((1 + d) / 2))), smooth:d > .8 }; });
+  const I = P.map((p, i) => [p[0] - vn[i].m[0] * b * vn[i].k, p[1] - vn[i].m[1] * b * vn[i].k]);
+  for (const t of ears(I)) tri([...I[t[0]], z1], [...I[t[1]], z1], [...I[t[2]], z1], [0, 0, 1], mTop);
+  const q2 = Math.SQRT1_2; for (let i = 0; i < n; i++) { const j = (i+1) % n, a = vn[i].smooth ? vn[i].m : en[i], c = vn[j].smooth ? vn[j].m : en[i];
+    quad([...P[i], z0], [...P[j], z0], [...P[j], z1 - b], [...P[i], z1 - b], [...a, 0], [...c, 0], mSide); if (b) quad([...P[i], z1 - b], [...P[j], z1 - b], [...I[j], z1], [...I[i], z1], [a[0]*q2, a[1]*q2, q2], [c[0]*q2, c[1]*q2, q2], mSide); }
+}
+// a profile [r, z] from the outside in, spun about c; corners sharper than about 35 degrees stay sharp
+function lathe(c, prof, N, m) {
+  const E = []; for (let i = 0; i < prof.length - 1; i++) { const a = prof[i], b = prof[i+1], l = hypot(b[0]-a[0], b[1]-a[1]) || 1; E.push([(b[1]-a[1]) / l, -(b[0]-a[0]) / l]); }
+  const old = mid; mid = c; for (let i = 0; i < E.length; i++) { const e = E[i], join = k => { const f = E[k]; if (!f || f[0]*e[0] + f[1]*e[1] < .8) return e; const s = [f[0]+e[0], f[1]+e[1]], l = hypot(...s); return [s[0]/l, s[1]/l]; }, n0 = join(i-1), n1 = join(i+1), a = prof[i], b = prof[i+1];
+    for (let k = 0; k < N; k++) { const t = k / N * TAU, u = (k+1) / N * TAU, C = [cos(t), sin(t)], S = [cos(u), sin(u)], P = (q, d) => [c[0] + q[0]*d[0], c[1] + q[0]*d[1], q[1]], Q = (q, d) => [q[0]*d[0], q[0]*d[1], q[1]];
+      vert(P(a, C), Q(n0, C), m); vert(P(a, S), Q(n0, S), m); vert(P(b, S), Q(n1, S), m); vert(P(a, C), Q(n0, C), m); vert(P(b, S), Q(n1, S), m); vert(P(b, C), Q(n1, C), m); } }
+  mid = old;
+}
+const disc = (c, r, z0, z1, b, N, m) => lathe(c, [[r, z0], [r, z1 - b], [r - b, z1], [0, z1]], N, m);
+const ring = (c, r, ri, z0, z1, b, N, m) => lathe(c, [[r, z0], [r, z1 - b], [r - b, z1], [ri + b, z1], [ri, z1 - b], [ri, z0]], N, m);
+function ribbon(P, w, z0, z1, m) { // a strip on edge
+  const n = P.length, N = P.map((p, i) => { const a = P[max(0, i-1)], b = P[min(n-1, i+1)], l = hypot(b[0]-a[0], b[1]-a[1]) || 1; return [-(b[1]-a[1]) / l, (b[0]-a[0]) / l]; });
+  for (let i = 0; i < n - 1; i++) { const L = k => [P[k][0] + N[k][0]*w/2, P[k][1] + N[k][1]*w/2], R = k => [P[k][0] - N[k][0]*w/2, P[k][1] - N[k][1]*w/2], j = i + 1, up = [0, 0, 1], a = N[i], b = N[j];
+    quad([...L(i), z1], [...L(j), z1], [...R(j), z1], [...R(i), z1], up, up, m); quad([...L(i), z0], [...L(j), z0], [...L(j), z1], [...L(i), z1], [...a, 0], [...b, 0], m); quad([...R(i), z0], [...R(j), z0], [...R(j), z1], [...R(i), z1], [-a[0], -a[1], 0], [-b[0], -b[1], 0], m); }
+}
+// a toothed rim: the outline is a radius for every angle, so its face is a strip down to a circle
+function toothed(n, mod, ri, z0, z1, m, ratchet) {
+  const r = n * mod / 2, p = TAU / n, O = [], w = p * .235, rt = r - 1.2 * mod, tp = r + .95 * mod;
+  for (let i = 0; i < n; i++) { const a = i * p; if (ratchet) { O.push([rt, a], [tp, a + .001], [tp - .12 * mod, a + p * .16], [rt + .3 * mod, a + p * .72]); continue; }
+    O.push([rt, a - w * 1.02 - p * .02], [r, a - w]); for (const [f, h] of [[.80, .38], [.50, .70], [.18, .93], [-.18, .93], [-.50, .70], [-.80, .38]]) O.push([r + h * (tp - r) / .95, a - w * f]); O.push([r, a + w], [rt, a + w * 1.02 + p * .02]); }
+  const b = min(.045, mod * .22), P = O.map(([q, a]) => pol([0, 0], q, a)), I = O.map(([q, a]) => pol([0, 0], q - b, a)), N = P.length, up = [0, 0, 1];
+  for (let i = 0; i < N; i++) { const j = (i+1) % N, l = hypot(P[j][0]-P[i][0], P[j][1]-P[i][1]) || 1, e = [(P[j][1]-P[i][1]) / l, -(P[j][0]-P[i][0]) / l, 0], f = [e[0]*.6, e[1]*.6, .8], a = pol([0, 0], ri, O[i][1]), c = pol([0, 0], ri, O[j][1]);
+    quad([...P[i], z0], [...P[j], z0], [...P[j], z1 - b], [...P[i], z1 - b], e, e, m); quad([...P[i], z1 - b], [...P[j], z1 - b], [...I[j], z1], [...I[i], z1], f, f, m); quad([...I[i], z1], [...I[j], z1], [...c, z1], [...a, z1], up, up, m);
+    if (ri > .01) quad([...a, z0], [...c, z0], [...c, z1], [...a, z1], [-cos(O[i][1]), -sin(O[i][1]), 0], [-cos(O[j][1]), -sin(O[j][1]), 0], m); }
+}
+function wheel(k, z0, z1, spokes, mat = M.brass) {
+  const [n, md] = G[k], r = n * md / 2, ri = r - 1.2 * md - (r > 4 ? .62 : .4), hub = r * .17; toothed(n, md, ri, z0, z1, mat); lathe([0, 0], [[hub, z0], [hub, z1 + .02], [hub - .06, z1 + .08], [0, z1 + .08]], 40, mat);
+  for (let i = 0; i < spokes; i++) { const a = i / spokes * TAU + .3, L = [], R = []; for (let j = 0; j <= 10; j++) { const u = j / 10, q = mix(hub * .8, ri + .08, u), w = .20 + r * .018 + .34 * (1 - sm(0, .28, u)) * hub + .42 * sm(.80, 1, u) * .8; const f = q > hub ? w : w * .8; L.push(rot([q, -f], a)); R.unshift(rot([q, f], a)); } extrude(L.concat(R), z0 + .02, z1 - .015, .035, mat, mat); }
+}
+function pinion(k, z0, z1) { toothed(G[k][0], G[k][1], 0, z0, z1, M.steel); }
+const arbor = (r, z0, z1) => { disc([0, 0], r, z0, z1, .04, 20, M.steel); };
+// outlines too free for that are drawn as a distance and traced
+const cap = (a, b, ra, rb) => p => { const d = [b[0]-a[0], b[1]-a[1]], l = d[0]*d[0] + d[1]*d[1], h = clamp(((p[0]-a[0])*d[0] + (p[1]-a[1])*d[1]) / l, 0, 1); return hypot(p[0] - a[0] - d[0]*h, p[1] - a[1] - d[1]*h) - mix(ra, rb, h); };
+const ball = (c, r) => p => hypot(p[0]-c[0], p[1]-c[1]) - r, join = (k, ...f) => p => { let d = f[0](p); for (let i = 1; i < f.length; i++) { const e = f[i](p), h = clamp(.5 + .5 * (e - d) / k, 0, 1); d = mix(e, d, h) - k * h * (1 - h); } return d; };
+const minus = (f, g) => p => max(f(p), -g(p)), both = (f, g) => p => max(f(p), g(p));
+function trace(f, x0, y0, x1, y1, h) {
+  const nx = ceil((x1-x0)/h), ny = ceil((y1-y0)/h), V = []; for (let j = 0; j <= ny; j++) for (let i = 0; i <= nx; i++) V.push(f([x0 + i*h, y0 + j*h])); const at = (i, j) => V[j*(nx+1)+i], pts = new Map(), nxt = new Map();
+  const E = (i, j, v) => { const k = (j*(nx+1)+i)*2+v; if (!pts.has(k)) { const a = at(i, j), b = v ? at(i, j+1) : at(i+1, j), t = clamp(a / (a - b), .02, .98); pts.set(k, [x0 + (i + (v ? 0 : t))*h, y0 + (j + (v ? t : 0))*h]); } return k; };
+  for (let j = 0; j < ny; j++) for (let i = 0; i < nx; i++) { const c = [at(i,j) < 0, at(i+1,j) < 0, at(i+1,j+1) < 0, at(i,j+1) < 0], e = [() => E(i,j,0), () => E(i+1,j,1), () => E(i,j+1,0), () => E(i,j,1)], out = [], inn = []; for (let s = 0; s < 4; s++) { const a = c[s], b = c[(s+1)%4]; if (a && !b) out.push(s); if (!a && b) inn.push(s); } for (let s = 0; s < out.length; s++) nxt.set(e[out[s]](), e[inn[s]]()); }
+  let best = []; const seen = new Set(); for (const k0 of nxt.keys()) { if (seen.has(k0)) continue; const L = []; let k = k0; while (k !== undefined && !seen.has(k)) { seen.add(k); L.push(pts.get(k)); k = nxt.get(k); } if (L.length > best.length) best = L; }
+  let L = best; for (let it = 0; it < 2; it++) L = L.map((p, i) => { const a = L[(i+L.length-1) % L.length], b = L[(i+1) % L.length]; return [(a[0]+2*p[0]+b[0])/4, (a[1]+2*p[1]+b[1])/4]; });
+  const R = []; for (const p of L) if (!R.length || hypot(p[0]-R[R.length-1][0], p[1]-R[R.length-1][1]) > h * .45) R.push(p); return R;
+}
+const jewels = [];
+function jewel(c, z, r = .62) { // a ruby in a gold setting, let into a bridge
+  ring(c, r + .34, r - .02, z - .2, z + .05, .05, 48, M.gold); lathe(c, [[r, z - .1], [r, z + .02], [r - .10, z + .055], [r * .46, z + .03], [r * .30, z - .05], [r * .17, z - .10]], 40, M.ruby); disc(c, r * .17, z - .2, z - .02, .03, 14, M.steel); }
+let slot = 0;
+function screw(c, z, r = .62) { slot += 2.4; ring(c, r + .13, r, z - .3, z + .006, .02, 36, M.bevel); lathe(c, [[r, z - .2], [r, z + .10], [r - .07, z + .16], [r * .5, z + .185], [0, z + .19]], 36, M.blue); }
+
+// ---------------- the movement ----------------
+const Z = { bar:3.1, top:3.9 };
+body('plate'); { mid = [0, 0]; lathe([0, 0], [[20.6, -.8], [20.6, -.1], [20.5, 0], [0, 0]], 160, M.plate);
+  for (const c of [c3, c4, cE, cP, cB]) jewel(c, .02, .5); for (const [a, r] of [[-62, 18.6], [62, 18.8], [178, 18.8]]) screw(pol([0, 0], r, a * D), 0, .8);
+  ring([0, 0], 1.6, .5, 0, .14, .05, 60, M.gold); }
+body('case'); { lathe([0, 0], [[25.6, -3], [25.9, -1.5], [25.9, -.2], [25.6, 1.0], [24.9, 1.9], [23.9, 2.35], [22.7, 2.45], [22.0, 2.3], [21.5, 1.9], [21.3, 1.3], [20.9, 1.1], [20.75, .8], [20.75, -1]], 200, M.cased);
+  // the crown, at three o'clock from the front, so on the left from behind
+  const n = 34, old = cur; for (let i = 0; i < n; i++) { const a = i / n * TAU, b = (i + .5) / n * TAU, c = (i + 1) / n * TAU, P = (t, r, x) => [-x, r * cos(t), r * sin(t) - .6]; for (const [s, e, r0, r1] of [[a, b, 2.6, 2.85], [b, c, 2.85, 2.6]]) { const t = (s + e) / 2 + (r0 < r1 ? -.5 : .5), nn = [0, cos(t), sin(t)]; quad(P(s, r0, 26.6), P(e, r1, 26.6), P(e, r1, 29.6), P(s, r0, 29.6), nn, nn, M.cased); tri(P(s, r0, 29.6), P(e, r1, 29.6), P(0, 0, 30), [-1, 0, 0], M.cased); tri(P(s, r0, 26.6), P(e, r1, 26.6), P(0, 0, 26.6), [1, 0, 0], M.cased); }
+    const g = [0, cos(b), sin(b)]; quad(P(a, 1.3, 25), P(c, 1.3, 25), P(c, 1.3, 26.8), P(a, 1.3, 26.8), g, g, M.cased); } }
+body('cloth'); { const w = 260; quad([-w, -w, -5], [w, -w, -5], [w, w, -5], [-w, w, -5], [0, 0, 1], [0, 0, 1], M.cloth); }
+
+body('barrel'); { const zt = 2.15; toothed(84, .22, 7.6, .3, .8, M.brass); ring([0, 0], 8.45, 8.05, .8, zt, .06, 120, M.brass); disc([0, 0], 8.3, .3, .5, 0, 90, M.brass); disc([0, 0], 1.7, .5, zt, .08, 50, M.steel);
+  const P = []; const turns = 13; for (let i = 0; i <= 900; i++) { const u = i / 900, r = u < .45 ? mix(1.72, 4.6, u / .45) : mix(4.6, 7.98, (u - .45) / .55); P.push(pol([0, 0], r + .05 * sin(u * 31), u * turns * TAU)); } ribbon(P, .15, .5, zt - .15, M.spring); arbor(.6, 0, 3.2); }
+body('centre'); { wheel('centre', 2.4, 2.68, 5); pinion('centreP', .16, 1.3); arbor(.55, 0, 3.4); }
+body('third'); { wheel('third', 1.2, 1.44, 5); pinion('thirdP', 2.12, 2.92); arbor(.36, 0, 3.4); }
+body('fourth'); { wheel('fourth', 1.86, 2.08, 5); pinion('fourthP', .95, 1.75); arbor(.28, 0, 3.4); }
+body('escape'); { // steel, fifteen teeth shaped like a boot
+  const z0 = 1.0, z1 = 1.26; ring([0, 0], .79 * RE, .60 * RE, z0, z1, .04, 90, M.steel); for (let i = 0; i < 15; i++) extrude(tooth.map(p => rot(p, i * 24 * D)), z0, z1, .035, M.steel, M.steel);
+  for (let i = 0; i < 4; i++) extrude([[.2, -.19], [.62 * RE, -.15], [.62 * RE, .15], [.2, .19]].map(p => rot(p, i * PI / 2)), z0, z1 - .02, .03, M.steel, M.steel); disc([0, 0], .5, z0, z1 + .05, .05, 30, M.steel); pinion('escapeP', 1.6, 2.4); arbor(.2, 0, 3.4); }
+body('lever'); { // about its own pivot, the fork pointing up
+  const s0 = stones[0], s1 = stones[1], c = s => [(s[0][0]+s[1][0]+s[2][0]+s[3][0])/4, (s[0][1]+s[1][1]+s[2][1]+s[3][1])/4], a = c(s0), b = c(s1), up = s => [mix(c(s)[0], (s[2][0]+s[3][0])/2, .75), mix(c(s)[1], (s[2][1]+s[3][1])/2, .75)], tip = LD - PIN;
+  let f = join(.32, ball([0, 0], .52), cap([0, 0], up(s0), .30, .27), cap([0, 0], up(s1), .30, .27), cap([0, 0], [0, tip - .55], .24, .15), cap([0, tip - .42], [-.42, tip + .10], .17, .10), cap([0, tip - .42], [.42, tip + .10], .17, .10));
+  f = minus(f, p => max(abs(p[0]) - .125, tip - .30 - p[1])); extrude(trace(f, -3, -2, 3, 4.6, .035), 1.36, 1.62, .045, M.steel, M.bevel); for (const s of stones) extrude(s, .92, 1.52, .025, M.ruby, M.ruby); arbor(.17, 0, 2.1); disc([0, 0], .30, 1.6, 1.72, .03, 24, M.steel); }
+body('balance'); { const z0 = 2.92, z1 = 3.42, R = 4.9, m = M.gold; ring([0, 0], R, R - .52, z0, z1, .06, 140, m);
+  for (let i = 0; i < 3; i++) { const a = i * TAU / 3 + PI / 2, w = u => .24 + .30 * (1 - sm(0, .2, u)) + .40 * sm(.86, 1, u), L = [], Q = []; for (let j = 0; j <= 14; j++) { const u = j / 14, q = mix(.3, R - .46, u); L.push(rot([q, -w(u)], a)); Q.unshift(rot([q, w(u)], a)); } extrude(L.concat(Q), z0 + .05, z1 - .08, .05, m, m); }
+  for (let i = 0; i < 18; i++) { const a = (i + .5) / 18 * TAU + PI / 2, rr = .23, n = 12, ax = q => rot(q, a), H = i % 3 ? .42 : .30; for (let k = 0; k < n; k++) { const t = k/n*TAU, u = (k+1)/n*TAU, P = (t, x, r) => { const q = ax([x, r*cos(t)]); return [q[0], q[1], (z0+z1)/2 + r*sin(t)]; }, N = t => { const q = ax([0, cos(t)]); return [q[0], q[1], sin(t)]; }; quad(P(t, R - .02, rr), P(u, R - .02, rr), P(u, R + H, rr), P(t, R + H, rr), N(t), N(u), M.gold); const e = ax([1, 0]); tri(P(t, R + H, rr), P(u, R + H, rr), P(0, R + H, 0), [e[0], e[1], 0], M.gold); } }
+  disc([0, 0], .5, z1 - .1, z1 + .12, .05, 36, M.steel); disc([0, 0], .2, 2.5, 4.62, .04, 20, M.steel); ring([0, 0], .70, .2, 3.6, 4.02, .05, 36, M.brass); }
+
+body('roller'); { extrude(trace(join(.25, ball([0, 0], .46), cap([0, 0], [0, -PIN], .24, .19)), -1, -1.3, 1, 1, .02), 1.68, 1.86, .035, M.steel, M.bevel); disc([0, -PIN], .118, 1.30, 1.89, .02, 20, M.pin); arbor(.2, 0, 2.6); }
+
+const inCase = p => hypot(p[0], p[1]) - 20.0;
+function bridge(name, f, z0, z1, feet, js, scr) { body(name); const P = trace(both(f, inCase), -21, -21, 21, 21, .14); extrude(P, z0, z1, .16, M.bridge, M.bevel); if (feet) { const g = both(both(f, inCase), feet); extrude(trace(g, -21, -21, 21, 21, .14), 0, z0 + .01, 0, M.bevel, M.bevel); } for (const j of js) jewel(j[0], z1, j[1]); for (const s of scr) screw(s, z1, .72); }
+const outer = r => p => r - hypot(p[0], p[1]);
+{ const a = pol([0, 0], 18.1, 187 * D), b = pol([0, 0], 18.1, 73 * D); bridge('brBarrel', join(1.6, cap(cBar, a, 1.9, 1.7), cap(cBar, b, 1.9, 1.7), ball(cBar, 2.6), ball(a, 2.0), ball(b, 2.0)), Z.bar, Z.top, p => 10.0 - hypot(p[0]-cBar[0], p[1]-cBar[1]), [], [a, b]);
+  body('ratchet'); toothed(46, .21, 0, 3.94, 4.42, M.ratchet, true); disc([0, 0], 1.35, 4.42, 4.5, .06, 40, M.steel); lathe([0, 0], [[1.0, 4.5], [1.0, 4.62], [.92, 4.70], [.5, 4.73], [0, 4.74]], 40, M.blue);
+  body('brBarrel'); const k = pol(cBar, 6.6, 62 * D); mid = [0, 0]; extrude(trace(join(.4, ball(k, .95), cap(k, pol(cBar, 5.05, 80 * D), .75, .14)), -21, -21, 21, 21, .07), 3.94, 4.32, .07, M.steel, M.bevel); screw(k, 4.32, .55); }
+{ const a = pol([0, 0], 17.6, 208 * D), e = pol([0, 0], 11.2, 200 * D); bridge('brCentre', join(1.4, cap(e, cC, 1.45, 1.05), cap(a, e, 1.9, 1.45), ball(cC, 1.55), ball(a, 2.2)), Z.bar, Z.top, outer(12.2), [[cC, .74]], [a, pol([0, 0], 13.8, 204 * D)]); }
+{ const t = pol([0, 0], 17.7, 32 * D), u = pol([0, 0], 17.7, -4 * D), v = pol([0, 0], 17.7, -37 * D); bridge('brTrain', join(1.1, cap(t, c3, 1.7, 1.0), cap(u, c4, 1.6, .9), cap(v, cE, 1.6, .72), cap(t, u, 1.9, 1.9), cap(u, v, 1.9, 1.9), ball(c3, 1.4), ball(c4, 1.25), ball(cE, 1.0)), Z.bar, Z.top, outer(14.6), [[c3, .62], [c4, .55], [cE, .46]], [t, u, v]); }
+{ const n = [cos(LINE + PI/2), sin(LINE + PI/2)], a = [cP[0] + n[0]*3.2, cP[1] + n[1]*3.2], b = pol([0, 0], 15.4, -64 * D); bridge('brPallet', join(.7, cap(cP, b, .8, .95), ball(cP, .95), ball(b, 1.5)), 1.96, 2.44, p => 5.0 - hypot(p[0]-cP[0], p[1]-cP[1]), [[cP, .42]], [b]); }
+{ const a = [-9.6, -14.6], d = dirOf(cB, a); bridge('brCock', join(1.3, cap(cB, a, 1.15, 2.1), ball(cB, 1.75), cap(a, [-12.3, -11.8], 2.2, 2.0), ball(a, 2.3)), 4.55, 5.3, p => 8.0 - hypot(p[0]-cB[0], p[1]-cB[1]), [], [a, [-12.3, -11.8]]);
+  // the regulator: a pointer you push to make it gain or lose
+  mid = cB; const e = pol(cB, 4.4, d + .62), t = pol(cB, HR1, d - .5); extrude(trace(join(.4, ball(cB, 1.35), cap(cB, e, .42, .10), cap(cB, t, .34, .24)), -21, -21, 21, 21, .06), 5.32, 5.55, .07, M.steel, M.bevel); mid = [0, 0]; jewel(cB, 5.55, .62); disc(t, .13, 3.6, 5.4, .02, 14, M.gold); const s = pol(cB, HR1, d); disc(s, .27, 3.62, 4.6, .04, 20, M.steel); }
+
+// ---------------- shaders ----------------
+const COM = `#version 300 es
+precision highp float; precision highp int;
+float h21(vec2 p){ p = fract(p * vec2(123.34, 456.21)); p += dot(p, p + 45.32); return fract(p.x * p.y); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0 - 2.0*f); return mix(mix(h21(i), h21(i + vec2(1,0)), f.x), mix(h21(i + vec2(0,1)), h21(i + 1.0), f.x), f.y); }
+`;
+const VB = `#version 300 es
+precision highp float; layout(location=0) in vec3 aP; layout(location=1) in vec3 aN; layout(location=2) in vec3 aQ;
+uniform mat4 uVP; uniform vec4 uAt; uniform float uRot; out vec3 vW, vN, vL; flat out vec3 vQ;
+void main(){ float c = cos(uRot), s = sin(uRot); mat2 R = mat2(c, s, -s, c); vL = aP; vW = vec3(R * aP.xy, aP.z) + uAt.xyz; vN = vec3(R * aN.xy, aN.z); vQ = aQ; gl_Position = uVP * vec4(vW, 1); }`;
+const FADE = `uniform float uGone; float ign(vec2 p){ return fract(52.9829189 * fract(dot(p, vec2(.06711056, .00583715)))); }\n`;
+const FS = COM + FADE + `in vec3 vL; void main(){ if (uGone > 0.0 && ign(gl_FragCoord.xy) < uGone) discard; }`;
+const TINT = `vec3 tint(int m){ return m == 0 ? vec3(.62,.60,.57) : m == 1 ? vec3(.80,.79,.77) : m == 3 ? vec3(.88,.58,.22) : m == 4 ? vec3(.80,.81,.84) : m == 5 || m == 13 ? vec3(.45,.01,.05) : m == 6 ? vec3(.035,.10,.52) : m == 7 ? vec3(.96,.60,.30) : m == 8 ? vec3(.74,.73,.72) : m == 9 ? vec3(.93,.62,.40) : m == 10 ? vec3(.010,.014,.026) : m == 11 ? vec3(.50,.52,.56) : m == 12 ? vec3(.05,.10,.42) : vec3(.90,.89,.87); }\n`;
+const FH = COM + FADE + TINT + `in vec3 vW, vL; flat in vec3 vQ; out vec4 o; void main(){ if (uGone > 0.0 && ign(gl_FragCoord.xy) < uGone) discard; o = vec4(tint(int(vQ.z + .5)), vW.z); }`;
+const FB = COM + FADE + TINT + `precision highp sampler2DShadow;
+in vec3 vW, vN, vL; flat in vec3 vQ; out vec4 o;
+uniform vec3 uEye, uSunD, uSunC, uBoxC, uStripC, uRoom, uZ; uniform float uSel, uMe, uRot, uLift; uniform mat4 uSM; uniform sampler2DShadow uSh; uniform sampler2D uTop, uInk;
+const float HS = 52.0;
+float bx(float x, float h, float w){ return smoothstep(-w, w, x + h) * smoothstep(-w, w, h - x); }
+// the room, as seen in a reflection: a big soft light overhead and behind, a cool strip to the right, dark elsewhere
+vec3 env(vec3 d, float w){
+  vec3 c = uRoom * (.35 + .65 * smoothstep(-.4, 1.0, d.z)); if (d.z < .02) return c * smoothstep(-1.0, .1, d.z);
+  vec2 p = d.xy / max(d.z, .05); float ww = (.03 + w) * (1.0 + .5 * dot(p, p));
+  vec2 q = p - vec2(-.42, .92); q = vec2(q.x * .94 + q.y * .34, -q.x * .34 + q.y * .94); c += uBoxC * bx(q.x, .72, ww) * bx(q.y, .40, ww) * (.62 + .62 * q.x + .95 * q.y) / (1.0 + .7 * w);
+  q = p - vec2(1.55, .15); c += uStripC * bx(q.x, .20, ww) * bx(q.y, 1.5, ww);
+  q = p - vec2(-.9, -1.3); c += uBoxC * .30 * bx(q.x, .9, ww) * bx(q.y, .22, ww);
+  return c; }
+float top(vec2 p, float l){ return textureLod(uTop, p / HS + .5, l).a; }
+void main(){
+  if (uGone > 0.0 && ign(gl_FragCoord.xy) < uGone) discard;
+  int m = int(vQ.z + .5); vec3 n = normalize(vN), v = normalize(uEye - vW); if (dot(n, v) < 0.0) n = -n;
+  vec3 F = tint(m); float rough = .06, spread = 0.0, dif = .06, fine = length(fwidth(vL.xy)) ; vec2 g = vec2(1, 0); bool flatTop = n.z > .985; vec2 r = vL.xy - vQ.xy; float grain = 0.0;
+  if (m == 10) { float t = vn(vW.xy * 1.7) * .5 + vn(vW.xy * 5.0) * .5; n = normalize(vec3((t - .5) * .25, (vn(vW.yx * 3.1) - .5) * .25, 1)); rough = .5; dif = 1.0; }
+  if (flatTop) {
+    if (m == 0) { // small overlapping circles, struck one after another with a spinning peg
+      vec2 c = floor(vL.xy / .82 + .5), b = c; float bi = -1e9; for (int j = -1; j <= 1; j++) for (int i = -1; i <= 1; i++) { vec2 k = c + vec2(i, j); float id = k.y * 64.0 + k.x; if (length(vL.xy - k * .82) < .70 && id > bi) { bi = id; b = k; } }
+      g = vL.xy - b * .82; float l = length(g); grain = vn(vec2(l * 34.0, h21(b) * 40.0)) - .5; g = g / max(l, .02); spread = .34; rough = .10; dif = .16; F *= .92 + .16 * h21(b + 3.0); }
+    else if (m == 1) { // stripes: each a shallow trough, cut by a turning tool
+      float w = 1.7, x = dot(vL.xy, vec2(.90, .436)), y = dot(vL.xy, vec2(-.436, .90)), u = fract(x / w) - .5; g = normalize(vec2(.90, .436) + vec2(-.436, .90) * u * 1.3); grain = vn(vec2((x + u*u*1.2*w) * 30.0 , y * .8)) - .5; n = normalize(n + vec3(vec2(.90, .436) * u * .55, 0)); spread = .15; rough = .09; dif = .10;
+      float ink = texture(uInk, vL.xy / 42.0 + .5).r; F = mix(F, vec3(.75, .42, .12) * .55, ink); }
+    else if (m == 3 || m == 7 || m == 4) { float l = length(r); g = r / max(l, .02); grain = vn(vec2(l * 38.0, 3.0)) - .5; spread = m == 3 ? .20 : .11; rough = .08; dif = .10; }
+    else if (m == 8) { float l = length(r), a = atan(r.y, r.x) + l * .55; g = vec2(-sin(a), cos(a)); grain = vn(vec2(a * 60.0, 1.0)) - .5; spread = .22; rough = .08; }
+    else if (m == 9) rough = .05; }
+  grain *= smoothstep(.09, .02, fine);
+  // what stands over this place, from the movement seen flat from above
+  float occ = 0.0, z = vW.z + .03; if (m != 10) for (int i = 0; i < 12; i++) { float a = float(i) * 2.399, d = .35 + .22 * float(i); vec2 s = vec2(cos(a), sin(a)); float h = top(vW.xy + n.xy * .12 + s * d, 1.0 + float(i) * .16) - z; occ += clamp(h / (d + .35), 0.0, 1.0) * max(0.0, .5 + .5 * dot(vec3(s, .7), n)); } else { float l = length(vW.xy) - 25.0; occ = 11.0 * exp(-max(l, 0.0) * .16); }
+  float ao = clamp(1.0 - occ / 9.0, .08, 1.0);
+  // the key light
+  vec4 q = uSM * vec4(vW + n * .05, 1); q.xyz = q.xyz * .5 + .5; float sh = 0.0; for (int i = 0; i < 9; i++) { vec2 e = vec2(i % 3 - 1, i / 3 - 1); sh += texture(uSh, vec3(q.xy + e * .00085, q.z - .0012)); } sh /= 9.0;
+  float nl = max(0.0, dot(n, uSunD));
+  // reflection, spread across the scratches
+  vec3 R = vec3(0), t = normalize(vec3(g, 0)); float nk = spread > 0.0 ? 7.0 : 1.0; for (float k = 0.0; k < nk; k++) { float s = nk > 1.0 ? (k / (nk - 1.0) - .5) * 2.0 : 0.0; vec3 nn = normalize(n + t * (s * spread + grain * spread * .9)); vec3 d = reflect(-v, nn); R += env(d, rough + spread * .22) * (1.0 - .55 * abs(s)); } R /= nk > 1.0 ? 5.0 : 1.0;
+  // and whatever of the movement it runs into on the way
+  vec3 d = reflect(-v, n); float hit = 0.0; vec3 hc = vec3(0); if (m != 10) for (int i = 1; i <= 9; i++) { float s = .16 * float(i) * (1.0 + .28 * float(i)); vec3 p = vW + n * .04 + d * s; vec4 T = textureLod(uTop, p.xy / HS + .5, 1.2); float k = smoothstep(.0, .18 + .05 * s, T.a - p.z) * smoothstep(1.6 + s, .8, T.a - p.z); if (k > hit) { hit = k; hc = T.rgb; } }
+  hit *= smoothstep(-.1, .15, d.z + .2) * (1.0 - .6 * smoothstep(.8, 1.0, n.z)); R = mix(R, hc * (uRoom * 1.2 + uBoxC * .10), hit * .85);
+  float fr = pow(1.0 - max(dot(n, v), 0.0), 5.0); vec3 amb = uRoom * 1.1 + uBoxC * .16 * (.6 + .4 * n.z) + uStripC * .02;
+  vec3 c; float spec = mix(.35, 1.0, ao) * mix(.42, 1.0, sh);
+  if (m == 5 || m == 13) { float e = pow(1.0 - max(dot(n, v), 0.0), 1.5); vec3 rf = refract(-v, n, .57); rf.z = abs(rf.z); rf.xy += .25 * sin(vL.yx * 9.0 + n.xy * 3.0); vec3 body = vec3(.62, .010, .045) * (amb * ao * .7 + uSunC * sh * (.10 + .20 * nl) + env(normalize(rf), .12) * .55 * mix(.4, 1.0, ao)) + vec3(.9, .05, .10) * e * uBoxC * .10 * ao; body *= mix(.45, 1.55, vn(vL.xy * 3.1 + v.xy * 2.0 + vL.z * 1.7)); body += vec3(.55, .02, .06) * uBoxC * .22 * smoothstep(.62, .80, vn(vL.yx * 4.3 - v.xy * 3.0)) * ao; float s0 = pow(max(0.0, dot(reflect(-v, n), uSunD)), 60.0) * sh; c = body + (.09 + .9 * fr) * R * spec + s0 * uSunC * .5; }
+  else if (m == 10) { c = F * (amb * ao + uSunC * nl * sh); c += .012 * env(reflect(-v, n), .8) * ao; }
+  else {
+    if (m == 6) { float s = 0.0; float a = fract(sin(dot(vQ.xy, vec2(12.98, 78.23))) * 437.5) * 3.1416; float w = abs(dot(r, vec2(sin(a), cos(a)))); float rr = length(r); s = smoothstep(.10, .085, w); if (n.z > .6) { F = mix(F, vec3(.004, .006, .02), s * .93); R *= 1.0 - s * .8; } F += vec3(.10, .02, .10) * fr; rough = .04; }
+    vec3 FF = F + (1.0 - F) * fr * .7; c = FF * R * spec + F * dif * 3.0 * (amb * ao + uSunC * nl * sh) ; vec3 hh = normalize(uSunD + v); float ax = spread > 0.0 ? dot(t, hh) / (rough + spread * .8) : 0.0, nh = max(dot(n, hh), 0.0), al = rough + .05; c += FF * uSunC * sh * nl * (spread > 0.0 ? .22 * exp(-ax * ax * 1.5) * exp(-(1.0 - nh * nh - ax * ax * .02) * 9.0) : .35 * exp(-(1.0 - nh) / (al * al))); }
+  if (uSel > 0.0 && uMe > .5) c += F * uSel * (.10 + .55 * pow(1.0 - max(dot(n, v), 0.0), 2.0)) * vec3(1.2, .95, .6);
+  o = vec4(min(c, vec3(24)), dot(uEye - vW, uZ)); }`;
+const VQ = `#version 300 es
+precision highp float; void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0, 1); }`;
+const FC = `#version 300 es
+precision highp float; uniform sampler2D uT; uniform float uK; out vec4 o; void main(){ o = texelFetch(uT, ivec2(gl_FragCoord.xy), 0) * uK; }`;
+// the lens: a disc of taps as wide as this place is out of focus
+const FD = COM + `uniform sampler2D uT; uniform vec2 uRes; uniform float uFoc, uAp; out vec4 o;
+float coc(float z){ return min(abs(uAp * (1.0 / uFoc - 1.0 / max(z, 1.0))) * uRes.y, .022 * uRes.y); }
+void main(){ vec2 uv = gl_FragCoord.xy / uRes; vec4 a = texture(uT, uv); float r0 = coc(a.a); vec3 s = a.rgb; float w = 1.0, rad = max(r0, 1.0); float big = 0.0; for (int i = 0; i < 6; i++) { float t = float(i) * 1.047; big = max(big, coc(texture(uT, uv + vec2(cos(t), sin(t)) * .012 * vec2(uRes.y / uRes.x, 1)).a)); } rad = max(r0, big * .8);
+  if (rad > .8) { float ph = 6.2832 * h21(gl_FragCoord.xy); for (int i = 1; i < 44; i++) { float f = sqrt(float(i) / 44.0) * rad, t = float(i) * 2.39996 + ph * .12; vec4 b = texture(uT, uv + vec2(cos(t), sin(t)) * f / uRes); float c = coc(b.a); if (b.a > a.a) c = min(c, r0); float k = smoothstep(f - 1.0, f + 1.0, c + .3) / (1.0 + c * c * .04) * (1.0 + r0 * r0 * .04); s += min(b.rgb, vec3(9)) * k; w += k; } }
+  o = vec4(s / w, 1); }`;
+const FG = `#version 300 es
+precision highp float; uniform sampler2D uT; uniform vec2 uD; uniform int uFirst; out vec4 o;
+void main(){ vec2 uv = gl_FragCoord.xy * (uFirst == 1 ? uD.xy : uD.xy); vec3 s = vec3(0); float w = 0.0; vec2 d = uFirst == 1 ? vec2(uD.x, 0) : vec2(0, uD.y); for (int i = -9; i <= 9; i++) { float k = exp(-float(i * i) / 26.0); vec3 c = textureLod(uT, uv + d * float(i), 0.0).rgb; if (uFirst == 1) c = c * smoothstep(1.0, 3.5, max(c.r, max(c.g, c.b))); s += min(c, vec3(12)) * k; w += k; } o = vec4(s / w, 1); }`;
+const FP = COM + `uniform sampler2D uT, uG; uniform vec2 uRes; uniform float uE; out vec4 o;
+void main(){ vec2 uv = gl_FragCoord.xy / uRes; vec3 c = texture(uT, uv).rgb + texture(uG, uv).rgb * .30; vec2 q = (uv - .5) * vec2(min(uRes.x / uRes.y, 1.6), 1); c *= uE * (1.0 - .55 * smoothstep(.25, 1.0, length(q)));
+  c = c * (2.51 * c + .03) / (c * (2.43 * c + .59) + .14); c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)); o = vec4(c + (h21(gl_FragCoord.xy) - .5) / 255.0, 1); }`;
+function prog(v, f) { const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, v], [gl.FRAGMENT_SHADER, f]]) { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS)) { const e = gl.getShaderInfoLog(h); fail('A shader would not compile here. ' + e); throw new Error(e); } gl.attachShader(p, h); }
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) throw new Error(gl.getProgramInfoLog(p)); const u = {}, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const k = gl.getActiveUniform(p, i).name; u[k] = gl.getUniformLocation(p, k); } return { p, u }; }
+const PB = prog(VB, FB), PS = prog(VB, FS), PH = prog(VB, FH), PC = prog(VQ, FC), PD = prog(VQ, FD), PG = prog(VQ, FG), PP = prog(VQ, FP), empty = gl.createVertexArray();
+
+function load(b, dyn) { if (!b.vao) { b.vao = gl.createVertexArray(); b.buf = gl.createBuffer(); gl.bindVertexArray(b.vao); gl.bindBuffer(gl.ARRAY_BUFFER, b.buf); for (let i = 0; i < 3; i++) { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, 3, gl.FLOAT, false, 36, i * 12); } }
+  gl.bindBuffer(gl.ARRAY_BUFFER, b.buf); gl.bufferData(gl.ARRAY_BUFFER, dyn || new Float32Array(b.v), dyn ? gl.DYNAMIC_DRAW : gl.STATIC_DRAW); b.count = (dyn || b.v).length / 9; if (!dyn) b.v = null; }
+for (const k in bodies) load(bodies[k]);
+bodies.hair = { v:[], n:'hair' };
+
+// ---------------- pictures to draw into ----------------
+const tex = (w, h, i, f, t, lin) => { const T = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, T); gl.texImage2D(gl.TEXTURE_2D, 0, i, w, h, 0, f, t, null); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, lin); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, lin === gl.NEAREST ? lin : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return T; };
+const fbo = (t, d) => { const f = gl.createFramebuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, f); if (t) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); if (d) gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.TEXTURE_2D, d, 0); return f; };
+gl.activeTexture(gl.TEXTURE7);
+const SMR = 2048, tSh = tex(SMR, SMR, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_COMPARE_MODE, gl.COMPARE_REF_TO_TEXTURE); const fSh = fbo(null, tSh); gl.drawBuffers([gl.NONE]);
+const TPR = 1024, tTop = tex(TPR, TPR, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, gl.LINEAR_MIPMAP_LINEAR), fTop = fbo(tTop, tex(TPR, TPR, gl.DEPTH_COMPONENT24, gl.DEPTH_COMPONENT, gl.UNSIGNED_INT, gl.NEAREST));
+const tgt = () => ({ w:0, h:0, size(w, h) { if (w === this.w && h === this.h) return; this.w = w; this.h = h; if (this.t) { gl.deleteTexture(this.t); gl.deleteFramebuffer(this.f); } this.t = tex(w, h, gl.RGBA16F, gl.RGBA, gl.HALF_FLOAT, gl.LINEAR); this.f = fbo(this.t); } });
+const one = tgt(), acc = tgt(), foc = tgt(), g1 = tgt(), g2 = tgt(); const SAMP = min(4, gl.getInternalformatParameter(gl.RENDERBUFFER, gl.RGBA16F, gl.SAMPLES)[0] || 0); let ms = null;
+function multi(w, h) { if (ms && ms.w === w && ms.h === h) return; if (ms) { gl.deleteRenderbuffer(ms.c); gl.deleteRenderbuffer(ms.d); gl.deleteFramebuffer(ms.f); } ms = { w, h, c:gl.createRenderbuffer(), d:gl.createRenderbuffer(), f:gl.createFramebuffer() };
+  gl.bindRenderbuffer(gl.RENDERBUFFER, ms.c); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, SAMP, gl.RGBA16F, w, h); gl.bindRenderbuffer(gl.RENDERBUFFER, ms.d); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, SAMP, gl.DEPTH_COMPONENT24, w, h);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, ms.f); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, ms.c); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, ms.d); }
+// the engraving on the bridges, filled with gold
+const tInk = (() => { const c = document.createElement('canvas'), S = 2048, k = S / 42; c.width = c.height = S; const x = c.getContext('2d'); x.fillStyle = '#000'; x.fillRect(0, 0, S, S); x.fillStyle = '#fff'; x.textAlign = 'center'; x.textBaseline = 'middle';
+  const arc = (s, r, a, up, px) => { x.font = px * k + 'px Georgia, "Times New Roman", serif'; const w = [...s].map(q => x.measureText(q).width / k + .07), W = w.reduce((p, q) => p + q, 0); let u = -W / 2; [...s].forEach((q, i) => { const t = a + (up ? -1 : 1) * (u + w[i] / 2) / r; u += w[i]; x.save(); x.translate(S/2 + r * cos(t) * k, S/2 - r * sin(t) * k); x.rotate(-t + (up ? PI/2 : -PI/2)); x.fillText(q, 0, 0); x.restore(); }); };
+  arc('FOURTEEN JEWELS', 17.75, 14 * D, true, .86); arc('MMXXVI', 17.75, -21 * D, true, .92);
+  gl.activeTexture(gl.TEXTURE7); const T = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, T); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.texImage2D(gl.TEXTURE_2D, 0, gl.R8, gl.RED, gl.UNSIGNED_BYTE, c); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, false); gl.generateMipmap(gl.TEXTURE_2D); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); return T; })();
+
+// ---------------- the state of things ----------------
+const RATES = [1/200, 1/50, 1/10, 1/3, 1], RN = ['two hundred times slower', 'fifty times slower', 'ten times slower', 'three times slower', 'at its own speed'];
+const VIEWS = [{ c:[0, -.8, 1], d:74, t:.50, y:.10 }, { c:[cB[0] + .4, cB[1] + .6, 3], d:25, t:.66, y:-.35 }, { c:[cE[0]*.35 + cP[0]*.25 + cB[0]*.40, cE[1]*.35 + cP[1]*.25 + cB[1]*.40, 1.3], d:17.5, t:.36, y:.62 }, { c:[cBar[0], cBar[1], 2], d:30, t:.70, y:.45 }];
+const LIGHTS = [ // key direction, key, big light, strip, room
+  { n:'a lamp and a window', d:[-.46, .52, .72], k:[1.5, 1.28, 1.0], b:[1.75, 1.52, 1.26], s:[.75, 1.0, 1.4], r:[.050, .056, .070] },
+  { n:'snow light', d:[-.35, .62, .70], k:[.95, 1.1, 1.35], b:[1.35, 1.55, 1.82], s:[.9, 1.05, 1.25], r:[.10, .12, .15] },
+  { n:'one candle', d:[-.70, .42, .58], k:[2.0, .95, .34], b:[1.5, .72, .27], s:[.16, .10, .07], r:[.026, .019, .015] } ];
+const AMP = 270 * D, OM = TAU * 2.5; let phase = .3, rateI = 4, rate = 1, light = 0, expo = 0, hold = false, text = true, lift = 0, bare = 0, bareOn = false, liftOn = false, liftSeen = false, sel = null, selT = 0, clock = 0, touched = false, sound = null;
+let V = { c:VIEWS[0].c.slice(), d:78, t:.30, y:-.35 }, W = { ...VIEWS[0], c:VIEWS[0].c.slice() };
+const wrapNear = (a, b) => b + atan2(sin(a - b), cos(a - b)), mesh = (a, da, n1, n2) => -(a - da) * n1 / n2 + da + PI + PI / n2;   // a tooth of one opposite a gap of the other
+function pose(ph) {
+  const th = AMP * sin(ph), k = floor(ph / PI + .5), a = clamp(th, -26 * D, 26 * D), f = clamp(-atan2(PIN * sin(a), LD - PIN * cos(a)), -SW, SW), even = ((k % 2) + 2) % 2 === 0;
+  const psi = -24 * D * floor(k / 2) + (even ? lookup(tabA, (SW - f) / (2 * SW)) : lookup(tabB, (SW + f) / (2 * SW)));
+  const e = GAM + psi, a4 = mesh(e, dirOf(cE, c4), 7, 70), a3 = mesh(a4, dirOf(c4, c3), 8, 60), ac = mesh(a3, dirOf(c3, cC), 10, 80), ab = mesh(ac, dirOf(cC, cBar), 12, 84);
+  return { th, f, k, even, psi, e, a4, a3, ac, ab };
+}
+const hairV = new Float32Array(HN * 18 * 9);
+function hair(th) { const u = clamp(th / spring.A, -1, 1) * HK + HK, i = min(2 * HK - 1, floor(u)), f = u - i, A = spring[i], B = spring[i+1], P = A.map((p, j) => { const x = mix(p[0], B[j][0], f), y = mix(p[1], B[j][1], f); return [x, y]; });
+  cur = bodies.hair; cur.v = []; mid = [0, 0]; ribbon(P, .055, 3.68, 3.96, M.dark); hairV.set(cur.v); load(cur, hairV); }
+let list = [];
+function arrange(p) { const e = lift, up = sm(0, 1, e); const L = (n, at, z, r, gone = 0) => ({ b:bodies[n], at:[at[0], at[1], z, 0], r, gone });
+  list = [L('plate', cC, 0, 0), L('case', cC, 0, 0), L('barrel', cBar, 0, p.ab), L('third', c3, 0, p.a3), L('fourth', c4, 0, p.a4), L('escape', cE, 0, p.e), L('lever', cP, 0, GAM + p.f), L('roller', cB, 0, GAM + p.th)];
+  if (bare < .995) { const g = sm(0, 1, bare); list.push(L('centre', cC, 0, p.ac, g), L('balance', cB, 0, GAM + p.th, g), L('hair', cB, 0, 0, g)); }
+  if (e < .995) { const g = sm(.25, 1, e); for (const [n, at, k] of [['brBarrel', cC, 1], ['ratchet', cBar, 1], ['brCentre', cC, 1.1], ['brTrain', cC, 1.2], ['brPallet', cC, .5], ['brCock', cC, 1.7]]) list.push(L(n, at, up * 7 * k, n === 'ratchet' ? .1 : 0, g)); }
+}
+
+// ---------------- the eye ----------------
+const nrm = a => { const l = hypot(...a); return a.map(v => v / l); }, crs = (a, b) => [a[1]*b[2]-a[2]*b[1], a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]], dt3 = (a, b) => a[0]*b[0]+a[1]*b[1]+a[2]*b[2];
+let cam; const FL = 2.6;
+function camera(w, h) { const asp = w / h, wide = asp < 1.15 ? 1.15 / asp : 1, dd = V.d * mix(1, wide, sm(20, 50, V.d)) * 1.0, sw = hold ? 0 : 0, y = V.y + sin(clock * .07) * .10, t = V.t + sin(clock * .053) * .035, Zz = [sin(t) * -sin(y), -sin(t) * cos(y), cos(t)], e = V.c.map((c, i) => c + Zz[i] * dd * FL / 2.6), X = nrm([cos(y), -sin(y), 0]), Y = crs(Zz, X), n = 2, f = 400, a = 2 * FL / asp * .8, b = 2 * FL * .8, A = -(f+n)/(f-n), B = -2*f*n/(f-n), T = [-dt3(X, e), -dt3(Y, e), -dt3(Zz, e)];
+  cam = { e, X, Y, Z:Zz, a, b, foc:dd, vp:new Float32Array([a*X[0], b*Y[0], A*Zz[0], -Zz[0], a*X[1], b*Y[1], A*Zz[1], -Zz[1], a*X[2], b*Y[2], A*Zz[2], -Zz[2], a*T[0], b*T[1], A*T[2] + B, -T[2]]) }; }
+const ortho = (Zz, half, dep) => { const X = nrm(crs([0, 1, 0], Zz)), Y = crs(Zz, X), s = 1 / half, k = -1 / dep; return new Float32Array([X[0]*s, Y[0]*s, Zz[0]*k, 0, X[1]*s, Y[1]*s, Zz[1]*k, 0, X[2]*s, Y[2]*s, Zz[2]*k, 0, 0, 0, 0, 1]); };
+const PARTS = [
+  ['balance', cB, 5.4, 3.4, 'The balance. 5 half-swings a second, 270 degrees each way; the blue spring brings it back. Everything else is here to keep it swinging.'],
+  ['centre', cC, 8.1, 2.7, 'The centre wheel, 80 teeth, once round in an hour. The minute hand rides on its arbor, on the other side.'],
+  ['fourth', c4, 5.0, 2.1, 'The fourth wheel, 70 teeth, once round in a minute. A seconds hand would go on it, and it steps five times a second.'],
+  ['third', c3, 5.2, 1.44, 'The third wheel, 60 teeth, once round in seven and a half minutes. It only passes the push along.'],
+  ['lever', cP, 2.0, 1.6, 'The lever. It swings ten degrees between two rests. The two rubies on it catch the wheel; the fork at the other end is knocked by the balance.'],
+  ['escape', cE, 2.9, 1.26, 'The escape wheel, 15 teeth, once round in six seconds. Each beat lets it go twelve degrees and catches it again.'],
+  ['barrel', cBar, 9.4, 2.1, 'The barrel, 84 teeth, once round in seven hours. The mainspring in it is all the push there is.'] ];
+function ray(ev) { const r = cv.getBoundingClientRect(), x = ((ev.clientX - r.left) / r.width * 2 - 1) / cam.a, y = (1 - (ev.clientY - r.top) / r.height * 2) / cam.b; return [0,1,2].map(i => cam.X[i]*x + cam.Y[i]*y - cam.Z[i]); }
+function pick(ev) { const d = ray(ev), hit = p => { const t = (p[3] - cam.e[2]) / d[2], x = cam.e[0] + d[0]*t - p[1][0], y = cam.e[1] + d[1]*t - p[1][1]; return hypot(x, y) < p[2]; }; const c = PARTS.filter(p => hit(p) && !(bare > .5 && (p[0] === 'centre' || p[0] === 'balance'))); if (!c.length) return null;
+  const near = c.find(p => p[0] === 'escape' || p[0] === 'lever'); if (near && V.d < 22) return near; return c.sort((a, b) => a[2] - b[2]).find(p => p[0] !== 'lever' || V.d < 30) || c[0]; }
+
+// ---------------- the hand ----------------
+let drag = null, pinch = 0; const touches = new Map();
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); touches.set(e.pointerId, [e.clientX, e.clientY]); if (touches.size === 2) { const [a, b] = [...touches.values()]; pinch = hypot(a[0]-b[0], a[1]-b[1]); drag = null; return; } drag = { x:e.clientX, y:e.clientY, mv:0 }; cv.style.cursor = 'grabbing'; });
+cv.addEventListener('pointermove', e => { if (touches.has(e.pointerId)) touches.set(e.pointerId, [e.clientX, e.clientY]); if (touches.size === 2) { const [a, b] = [...touches.values()], d = hypot(a[0]-b[0], a[1]-b[1]); if (pinch) W.d = clamp(W.d * pinch / d, 9, 110); pinch = d; touched = true; return; }
+  if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.mv += abs(dx) + abs(dy); drag.x = e.clientX; drag.y = e.clientY; if (drag.mv < 5) return; touched = true; W.y += dx * .006; W.t = clamp(W.t - dy * .005, 0, 1.2); });
+const lift_ = e => { touches.delete(e.pointerId); if (touches.size < 2) pinch = 0; if (drag && drag.mv < 5 && e.type === 'pointerup') { const p = pick(e); sel = p && p !== sel ? p : null; selT = 0; } drag = null; cv.style.cursor = 'grab'; };
+cv.addEventListener('pointerup', lift_); cv.addEventListener('pointercancel', lift_);
+cv.addEventListener('wheel', e => { e.preventDefault(); touched = true; W.d = clamp(W.d * exp(e.deltaY * .001), 9, 110); }, { passive:false });
+// close to the lever, the balance and the centre wheel would be in the way, so they are not drawn there; the ruby pin is
+function look(i) { const v = VIEWS[i]; bareOn = i === 2; if (bareOn) liftOn = liftSeen = true; W = { c:v.c.slice(), d:v.d, t:v.t, y:v.y }; V.y = wrapNear(V.y, W.y); }
+window.addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '4') { touched = true; look(+k - 1); } else if (k === 'arrowleft' || k === 'arrowright') { touched = true; rateI = clamp(rateI + (k === 'arrowleft' ? -1 : 1), 0, 4); e.preventDefault(); }
+  else if (k === 'b') { liftOn = !liftOn; liftSeen = true; } else if (k === 's') { if (sound) { sound.on = !sound.on; } else { try { const a = new (window.AudioContext || window.webkitAudioContext)(), n = a.createBuffer(1, a.sampleRate * .06, a.sampleRate), d = n.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * exp(-i / a.sampleRate * 160); sound = { a, n, on:true }; } catch (_) {} } }
+  else if (k === 'l') light = (light + 1) % 3; else if (k === 'e') expo = (expo + 1) % 3; else if (k === 'h') { text = !text; $('hud').style.display = $('hint').style.display = text ? '' : 'none'; } else if (k === ' ') { hold = !hold; e.preventDefault(); } });
+// a tick is three small knocks: the ruby pin on the fork, the tooth on the stone, the next tooth caught
+function tick(tock) { const { a, n } = sound, t = a.currentTime + .005; for (const [d, g, f] of [[0, .10, 3800], [.004, .07, 5200], [.011, .22, tock ? 2700 : 3100]]) { const s = a.createBufferSource(), q = a.createBiquadFilter(), v = a.createGain(); s.buffer = n; q.type = 'bandpass'; q.frequency.value = f; q.Q.value = 3; v.gain.value = g; s.connect(q).connect(v).connect(a.destination); s.start(t + d); } }
+
+// ---------------- each frame ----------------
+let scale = 1, slow = 0, last = 0, hudT = 0, sub = 1, lastK = 0;
+const fmt = n => String(n).replace(/\B(?=(\d{3})+(?!\d))/g, ' ');
+function words(p) {
+  const d = new Date(), Y = d.getFullYear(), left = max(0, floor((new Date(Y + 1, 0, 1) - d) / 200)); $('l1').textContent = '18 000 beats an hour, shown ' + RN[rateI] + (hold ? ' · held' : '') + (sound && sound.on ? ' · sound on' : '');
+  const u = p.even ? (SW - p.f) / (2 * SW) : (SW + p.f) / (2 * SW), st = p.even ? 'left' : 'right'; let s = 'The balance is swinging free. A tooth is caught, and waits.'; if (rate < .2) { if (u > .001 && u < .2) s = 'The balance knocks the lever: the stone is drawn off the tooth.'; else if (u >= .2 && u < .95) s = 'Let go. The tooth pushes the stone aside, and that push keeps the balance swinging.'; else if (u >= .95 && u < .999) s = 'Caught, on the other stone.'; } else s = 'Each tick is a tooth let go and the next one caught.';
+  if (sel) s = sel[4]; if ($('l2').textContent !== s) $('l2').textContent = s; $('l3').textContent = fmt(left) + ' beats left in ' + Y + '.'; }
+function drawAll(P, depthOnly) { for (const q of list) { if (depthOnly && q.b.n === 'cloth') continue; gl.bindVertexArray(q.b.vao); gl.uniform4fv(P.u.uAt, q.at); gl.uniform1f(P.u.uRot, q.r); gl.uniform1f(P.u.uGone, q.gone); if (P.u.uMe) gl.uniform1f(P.u.uMe, sel && (q.b.n === sel[0] || (sel[0] === 'balance' && (q.b.n === 'hair' || q.b.n === 'roller'))) ? 1 : 0); gl.drawArrays(gl.TRIANGLES, 0, q.b.count); } }
+const bind = (i, t) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); };
+function maps(L) {
+  gl.enable(gl.DEPTH_TEST); gl.disable(gl.BLEND); const sun = nrm(L.d), sm4 = ortho(sun, 30, 60); gl.bindFramebuffer(gl.FRAMEBUFFER, fSh); gl.viewport(0, 0, SMR, SMR); gl.clear(gl.DEPTH_BUFFER_BIT); gl.useProgram(PS.p); gl.uniformMatrix4fv(PS.u.uVP, false, sm4); gl.enable(gl.POLYGON_OFFSET_FILL); gl.polygonOffset(1.5, 2); drawAll(PS); gl.disable(gl.POLYGON_OFFSET_FILL);
+  bind(7, null); gl.bindFramebuffer(gl.FRAMEBUFFER, fTop); gl.viewport(0, 0, TPR, TPR); gl.clearColor(0, 0, 0, -5); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.useProgram(PH.p); gl.uniformMatrix4fv(PH.u.uVP, false, ortho([0, 0, 1], 26, 60)); drawAll(PH); bind(1, tTop); gl.generateMipmap(gl.TEXTURE_2D); return { sun, sm4 };
+}
+function scene(w, h, L, S) {
+  gl.enable(gl.DEPTH_TEST); gl.bindFramebuffer(gl.FRAMEBUFFER, ms.f); gl.viewport(0, 0, w, h); gl.clearColor(.004, .005, .008, 300); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT); gl.useProgram(PB.p); const u = PB.u; bind(0, tSh); bind(1, tTop); bind(2, tInk); gl.uniform1i(u.uSh, 0); gl.uniform1i(u.uTop, 1); gl.uniform1i(u.uInk, 2);
+  gl.uniformMatrix4fv(u.uVP, false, cam.vp); gl.uniformMatrix4fv(u.uSM, false, S.sm4); gl.uniform3fv(u.uEye, cam.e); gl.uniform3fv(u.uZ, cam.Z); gl.uniform3fv(u.uSunD, S.sun); gl.uniform3fv(u.uSunC, L.k); gl.uniform3fv(u.uBoxC, L.b); gl.uniform3fv(u.uStripC, L.s); gl.uniform3fv(u.uRoom, L.r); gl.uniform1f(u.uSel, sel ? sm(0, .4, selT) * (.8 + .2 * cos(selT * 3)) : 0); drawAll(PB);
+  gl.disable(gl.DEPTH_TEST); gl.bindFramebuffer(gl.READ_FRAMEBUFFER, ms.f); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, one.f); gl.blitFramebuffer(0, 0, w, h, 0, 0, w, h, gl.COLOR_BUFFER_BIT, gl.NEAREST);
+}
+function draw(dph) {
+  const dpr = min(window.devicePixelRatio || 1, 2), Wd = max(2, floor(innerWidth * dpr)), H = max(2, floor(innerHeight * dpr)); if (cv.width !== Wd || cv.height !== H) { cv.width = Wd; cv.height = H; }
+  const w = max(2, floor(Wd * scale)), h = max(2, floor(H * scale)); gl.activeTexture(gl.TEXTURE7); one.size(w, h); acc.size(w, h); foc.size(w, h); const gw = max(2, w >> 2), gh = max(2, h >> 2); g1.size(gw, gh); g2.size(gw, gh); multi(w, h); camera(w, h);
+  const L = LIGHTS[light], full = (t, P, f, W2, H2) => { gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.viewport(0, 0, W2, H2); gl.useProgram(P.p); gl.bindVertexArray(empty); bind(3, t); gl.uniform1i(P.u.uT, 3); };
+  // at its own speed the balance crosses most of a turn between two frames, so the shutter is left open: several poses, averaged
+  const n = clamp(ceil(abs(dph) * AMP / .22), 1, sub); let S; for (let i = 0; i < n; i++) { const p = pose(phase - dph * .7 * (n - 1 - i) / n); hair(p.th); arrange(p); list.push({ b:bodies.cloth, at:[0, 0, 0, 0], r:0, gone:0 }); if (i === 0 || n < 4) S = maps(L); scene(w, h, L, S); full(one.t, PC, acc.f, w, h); gl.uniform1f(PC.u.uK, 1 / n); if (i) { gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); } gl.drawArrays(gl.TRIANGLES, 0, 3); gl.disable(gl.BLEND); }
+  full(acc.t, PD, foc.f, w, h); gl.uniform2f(PD.u.uRes, w, h); gl.uniform1f(PD.u.uFoc, cam.foc); gl.uniform1f(PD.u.uAp, mix(.55, 2.2, sm(10, 70, cam.foc))); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  full(foc.t, PG, g1.f, gw, gh); gl.uniform2f(PG.u.uD, 1 / gw, 1 / gh); gl.uniform1i(PG.u.uFirst, 1); gl.drawArrays(gl.TRIANGLES, 0, 3); full(g1.t, PG, g2.f, gw, gh); gl.uniform1i(PG.u.uFirst, 0); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  full(foc.t, PP, null, Wd, H); bind(4, g2.t); gl.uniform1i(PP.u.uG, 4); gl.uniform2f(PP.u.uRes, Wd, H); gl.uniform1f(PP.u.uE, [.85, 1.35, .55][expo] * (light === 2 ? 1.5 : 1)); gl.drawArrays(gl.TRIANGLES, 0, 3);
+}
+function step(dt) {
+  clock += dt; selT += dt;
+  if (!touched) { // left alone: a few seconds of it running, then slowly in, and down to the tooth
+    if (clock > 6 && rateI === 4) { rateI = 2; look(1); } if (clock > 22 && !touched && W.d === VIEWS[1].d) { look(2); rateI = 1; } if (!liftSeen && clock > 21) { liftOn = true; liftSeen = true; } if (clock > 58) { liftOn = false; look(0); rateI = 2; touched = true; } }
+  rate = exp(mix(Math.log(rate), Math.log(RATES[rateI]), 1 - exp(-dt * 2.2))); if (abs(rate - RATES[rateI]) < RATES[rateI] * .01) rate = RATES[rateI];
+  bare = clamp(bare + (bareOn ? dt : -dt) / 1.8, 0, 1); lift = clamp(lift + (liftOn ? dt : -dt) / 2.6, 0, 1); const k = 1 - exp(-dt * (touched ? 4 : 1.1)); V.c = V.c.map((c, i) => mix(c, W.c[i], k)); V.d = exp(mix(Math.log(V.d), Math.log(W.d), k)); V.t = mix(V.t, W.t, k); V.y = mix(V.y, W.y, k);
+  const dph = hold ? 0 : dt * rate * OM; phase += dph; const K = floor(phase / PI + .035); if (K !== lastK) { lastK = K; if (sound && sound.on && !hold) tick(K & 1); } return dph;
+}
+function frame(t) {
+  const real = t - last, dt = min(.05, real / 1000 || 0); last = t; const dph = step(dt); draw(dph); hudT -= dt; if (hudT <= 0) { words(pose(phase)); hudT = .1; }
+  if (clock > 1) { if (real > 30) slow++; else slow = max(0, slow - 1); if (slow > 14) { slow = 0; if (sub > 3) sub--; else if (scale > .5) scale = max(.5, scale * .85); } }
+  requestAnimationFrame(frame);
+}
+sub = 6;
+if (/^#still/.test(location.hash)) window.__shot = (o) => { touched = true; liftSeen = true; if (o.view !== undefined) { look(o.view); V = { ...W, c:W.c.slice() }; } Object.assign(V, o.V || {}); lift = o.lift || 0; bare = o.view === 2 ? 1 : 0; light = o.light || 0; clock = 0; phase = o.phase === undefined ? .3 : o.phase; rateI = o.rate === undefined ? 2 : o.rate; rate = RATES[rateI]; sel = o.sel ? PARTS.find(p => p[0] === o.sel) : null; selT = 1; scale = 1; draw(o.dph || 0); words(pose(phase)); };
+else requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>

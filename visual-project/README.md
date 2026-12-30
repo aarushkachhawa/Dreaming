@@ -24,6 +24,31 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-30** — `2026-12-30-caught-and-let-go.html`: a
+  hundred-and-forty-seventh technique, and the archive's first watch. The
+  back of a hand-wound movement in a rose gold case, running, with the beats
+  left in the year counted down in the corner. A coiled spring wants to
+  unwind at once; four wheels carry its push to a fifth, and there a ruby
+  stops it. Five times a second the balance knocks the ruby aside, one tooth
+  slips past and gives the balance a small shove as it goes, and the other
+  ruby catches the next. Only the swing of the balance is given. The lever
+  goes where the balance's ruby pin puts it, the escape wheel turns as far
+  as the two stones let it, found by pushing the real outlines together, and
+  the rest follows tooth by tooth from counts that make a true hour and a
+  true minute (84 on 12, 80 on 10, 60 on 8, 70 on 7, and 15). The small
+  backward twitch of the wheel before each release was not put in; it comes
+  from the lean of the stones. The hairspring is solved as a bent strip held
+  at both ends, so it breathes a little to one side, as flat ones do. The
+  metal is lit by a made-up room, its reflections of itself are read from a
+  picture taken from above, the swing never fades, and the winding parts are
+  mostly left out. It starts at its own speed, then slows and goes in to the
+  tooth. There the balance and the centre wheel are not drawn, so that the
+  stones can be seen. Click a wheel to ask about it, drag to turn, wheel
+  closer, 1-4 where to look (whole, balance, escapement, mainspring), left
+  and right slower and faster (down to two hundred times), B lifts the
+  bridges, S sound, L light (lamp and window, snow, one candle), E exposure,
+  H hides text, space holds. Open the file directly in a browser (WebGL2).
+
 - **2026-12-29** — `2026-12-29-star-taker.html`: a hundred-and-forty-sixth
   technique, and the archive's first astrolabe. Gilt brass and a silvered
   plate on a dark leather table, cut for the sky of the day you open it.
