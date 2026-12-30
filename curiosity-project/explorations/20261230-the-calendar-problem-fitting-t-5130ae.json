@@ -1,0 +1,47 @@
+{
+  "id": "20261230-the-calendar-problem-fitting-t-5130ae",
+  "date": "2026-12-30T10:11:15.013030",
+  "title": "The Calendar Problem: Fitting the Sky Into Whole Numbers",
+  "question": "Why has every civilization struggled to build a calendar that works?",
+  "summary": "The day, the month and the year do not divide evenly into one another. Every calendar is a decision about which part of the sky to betray, and who gets to decide.",
+  "content": "\n    <p>A calendar looks like the simplest kind of technology: count the days and write them down. But the sky offers three natural clocks that share no convenient common measure. A solar year lasts about 365.2422 days. A cycle of lunar phases averages about 29.5306. Twelve such months make roughly 354 days, eleven too few, and thirteen overshoot. No arrangement of whole days and whole months will ever come out exactly right.</p>\n\n    <h2>Choosing What to Betray</h2>\n    <p>Different cultures gave up different things. The Islamic calendar stays faithful to the Moon and lets the seasons go, so Ramadan travels through the whole solar year in about 33 years. The Gregorian calendar keeps the seasons and abandons the Moon, leaving \"months\" that ignore its phases. The Hebrew and traditional Chinese calendars try to honour both, and pay by inserting an entire extra month in some years.</p>\n    <p>That third option rests on a lovely near-coincidence: 19 solar years almost equal 235 lunar months, differing by only about two hours. Babylonian astronomers used the cycle, and it bears the name of the Athenian Meton. Mathematically, 235/19 is one of the unusually good fractions that approximate the true ratio of about 12.368.</p>\n\n    <h2>The Leap Year as an Approximation</h2>\n    <p>Leap rules are fractions in disguise. The Julian calendar treated the leftover part of a day as 1/4, slightly too much, and so slipped by about a day every 128 years. By the sixteenth century the spring equinox had drifted some ten days from the date used in reckoning Easter. The Gregorian reform of 1582 substituted 97/400 by dropping three leap years every four centuries. Its error is roughly a day in three thousand years.</p>\n\n    <h2>Time as Authority</h2>\n    <p>The arithmetic was the easy part. To catch up, Catholic countries jumped from 4 October to 15 October 1582. Protestant and Orthodox states were reluctant to accept a papal correction. Britain waited until 1752, and Russia until 1918, which is why its October Revolution is commemorated in November. For centuries a traveller could cross a border and arrive before leaving.</p>\n    <p>Calendars had long been instruments of power. Roman priests could lengthen a year by adding a month, and were accused of doing so to favour allies in office. In China, issuing the calendar was an imperial prerogative, and an accurate one helped display the dynasty's right to rule.</p>\n\n    <h2>The Stubborn Week</h2>\n    <p>The most durable unit is the one with the least astronomy in it. The seven-day week fits neither month nor year. Revolutionary France tried a ten-day version, and the Soviet Union tried weeks of five and six days. Both retreated. A cycle upheld by worship, markets and shared rest proved harder to move than one tied to the Sun.</p>\n\n    <h2>A Moving Target</h2>\n    <p>Even a perfect rule would not stay perfect. Tides are slowly lengthening the day, by around two milliseconds per century, and the year measured in days shifts with it. The calendar is not a solved problem so much as an agreement to stop worrying about the remainder.</p>\n",
+  "tags": [
+    "history",
+    "astronomy",
+    "mathematics",
+    "culture",
+    "timekeeping"
+  ],
+  "perspectives": [
+    {
+      "title": "Mathematics",
+      "description": "Calendar design is the art of approximating awkward ratios with small whole numbers. Continued fractions explain why cycles such as 19 years for 235 months work so well."
+    },
+    {
+      "title": "Political History",
+      "description": "Whoever fixes the date also fixes taxes, festivals and terms of office. Resistance to reform was usually about whose authority was being accepted, not about the astronomy."
+    },
+    {
+      "title": "Anthropology",
+      "description": "Many societies reckoned time by flowering plants, river floods or the rising of stars. Such calendars correct themselves against local events but are difficult to coordinate across an empire."
+    },
+    {
+      "title": "Software Engineering",
+      "description": "Irregular months, historical gaps, time zones and leap seconds make dates a notorious source of bugs. Programs inherit centuries of political compromise as edge cases."
+    }
+  ],
+  "connections": [
+    "Continued fractions and rational approximation",
+    "The computation of Easter",
+    "Musical tuning, another mismatch of whole-number ratios",
+    "Leap seconds and atomic time",
+    "Tidal friction and the receding Moon",
+    "Standardization and network effects"
+  ],
+  "openQuestions": [
+    "Why did the seven-day week spread so widely when it corresponds to no exact astronomical cycle?",
+    "Could a more rational calendar ever overcome the coordination cost of replacing this one?",
+    "How should civil time stay connected to Earth's rotation, if it should at all?",
+    "What would a natural calendar look like for people living on Mars, or on no planet?"
+  ]
+}
