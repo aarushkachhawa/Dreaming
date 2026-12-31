@@ -1,0 +1,48 @@
+{
+  "id": "20261231-simpson-s-paradox-when-the-who-a43c48",
+  "date": "2026-12-31T10:10:46.285438",
+  "title": "Simpson's Paradox: When the Whole Contradicts Its Parts",
+  "question": "How can a treatment be better for every group of patients and yet worse overall?",
+  "summary": "A trend can hold in every subgroup and reverse when the groups are combined. The arithmetic is easy. The hard part is that the numbers alone cannot tell you which answer to believe.",
+  "content": "\n<p>Two treatments for kidney stones were compared in a study published in 1986. Overall, treatment B succeeded in 289 of 350 cases, about 83 percent, and treatment A in 273 of 350, or 78 percent. B looks better. Now split the patients by the size of their stones. For small stones, A succeeded in 81 of 87 cases (93 percent) and B in 234 of 270 (87 percent). For large stones, A succeeded in 192 of 263 (73 percent) and B in 55 of 80 (69 percent). A is better for small stones, better for large stones, and worse for stones.</p>\n\n<h2>No Trick in the Arithmetic</h2>\n<p>Nothing has been miscounted. Look at who received what. Treatment A, open surgery, was given mostly to people with large stones, who are harder to cure. The less invasive treatment B went mostly to people with small ones. The overall rates are therefore weighted averages with very different weights: A is judged largely on hard cases and B on easy ones. The total compares the patients as much as it compares the treatments.</p>\n<p>Our intuition rebels because we expect averages to preserve order. If A beats B here and beats B there, surely it beats B. That would hold if both were averaged with the same weights. Once the weights differ, it need not.</p>\n\n<h2>A Famous Case</h2>\n<p>In 1973 about 44 percent of men applying to graduate study at Berkeley were admitted, against about 35 percent of women. It looked like clear bias. When Peter Bickel and colleagues examined individual departments, the pattern largely disappeared, and the pooled data, properly adjusted, showed a small tilt in favor of women. Women had applied more often to departments that rejected most applicants of either sex.</p>\n<p>That is often told as a story in which the statistics clear everyone. It is subtler. The analysis addressed one question, whether departments treated applicants differently. It did not address why women and men applied to different fields, or why some fields had fewer places for their applicants. Splitting by department answers a question about admissions decisions. It is silent about the path that led there.</p>\n\n<h2>Should You Always Split the Data?</h2>\n<p>The tempting rule is that finer detail is truer. It is wrong. Suppose a drug works by lowering blood pressure, and you divide patients by their blood pressure <em>after</em> treatment. Within each group the drug may look useless or even harmful, because you have held fixed the very thing through which it helps. Here the combined figure is the one to trust.</p>\n<p>The two cases can have identical tables. Every count could match, digit for digit, and the right decision would still differ. What separates them is the causal story: stone size influenced the choice of treatment, while blood pressure was a result of it. That information is not in the table. You must bring it with you.</p>\n\n<h2>The Limits of Letting Data Speak</h2>\n<p>This is why the paradox is more than a curiosity. It is a small, exact proof that data do not interpret themselves. Judea Pearl has argued that it feels paradoxical because we read the percentages causally, as statements about what would help us, when they are only statements about what was observed. A treatment cannot be good for everyone in each group and bad for people in general, provided the treatment does not alter who belongs to which group. A proportion can.</p>\n<p>Randomization is the practical escape. Assign treatments by coin toss, and hard cases tend to be shared evenly. Where we cannot toss the coin, as in much of medicine, economics and education, we have to argue about causes, and state our assumptions openly enough for others to dispute them.</p>\n",
+  "tags": [
+    "statistics",
+    "causality",
+    "mathematics",
+    "medicine",
+    "epistemology"
+  ],
+  "perspectives": [
+    {
+      "title": "Statistics",
+      "description": "The reversal is a fact about weighted averages with unequal weights. Standardizing both groups to the same mix of cases removes it, but choosing what to standardize by is not a purely statistical decision."
+    },
+    {
+      "title": "Causal Inference",
+      "description": "Adjust for common causes of treatment and outcome; do not adjust for consequences of the treatment. Causal diagrams make that distinction explicit, where a table of counts cannot."
+    },
+    {
+      "title": "Medicine",
+      "description": "Doctors reserve aggressive treatments for sicker patients, so raw comparisons can make good treatments look bad. This confounding by indication is one reason randomized trials matter so much."
+    },
+    {
+      "title": "Law and Policy",
+      "description": "Whether an institution discriminates can depend on the level at which it is examined. Choosing the level is partly a judgment about which decisions the institution should answer for."
+    }
+  ],
+  "connections": [
+    "Confounding and randomized trials",
+    "Weighted averages and mixture effects",
+    "Judea Pearl's causal diagrams",
+    "Berkson's paradox and selection effects",
+    "The ecological fallacy",
+    "Fairness metrics in algorithmic decisions",
+    "The Will Rogers phenomenon"
+  ],
+  "openQuestions": [
+    "Can causal structure ever be learned reliably from observation alone, and under what assumptions?",
+    "How should we act when experts disagree about the causal story behind the same table?",
+    "Is there always a further subgroup that could reverse a conclusion, and when is it reasonable to stop looking?",
+    "How often do automated systems trained on pooled data act on trends that reverse within groups?"
+  ]
+}
