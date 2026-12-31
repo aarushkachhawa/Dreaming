@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Toward Midnight</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#05070c; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
+  #hud, #hint { position:fixed; left:16px; color:#ece8e0; font-family:'Courier New', monospace; pointer-events:none; user-select:none;
+    background:rgba(8,9,13,.6); border-radius:4px; width:fit-content; }
+  #hud { top:14px; padding:6px 10px; font-size:12.5px; line-height:1.55; max-width:min(640px, calc(100% - 52px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #hud span { display:block; opacity:.88; }
+  #hud #l3 { color:#f3cd8e; opacity:1; }
+  #hint { bottom:14px; padding:4px 9px; font-size:11.5px; opacity:.85; max-width:calc(100% - 50px); }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#ece8e0;
+    font-family:'Courier New', monospace; font-size:13px; padding:24px; text-align:center; }
+  @media (max-width:640px){ #hud{ font-size:10px; line-height:1.4; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Toward Midnight</b><span id="l1"></span><span id="l2"></span><span id="l3"></span></div>
+<div id="hint">click the wine to drop in a fleck of lint &middot; drag to turn &middot; wheel closer &middot; 1-4 where to look &middot; left, right slower, faster &middot; up, down minutes since it was poured &middot; M midnight now &middot; S sound &middot; E exposure &middot; H text &middot; space holds</div>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+// Toward midnight. A glass of champagne on a rooftop table, on the last night of the year.
+//
+// Bubbles do not start in the wine. They start in flecks of lint left by the cloth that dried the glass: each fleck
+// is a hollow fibre with a little gas caught inside, and gas keeps leaking into it until a bubble breaks off the end.
+// Then another. So bubbles rise in strings, and each string is one fleck.
+//
+// A bubble leaves with a radius of about a fiftieth of a millimetre and takes in gas all the way up, so its radius
+// grows steadily, r = r0 + k t. It rises at a speed that goes as r squared. Put together, the height is a cube:
+//   y = y0 + B (r^3 - r0^3) / (3 k)
+// which can be turned round and asked: at this height, which bubble is here? So no list of bubbles is kept. Every ray
+// of light that crosses a string asks the string.
+//
+// The rays are bent for real at every surface: air 1, glass 1.52, wine 1.34. The town is upside down in the wine
+// because the wine is a lens, and the bubbles have bright rims because light meeting gas from the wet side at a slant
+// is turned back entirely. Centimetres and seconds.
+
+const $ = id => document.getElementById(id), cv = $('c');
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false, depth:false, powerPreference:'high-performance' });
+const fail = m => { $('err').style.display = 'flex'; $('err').textContent = m; };
+if (!gl) { fail('This piece needs WebGL2.'); return; }
+if (!gl.getExtension('EXT_color_buffer_float')) { fail('This piece needs floating-point render targets (EXT_color_buffer_float).'); return; }
+const { sin, cos, tan, sqrt, abs, hypot, floor, min, max, PI, exp, log, cbrt, random } = Math, TAU = PI * 2, D = PI / 180;
+const clamp = (x, a, b) => min(b, max(a, x)), mix = (a, b, t) => a + (b - a) * t;
+let seed = 20261231; const rnd = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 4294967296; };
+
+// ---------------- the glass: radius squared as a smooth function of height ----------------
+// Squared, because the bottom of the bowl is round, and there a radius has no slope but its square does.
+const Y0 = 7, NK = 17, H = 22, LEVEL = 17.2;
+const RO = [.36, .39, .60, 1.10, 1.63, 2.06, 2.38, 2.61, 2.75, 2.81, 2.81, 2.76, 2.67, 2.56, 2.44, 2.31, 2.17];
+const RI = [0, 0, 0, .74, 1.42, 1.91, 2.25, 2.50, 2.655, 2.72, 2.725, 2.68, 2.59, 2.48, 2.36, 2.23, 2.09];
+const sO = RO.map(r => r * r), sI = RI.map(r => r * r); sI[0] = -2.2; sI[1] = -1.2; sI[2] = -.42;
+function spline(y) {            // natural cubic through evenly spaced points, as (a, b, c, d) for each piece
+  const n = y.length, m = new Array(n).fill(0), c = new Array(n).fill(0), d = new Array(n).fill(0);
+  for (let i = 1; i < n - 1; i++) { const w = 4 - c[i-1]; c[i] = 1 / w; d[i] = (6 * (y[i+1] - 2*y[i] + y[i-1]) - d[i-1]) / w; }
+  for (let i = n - 2; i > 0; i--) m[i] = d[i] - c[i] * m[i+1];
+  const o = []; for (let i = 0; i < n - 1; i++) o.push(y[i], y[i+1] - y[i] - (2*m[i] + m[i+1]) / 6, m[i] / 2, (m[i+1] - m[i]) / 6); return o;
+}
+const KO = spline(sO), KI = spline(sI);
+const evalS = (K, y) => { const x = clamp(y - Y0, 0, NK - 1.001), i = floor(x), f = x - i; return K[i*4] + f * (K[i*4+1] + f * (K[i*4+2] + f * K[i*4+3])); };
+const Rin = y => sqrt(max(0, evalS(KI, y)));
+const wallBelow = r => { let a = 9, b = 15.5; for (let i = 0; i < 40; i++) { const m = (a + b) / 2; if (evalS(KI, m) < r * r) a = m; else b = m; } return b; };
+
+// ---------------- the wine and its strings of bubbles ----------------
+const B = 1.0e4, K0 = .040, R0 = .0022, C0 = 10, CEQ = 1.4, TAUC = 95;    // rise, growth, first radius; gas in g/l, fresh, at rest; minutes
+const NT = 44, NF = 96;
+let minutes = 2, kNow = K0;
+const gas = () => CEQ + (C0 - CEQ) * exp(-minutes / TAUC);
+const rAt = dy => cbrt(R0*R0*R0 + 3 * kNow * max(dy, 0) / B), ageAt = dy => (rAt(dy) - R0) / kNow;
+const trains = [];
+function addTrain(x, z, fresh) {
+  const r = hypot(x, z), top = Rin(LEVEL) - .22; if (r > top) { x *= top / r; z *= top / r; }
+  const y0 = wallBelow(hypot(x, z)) + .035;
+  const t = { x, z, y0, f0: 7 + 22 * random() ** 1.4, th: 2.2 + 2.4 * random(), ph: fresh ? 0 : 200 + random(), s: random() * 100, f: 10, on: true, out: 0 };
+  t.out = fresh ? 0 : -1; if (trains.length >= NT) trains.splice(26, 1); trains.push(t); return t;
+}
+for (let i = 0; i < 11; i++) { const a = random() * TAU, r = .10 + .30 * sqrt(random()); addTrain(r * cos(a), r * sin(a)); }     // a knot of them at the bottom
+for (let i = 0; i < 17; i++) { const a = i * 2.39996 + random() * .5, r = .5 + 1.75 * sqrt((i + .5) / 17); addTrain(r * cos(a), r * sin(a)); }
+
+let floats = [], drops = [], burstN = 0;
+const swayX = (t, y, T) => .035 * (y - t.y0) * .45 * sin(T * .5 + t.s + y * .55), swayZ = (t, y, T) => .035 * (y - t.y0) * .45 * cos(T * .43 + t.s * 1.7 + y * .5);
+function burst(b) {
+  burstN++; tick(b.r);
+  // the hole left behind closes, and throws up a thin jet that breaks into drops
+  const n = 2 + floor(random() * 3), v0 = 52 + 45 * random(), a = random() * TAU, l = 7 * random();
+  for (let i = 0; i < n && drops.length < 240; i++) drops.push({ x:b.x, y:LEVEL + .03, z:b.z, vx:cos(a) * l + 3 * (random() - .5), vz:sin(a) * l + 3 * (random() - .5), vy:v0 * (1 - .2 * i), r:.0045 + .004 * random() });
+}
+function stepWine(dt, T) {
+  const c = gas(); kNow = K0 * max(.05, (c - CEQ) / (C0 - CEQ));
+  const wall = Rin(LEVEL);
+  for (const t of trains) {
+    t.on = c > t.th; if (!t.on) continue;
+    t.f = max(.7, t.f0 * (c - t.th) / (C0 - t.th)); t.ph += t.f * dt;
+    const arrived = floor(t.ph - t.f * ageAt(LEVEL - t.y0));
+    if (t.out < 0 || arrived - t.out > 8 || arrived < t.out - 2) t.out = max(arrived, 0);
+    while (t.out < arrived) { t.out++; if (floats.length < NF) floats.push({ x:t.x + swayX(t, LEVEL, T) + .03 * (random() - .5), z:t.z + swayZ(t, LEVEL, T) + .03 * (random() - .5), r:rAt(LEVEL - t.y0), vx:0, vz:0, life:-log(1 - random()) * 1.5 + .1 }); else burstN++; }
+  }
+  // floating: each climbs the curved edge of the wine toward the wall, and toward its neighbours, which bend it too
+  for (const b of floats) {
+    const r = hypot(b.x, b.z) + 1e-5, edge = exp(-(wall - r) / .45), pull = 1.2 + 16 * edge; b.vx += (b.x / r * pull - 5 * b.vx) * dt; b.vz += (b.z / r * pull - 5 * b.vz) * dt;
+    b.life -= dt * (edge > .7 ? .35 : 1);
+  }
+  for (let i = 0; i < floats.length; i++) for (let j = i + 1; j < floats.length; j++) {
+    const a = floats[i], b = floats[j], dx = b.x - a.x, dz = b.z - a.z, d2 = dx*dx + dz*dz; if (d2 > .12) continue;
+    const d = sqrt(d2) + 1e-6, s = a.r + b.r;
+    if (d < s) { const q = (s - d) * .5 / d; a.x -= dx*q; a.z -= dz*q; b.x += dx*q; b.z += dz*q; } else { const q = 2.2 * dt / d; a.vx += dx*q; a.vz += dz*q; b.vx -= dx*q; b.vz -= dz*q; }
+  }
+  floats = floats.filter(b => { b.x += b.vx * dt; b.z += b.vz * dt; const r = hypot(b.x, b.z), m = wall - b.r * .9; if (r > m) { b.x *= m / r; b.z *= m / r; } if (b.life < 0) { burst(b); return false; } return true; });
+  drops = drops.filter(p => { p.vy -= 981 * dt; p.x += p.vx * dt; p.y += p.vy * dt; p.z += p.vz * dt; return p.y > LEVEL - .02 && (p.y > H || hypot(p.x, p.z) < Rin(p.y)); });
+}
+
+// ---------------- shaders ----------------
+const HEAD = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+const float PI = 3.14159265, LV = ${LEVEL.toFixed(3)}, TOP = ${H.toFixed(1)}; const vec3 LAMP = normalize(vec3(-.70, .72, -.14));
+float h11(float p){ p = fract(p * .1031); p *= p + 33.33; p *= p + p; return fract(p); }
+float h21(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0 - 2.0*f); return mix(mix(h21(i), h21(i + vec2(1,0)), f.x), mix(h21(i + vec2(0,1)), h21(i + 1.0), f.x), f.y); }
+vec2 toEq(vec3 d){ return vec2(atan(d.x, -d.z) / (2.0 * PI) + .5, asin(clamp(d.y, -1.0, 1.0)) / PI + .5); }
+`;
+// the shape, shared by the picture and by the light that falls through the glass onto the table
+const SHAPE = `
+uniform vec4 uKO[${NK - 1}], uKI[${NK - 1}];
+vec2 spl(vec4 k, float f){ return vec2(k.x + f * (k.y + f * (k.z + f * k.w)), k.y + f * (2.0 * k.z + 3.0 * f * k.w)); }
+vec2 So(float y){ float x = clamp(y - 7.0, 0.0, ${(NK - 1.001).toFixed(3)}), i = floor(x); vec2 s = spl(uKO[int(i)], x - i); if (y < 7.0) s.y = 0.0;
+  float u = max(y, 0.0) / .21, q = 1.0 + u*u*u; return s + vec2(10.6 / q, -10.6 * 3.0 * u*u / .21 / (q*q)); }
+vec2 Si(float y){ float x = clamp(y - 7.0, 0.0, ${(NK - 1.001).toFixed(3)}), i = floor(x); return spl(uKI[int(i)], x - i); }
+float sd(float r, vec2 s){ float q = r + sqrt(max(s.x, 0.0)); return (r*r - s.x) / sqrt(q*q + s.y*s.y + 1e-6); }
+float men(float r){ return .15 * exp((r - ${Rin(LEVEL).toFixed(4)}) / .13); }           // the wine climbs a little where it meets the wall
+// x: signed distance to glass, y: to wine, z: outside wall, w: inside wall
+vec4 shape(vec3 p){ float r = length(p.xz), o = sd(r, So(p.y)), i = sd(r, Si(p.y)); return vec4(min(max(max(o, -i), max(-p.y, p.y - TOP)), length(vec2(r - 2.27, p.y - TOP)) - .058), max(i, (p.y - LV - men(min(r, 2.8))) * .75), o, i); }
+int med(vec4 s){ return s.x < 0.0 ? 1 : s.y <= 0.0 ? 2 : 0; }
+vec3 nrmO(vec3 p){ return normalize(vec3(2.0*p.x, -So(p.y).y, 2.0*p.z)); }
+vec3 nrmI(vec3 p){ return normalize(vec3(2.0*p.x, -Si(p.y).y, 2.0*p.z)); }
+vec3 nrmL(vec3 p){ float r = length(p.xz) + 1e-5, k = men(r) / .13; return normalize(vec3(-p.x/r*k, 1, -p.z/r*k)); }
+float ior(int m){ return m == 1 ? 1.52 : m == 2 ? 1.342 : 1.0; }
+const vec3 WINE = vec3(.022, .062, .235), GLASS = vec3(.030, .012, .016);
+float fres(float c, float a, float b){ float s2 = a*a/(b*b)*(1.0 - c*c); if (s2 >= 1.0) return 1.0; float t = sqrt(1.0 - s2), x = (a*c - b*t)/(a*c + b*t), y = (a*t - b*c)/(a*t + b*c); return .5*(x*x + y*y); }
+// go on through whatever is here until it changes. false: gone, up and away or onto the table
+bool walk(inout vec3 p, vec3 d, inout int m, out float len, out vec3 n, out int m2, inout int budget){
+  float t = 0.0, a = 0.0; len = 0.0; n = vec3(0,1,0); m2 = m;
+  for (int i = 0; i < 90; i++) {
+    if (budget-- < 0) return false;
+    vec3 q = p + d * t; vec4 s = shape(q); m2 = med(s);
+    if (m2 != m) { float b = t; for (int j = 0; j < 11; j++) { float c = .5*(a + b); int k = med(shape(p + d*c)); if (k == m) a = c; else { b = c; m2 = k; } }
+      len = b; p += d * b; s = shape(p); float ao = abs(s.z), ai = abs(s.w);
+      if (m != 1 && m2 != 1) n = nrmL(p); else if (p.y < .002) n = vec3(0,-1,0); else if (p.y > TOP - .035) { vec2 e = normalize(p.xz); n = normalize(p - vec3(e.x * 2.27, TOP, e.y * 2.27)); } else n = ao < ai ? nrmO(p) : nrmI(p);
+      if (dot(n, d) > 0.0) n = -n; return true; }
+    a = t; float st = m == 1 ? abs(s.x) : m == 2 ? min(abs(s.y), abs(s.x)) : min(abs(s.x), abs(s.y)); t += max(st * .92, .0035);
+    if (m == 0 && ((q.y > 22.4 && d.y > 0.0) || q.y < 0.0 || (dot(q.xz, d.xz) > 0.0 && dot(q.xz, q.xz) > 12.5))) { len = t; return false; }
+  }
+  len = t; return false; }
+// nearest place a ray can meet the glass at all
+bool bound(vec3 o, vec3 d, out float t){
+  float a = dot(d.xz, d.xz) + 1e-9, b = dot(o.xz, d.xz), c = dot(o.xz, o.xz) - 12.0, h = b*b - a*c; t = 0.0; if (h < 0.0) return false; h = sqrt(h);
+  float t0 = (-b - h)/a, t1 = (-b + h)/a, y0 = (0.0 - o.y)/d.y, y1 = (22.35 - o.y)/d.y; t0 = max(t0, min(y0, y1)); t1 = min(t1, max(y0, y1)); t = max(t0, 0.0); return t1 > t; }
+`;
+const VS = `#version 300 es
+out vec2 uv; void main(){ uv = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(uv * 2.0 - 1.0, 0, 1); }`;
+
+// the night: sky, the glow over the town, roofs
+const F_BASE = HEAD + `in vec2 uv; out vec4 o; void main(){
+  float az = (uv.x - .5) * 2.0 * PI, el = (uv.y - .5) * PI; vec3 d = vec3(sin(az)*cos(el), sin(el), -cos(az)*cos(el));
+  float e = max(el, 0.0); vec3 c = mix(vec3(.020, .036, .085), vec3(.004, .008, .024), smoothstep(0.0, .9, e));
+  float g = .6 + .4 * sin(az * 2.0 + .6) + .25 * sin(az * 5.0); c += vec3(.20, .098, .044) * g * exp(-e * 8.0) + vec3(.018, .020, .040) * exp(-e * 2.2);
+  c *= .85 + .3 * vn(vec2(az * 3.0, el * 14.0));
+  float roof = -.02, b = 0.0; for (int k = 0; k < 3; k++) { float w = 34.0 + 23.0 * float(k), i = floor((uv.x) * w); float h = h21(vec2(i, float(k) * 7.0)); roof = max(roof, .005 + .075 * h * h * h + .008 * float(k)); }
+  if (el < roof) { float dn = clamp(-el / 1.2, 0.0, 1.0); c = mix(vec3(.030, .022, .026), vec3(.006, .006, .010), dn) + vec3(.045, .023, .012) * exp(-abs(el + .10) * 9.0) * (.5 + vn(vec2(az * 9.0, el * 20.0))); }
+  o = vec4(c, 1); }`;
+const F_COPY = HEAD + `in vec2 uv; uniform sampler2D uT; uniform float uL; out vec4 o; void main(){ o = textureLod(uT, uv, uL); }`;
+// a lamp, sharp or as the eye sees it out of focus
+const V_LAMP = `#version 300 es
+layout(location=0) in vec4 aP; layout(location=1) in vec3 aC; uniform float uR, uShift; out vec2 q; out vec3 col; flat out float big;
+void main(){ vec2 k = vec2(gl_VertexID & 1, gl_VertexID >> 1) * 2.0 - 1.0; q = k; float r = aP.z + uR; big = uR; col = aC * (aP.w * aP.w) / (r * r); float ce = max(cos(aP.y), .15);
+  vec2 a = vec2(aP.x + k.x * r / ce + uShift, aP.y + k.y * r); gl_Position = vec4(a.x / 3.14159265, a.y / 1.5707963, 0, 1); }`;
+const F_LAMP = `#version 300 es
+precision highp float; in vec2 q; in vec3 col; flat in float big; out vec4 o; void main(){ float r = length(q); float a = 1.0 - smoothstep(.95, 1.0, r); if (a <= 0.0) discard; if (big > .01) a *= .72 + .5 * smoothstep(.55, .93, r); o = vec4(col * a, 1); }`;
+
+// light from the lantern, ray by ray, through the glass and down onto the table
+const CAU = 34;
+const V_CAU = HEAD + SHAPE + `uniform float uSeed; out vec3 col; void main(){
+  float id = float(gl_VertexID); vec2 h = vec2(h21(vec2(id * .137, uSeed)), h21(vec2(uSeed + 9.1, id * .0913))), j = vec2(h21(vec2(id * .31, uSeed + 4.0)), h21(vec2(id * .27, uSeed + 7.0))) - .5;
+  vec3 L = normalize(LAMP + vec3(j.x, 0, j.y) * .035), X = normalize(cross(vec3(0,1,0), L)), Y = cross(L, X);
+  vec3 p = vec3(0, 11, 0) + X * (h.x - .5) * 7.4 + Y * (h.y - .5) * 24.0 + L * 40.0, d = -L; float t; gl_PointSize = 1.0; gl_Position = vec4(9, 9, 0, 1); col = vec3(0);
+  if (!bound(p, d, t)) return; p += d * t; int m = 0, m2, budget = 170, hits = 0; float len; vec3 n, T = vec3(1);
+  for (int k = 0; k < 12; k++) { if (!walk(p, d, m, len, n, m2, budget)) break; hits++; T *= exp(-(m == 2 ? WINE : m == 1 ? GLASS : vec3(0)) * len);
+    float a = ior(m), b = ior(m2), f = fres(-dot(n, d), a, b); if (f >= 1.0) d = reflect(d, n); else { T *= 1.0 - f; d = refract(d, n, a / b); m = m2; } p += d * .0012; if (p.y < .02 && d.y < 0.0) break; }
+  if (hits == 0 || d.y > -.02) return; p += d * max(p.y, 0.0) / -d.y; col = T; gl_Position = vec4(p.xz / float(${CAU}), 0, 1); }`;
+const F_CAU = `#version 300 es
+precision highp float; in vec3 col; out vec4 o; void main(){ o = vec4(col, 1); }`;
+const F_SHD = HEAD + SHAPE + `in vec2 uv; out vec4 o; void main(){ vec3 p = vec3((uv.x*2.0 - 1.0) * float(${CAU}), .001, (uv.y*2.0 - 1.0) * float(${CAU})); float s = 0.0;
+  for (int i = 0; i < 12; i++) { float a = float(i) * 2.4, r = .0175 * sqrt((float(i) + .5) / 12.0); vec3 d = normalize(LAMP + vec3(cos(a), 0, sin(a)) * r), q = p; float t, l; if (!bound(p, d, t)) { s += 1.0; continue; } q += d * t; int m = med(shape(q)), m2, bu = 70; vec3 n; s += m == 0 && !walk(q, d, m, l, n, m2, bu) ? 1.0 : 0.0; }
+  o = vec4(vec3(s / 12.0), 1); }`;
+
+const F_MAIN = HEAD + SHAPE + `
+in vec2 uv; out vec4 o;
+uniform vec3 uEye, uFw, uRt, uUp; uniform vec2 uRes; uniform float uTan, uT, uK, uPx, uCS; uniform int uNT, uNF, uSpp;
+uniform sampler2D uSharp, uSoft, uData, uCau, uShd;
+vec3 envS(vec3 d, float l){ return textureLod(uSharp, toEq(d), l).rgb; }
+vec3 envB(vec3 d){ return textureLod(uSoft, toEq(d), 0.0).rgb; }
+float cbrt(float x){ return pow(max(x, 0.0), 1.0 / 3.0); }
+bool ball(vec3 o, vec3 d, vec3 c, float r, inout float best){ vec3 v = c - o; float b = dot(v, d), q = dot(v, v) - b*b; if (b < 0.0 || q > r*r) return false; float t = b - sqrt(r*r - q); if (t < 1e-4 || t > best) return false; best = t; return true; }
+vec2 sway(float y, float y0, float s){ return .035 * .45 * (y - y0) * vec2(sin(uT * .5 + s + y * .55), cos(uT * .43 + s * 1.7 + y * .5)); }
+// ask each string near this ray which of its bubbles is here
+bool bubbles(vec3 o, vec3 d, float len, out vec3 c, out float r, out float tb, inout float lint){
+  float best = len; bool hit = false; c = vec3(0); r = 0.0; float dd = dot(d.xz, d.xz) + 1e-6;
+  for (int i = 0; i < uNT; i++) {
+    vec4 A = texelFetch(uData, ivec2(i, 0), 0); vec2 x = A.xy - o.xz; float t = dot(x, d.xz) / dd; vec2 g = x - d.xz * t; if (dot(g, g) > .20) continue;
+    vec4 E = texelFetch(uData, ivec2(i, 1), 0); float y = o.y + d.y * t; if (y < A.z - .15 || y > LV + .3) continue;
+    vec3 fb = vec3(A.x, A.z - .018, A.y), fv = normalize(vec3(sin(E.w * 9.0), .9, cos(E.w * 9.0)));       // the fleck itself
+    if (t > 0.0 && t < len + .05) { vec3 w = o + d * t - fb; float u = clamp(dot(w, fv), -.045, .02); lint *= 1.0 - .75 * smoothstep(.0055, .003, length(w - fv * u)); }
+    x += sway(y, A.z, E.w); t = dot(x, d.xz) / dd; y = o.y + d.y * t; x = A.xy + sway(y, A.z, E.w) - o.xz; g = x - d.xz * t; if (dot(g, g) > .0045) continue;
+    float R0 = ${R0}, age = (cbrt(R0*R0*R0 + 3.0 * uK * max(y - A.z, 0.0) / ${B.toFixed(1)}) - R0) / uK, j = floor(age * A.w - E.x + .5);
+    for (float e = -1.0; e <= 1.0; e++) { float n = j + e; if (n < 0.0 || n > E.y) continue; float rr = R0 + uK * (E.x + n) / A.w, yy = A.z + ${B.toFixed(1)} * (rr*rr*rr - R0*R0*R0) / (3.0 * uK); if (yy > LV - rr * .6) continue;
+      vec2 s = A.xy + sway(yy, A.z, E.w); vec3 q = vec3(s.x, yy, s.y); if (ball(o, d, q, max(rr, uPx * .55), best)) { hit = true; c = q; r = max(rr, uPx * .55); } } }
+  tb = best; return hit; }
+bool rafts(vec3 o, vec3 d, float len, out vec3 c, out float r, out float tb){
+  float a = (LV - .16 - o.y) / d.y, b = (LV + .22 - o.y) / d.y, lo = min(a, b), hi = max(a, b); tb = len; c = vec3(0); r = 0.0; if (hi < 0.0 || lo > len) return false; bool hit = false;
+  for (int i = 0; i < uNF; i++) { vec4 F = texelFetch(uData, ivec2(i, 2), 0); vec3 q = vec3(F.x, LV + men(length(F.xz)) - F.w * .35, F.z); if (ball(o, d, q, F.w, tb)) { hit = true; c = q; r = F.w; } }
+  return hit; }
+vec3 table(vec3 p, vec3 rd, float dist){
+  float ang = p.x * .985 + p.z * .17, al = -p.x * .17 + p.z * .985; float w = vn(vec2(ang * 1.1 + 1.6 * vn(vec2(ang * .22, al * .035)), al * .045)), ln = vn(vec2(ang * 9.0, al * .22)), po = vn(vec2(ang * 34.0, al * 1.3));
+  float bd = abs(fract(ang / 9.5 + .37) - .5) * 9.5; float gap = smoothstep(4.75, 4.69, bd); vec3 al3 = mix(vec3(.026, .014, .009), vec3(.082, .044, .025), .55 * w + .30 * ln) * (1.0 - .35 * smoothstep(.66, .9, po)) * (.86 + .28 * h11(floor(ang / 9.5 + .87))) * mix(.2, 1.0, gap);
+  vec2 q = p.xz / float(${CAU}) * .5 + .5; vec3 lit = vec3(0); if (q.x > 0.0 && q.x < 1.0 && q.y > 0.0 && q.y < 1.0) lit = texture(uShd, q).rgb + uCS * texture(uCau, q).rgb; else lit = vec3(1);
+  float fall = 1.0 / (1.0 + dot(p.xz - vec2(-12, -10), p.xz - vec2(-12, -10)) / 900.0);
+  float ao = 1.0 - .55 * exp(-max(length(p.xz) - 3.25, 0.0) * 1.6); return al3 * (vec3(3.9, 2.75, 1.65) * lit * fall + vec3(.34, .27, .25) * ao); }
+// one ray, from the air, through everything, out again. returns light gathered on the way; d and T are what is left
+vec3 through(inout vec3 p, inout vec3 d, inout vec3 T, out bool touched, inout float gas){
+  int m = 0, m2, budget = 230; float len, tb, r; vec3 n, c, L = vec3(0); touched = false; bool first = true;
+  for (int k = 0; k < 16; k++) {
+    vec3 s = p; int m0 = m; bool on = walk(p, d, m, len, n, m2, budget); float rr2 = dot(s.xz, s.xz);
+    if (m0 == 2) { float lint = 1.0; bool h1 = bubbles(s, d, len, c, r, tb, lint); T *= lint; vec3 c2; float r2, t2; if (rafts(s, d, h1 ? tb : len, c2, r2, t2)) { h1 = true; c = c2; r = r2; tb = t2; }
+      if (h1) { T *= exp(-WINE * tb); p = s + d * tb; vec3 bn = (p - c) / r; float f = fres(-dot(bn, d), 1.342, 1.0);
+        if (f >= 1.0) { d = reflect(d, bn); p += bn * 2e-4; }
+        else { L += T * f * envS(reflect(d, bn), 6.0); T *= 1.0 - f; vec3 e = refract(d, bn, 1.342); p += e * (-2.0 * dot(e, bn) * r); vec3 on2 = (p - c) / r; d = refract(e, -on2, 1.0 / 1.342); p += on2 * 2e-4; }
+        m = med(shape(p)); touched = true; gas = max(gas, log2(clamp(uPx / r, .02, 1.0) * 300.0)); continue; } }
+    else if (m0 == 0 && rr2 < 9.0) { if (rafts(s, d, len, c, r, tb)) { vec3 bn = normalize(s + d * tb - c); float f = min(1.0, 2.0 * fres(-dot(bn, d), 1.0, 1.342)); L += T * f * envS(reflect(d, bn), 2.0); T *= 1.0 - f; } }
+    if (!on) break; touched = true;
+    T *= exp(-(m == 2 ? WINE : m == 1 ? GLASS : vec3(0)) * len);
+    float a = ior(m), b = ior(m2), f = fres(-dot(n, d), a, b);
+    if (f >= 1.0) d = reflect(d, n);
+    else { vec3 rf = reflect(d, n); if (f > .002) { vec3 e = envS(rf, first ? 3.5 : 5.5); if (rf.y < -.02 && first) e = vec3(.05, .026, .014); L += T * f * e; } T *= 1.0 - f; d = refract(d, n, a / b); m = m2; }
+    first = false; p += d * .0012; if (max(T.r, T.g) < .01) break;
+  }
+  return L; }
+vec3 shoot(vec2 fc){
+  vec2 q = (fc * 2.0 - uRes) / uRes.y; vec3 rd = normalize(uFw + uTan * (q.x * uRt + q.y * uUp)), ro = uEye, T = vec3(1), L = vec3(0), p = ro, d = rd; float t, gas = 0.0, g2 = 0.0; bool hit = false;
+  if (bound(ro, rd, t)) { p = ro + rd * t; L += through(p, d, T, hit, gas); if (!hit) { p = ro; d = rd; T = vec3(1); } }
+  float w = clamp(length(fwidth(d)) * 650.0, 1.0, 128.0), lod = gas > 0.0 ? gas : log2(w);
+  if (d.y < 0.0) { float tt = p.y / -d.y; vec3 g = p + d * tt; if (tt >= 0.0 && dot(g.xz, g.xz) < 2500.0) {
+      float F = .035 + .75 * pow(1.0 - max(-d.y, 0.0), 5.0); vec3 rr = reflect(d, vec3(0,1,0)); float gr = vn(vec2(g.x * 6.0, g.z * .4)) - .5; rr = normalize(rr + vec3(gr * .0015, 0, 0)); vec3 R, rp = g + vec3(0, .003, 0), rdv = rr, RT = vec3(1); float bt; bool h2 = false; R = vec3(0);
+      if (!hit && bound(rp, rr, bt)) { rp += rr * bt; R = through(rp, rdv, RT, h2, g2); }
+      R += RT * (h2 ? envS(rdv, 3.5) : envB(rr)); return L + T * (table(g, d, tt) + F * R); } }
+  return L + T * (hit ? mix(envB(d), envS(d, lod), gas > 0.0 ? 1.0 : smoothstep(.05, .20, length(d - rd))) : envB(d)); }
+void main(){ vec3 c = vec3(0); for (int i = 0; i < 4; i++) { if (i >= uSpp) break; vec2 j = uSpp == 1 ? vec2(0) : vec2(i & 1, i >> 1) * .5 - .25; if (uSpp == 2) j = i == 0 ? vec2(-.25, -.25) : vec2(.25); vec3 s = shoot(gl_FragCoord.xy + j); s = min(s, vec3(60)); c += s / (1.0 + dot(s, vec3(.2, .5, .1))); } c /= float(uSpp); c /= max(1.0 - dot(c, vec3(.2, .5, .1)), .02); if (!(c.r + c.g + c.b < 1e6)) c = vec3(0); o = vec4(c, 1); }`;
+const V_DROP = `#version 300 es
+layout(location=0) in vec4 aP; uniform mat4 uVP; uniform float uPix; out float a; void main(){ gl_Position = uVP * vec4(aP.xyz, 1); float s = aP.w * uPix / gl_Position.w; gl_PointSize = max(2.0 * s, 2.0); a = min(1.0, s * s); }`;
+const F_DROP = `#version 300 es
+precision highp float; in float a; out vec4 o; void main(){ vec2 q = gl_PointCoord * 2.0 - 1.0; float r = dot(q, q); if (r > 1.0) discard; o = vec4(vec3(1.5, 1.08, .62) * a * (.35 + 1.6 * smoothstep(.5, .0, length(q - vec2(-.3, -.3)))), 1); }`;
+const F_DOWN = HEAD + `in vec2 uv; uniform sampler2D uT; uniform float uL; out vec4 o; void main(){ vec2 s = 1.0 / vec2(textureSize(uT, 0)); vec3 c = vec3(0); for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec3 e = texture(uT, uv + vec2(x, y) * s * 1.3).rgb; if (uL > .5) e = min(max(e - 1.1, 0.0), 14.0); c += e * (x == 0 ? 2.0 : 1.0) * (y == 0 ? 2.0 : 1.0); } o = vec4(c / 16.0, 1); }`;
+const F_POST = HEAD + `in vec2 uv; uniform sampler2D uT, uB0, uB1, uB2, uB3; uniform float uE, uT0; out vec4 o;
+vec3 soft(sampler2D t, vec2 p){ vec2 s = 1.0 / vec2(textureSize(t, 0)); vec3 c = 4.0 * texture(t, p).rgb; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) if (x != 0 || y != 0) c += texture(t, p + vec2(x, y) * s).rgb * (x == 0 || y == 0 ? 2.0 : 1.0); return c / 16.0; }
+void main(){
+  vec3 c = texture(uT, uv).rgb + .16 * soft(uB0, uv) + .13 * soft(uB1, uv) + .11 * soft(uB2, uv) + .09 * soft(uB3, uv);
+  vec2 v = uv - .5; c *= uE * (1.0 - .75 * dot(v, v)); c = c * (2.51 * c + .03) / (c * (2.43 * c + .59) + .14); c = pow(clamp(c, 0.0, 1.0), vec3(1.0 / 2.2)); c += (h21(gl_FragCoord.xy + fract(uT0) * 91.0) - .5) * .012; o = vec4(c, 1); }`;
+
+function prog(vs, fs) {
+  const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) { const l = gl.getShaderInfoLog(x); fail('shader: ' + l); throw new Error(l); } gl.attachShader(p, x); }
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { const l = gl.getProgramInfoLog(p); fail('link: ' + l); throw new Error(l); }
+  const U = { p }, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); for (let i = 0; i < n; i++) { const k = gl.getActiveUniform(p, i).name.replace('[0]', ''); U[k] = gl.getUniformLocation(p, k); } return U;
+}
+function target(w, h, mips, fmt = gl.RGBA16F, lin = true) {
+  const t = gl.createTexture(), f = gl.createFramebuffer(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texStorage2D(gl.TEXTURE_2D, mips ? floor(Math.log2(max(w, h))) + 1 : 1, fmt, w, h);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : lin ? gl.LINEAR : gl.NEAREST); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, lin ? gl.LINEAR : gl.NEAREST);
+  gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, mips ? gl.REPEAT : gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+  gl.bindFramebuffer(gl.FRAMEBUFFER, f); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, t, 0); return { t, f, w, h };
+}
+const bindT = (u, i, t) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(u, i); };
+const into = r => { gl.bindFramebuffer(gl.FRAMEBUFFER, r ? r.f : null); gl.viewport(0, 0, r ? r.w : cv.width, r ? r.h : cv.height); };
+const vao0 = gl.createVertexArray(), full = () => { gl.bindVertexArray(vao0); gl.drawArrays(gl.TRIANGLES, 0, 3); };
+const pBase = prog(VS, F_BASE), pCopy = prog(VS, F_COPY), pLamp = prog(V_LAMP, F_LAMP), pCau = prog(V_CAU, F_CAU), pShd = prog(VS, F_SHD), pMain = prog(VS, F_MAIN), pDrop = prog(V_DROP, F_DROP), pDown = prog(VS, F_DOWN), pPost = prog(VS, F_POST);
+const shapeU = U => { gl.uniform4fv(U.uKO, KO); gl.uniform4fv(U.uKI, KI); };
+
+// ---------------- the lights: strings of bulbs over the table, windows of the town, and a lantern ----------------
+const lampsStatic = [];   // azimuth, elevation, true radius, size of its light, r, g, b
+const lamp = (az, el, r, s, c, k) => lampsStatic.push(((az + PI) % TAU + TAU) % TAU - PI, el, r, s, c[0]*k, c[1]*k, c[2]*k);
+for (const [a0, a1, e0, e1, sag, n] of [[-2.0, .35, .62, .40, .24, 15], [-.25, 1.75, .30, .60, .20, 13], [1.4, 3.7, .52, .46, .22, 14], [-3.0, -1.5, .34, .56, .16, 10]])
+  for (let i = 0; i <= n; i++) { const u = i / n, x = 2*u - 1; lamp(mix(a0, a1, u) + .01 * rnd(), mix(e0, e1, u) - sag * (1 - x*x) + .012 * rnd(), .0045, .0215, [1, .60 + .05 * rnd(), .24], 1.55 + .5 * rnd()); }
+for (let i = 0; i < 430; i++) { const h = rnd(), c = h < .62 ? [1, .62, .28] : h < .82 ? [1, .84, .62] : h < .92 ? [.62, .80, 1] : h < .97 ? [1, .20, .10] : [.25, 1, .55]; const e = -.30 * rnd() ** 1.7 + .13 * rnd() ** 3; lamp(rnd() * TAU, e + .015, .0016, .0215, c, .10 + .62 * rnd() ** 4); }
+{ const l = [-.70, .72, -.14], n = hypot(...l); lamp(Math.atan2(l[0], -l[2]), Math.asin(l[1] / n), .085, .098, [1, .70, .38], 42); }
+const lampBuf = gl.createBuffer(), lampVao = gl.createVertexArray(); gl.bindVertexArray(lampVao); gl.bindBuffer(gl.ARRAY_BUFFER, lampBuf);
+gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 28, 0); gl.vertexAttribDivisor(0, 1); gl.enableVertexAttribArray(1); gl.vertexAttribPointer(1, 3, gl.FLOAT, false, 28, 16); gl.vertexAttribDivisor(1, 1);
+const base = target(1024, 512, true), sharp = target(4096, 2048, true, gl.R11F_G11F_B10F), soft = target(4096, 2048, false, gl.R11F_G11F_B10F), cau = target(1024, 1024, false), shd = target(1024, 1024, false);
+into(base); gl.useProgram(pBase.p); full(); gl.bindTexture(gl.TEXTURE_2D, base.t); gl.generateMipmap(gl.TEXTURE_2D);
+function drawNight(extra) {
+  const all = new Float32Array(lampsStatic.concat(extra)), n = all.length / 7; gl.bindBuffer(gl.ARRAY_BUFFER, lampBuf); gl.bufferData(gl.ARRAY_BUFFER, all, gl.DYNAMIC_DRAW);
+  for (const [r, l, blur] of [[sharp, 0, .0016], [soft, 4, .0195]]) {
+    into(r); gl.disable(gl.BLEND); gl.useProgram(pCopy.p); bindT(pCopy.uT, 0, base.t); gl.uniform1f(pCopy.uL, l); full();
+    gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.useProgram(pLamp.p); gl.uniform1f(pLamp.uR, blur); gl.bindVertexArray(lampVao); for (const s of [0, -TAU, TAU]) { gl.uniform1f(pLamp.uShift, s); gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, n); } gl.disable(gl.BLEND);
+    if (r === sharp) { gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, r.t); gl.generateMipmap(gl.TEXTURE_2D); }
+  }
+}
+drawNight([]);
+into(shd); gl.useProgram(pShd.p); shapeU(pShd); full(); into(cau); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT);
+// each ray carries the light of its share of a 7.4 by 24 window facing the lantern, set against what a texel of table would get
+const CN = 60000, CPASS = 40; let cp = 0;
+function caustic() {
+  if (cp >= CPASS) return; into(cau); gl.useProgram(pCau.p); shapeU(pCau); gl.uniform1f(pCau.uSeed, 1.37 + cp * 3.71); gl.enable(gl.BLEND);
+  const e = (7.4 * 24 / (CN * CPASS)) / ((2 * CAU / 1024) ** 2 * (.72 / hypot(.70, .72, .14))); gl.blendColor(e, e, e, 1); gl.blendFunc(gl.CONSTANT_COLOR, gl.ONE); gl.bindVertexArray(vao0); gl.drawArrays(gl.POINTS, 0, CN); gl.disable(gl.BLEND); cp++;
+}
+const DW = 128, data = new Float32Array(DW * 3 * 4), dataT = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, dataT); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, DW, 3); for (const k of [gl.TEXTURE_MIN_FILTER, gl.TEXTURE_MAG_FILTER]) gl.texParameteri(gl.TEXTURE_2D, k, gl.NEAREST);
+const dropBuf = gl.createBuffer(), dropVao = gl.createVertexArray(); gl.bindVertexArray(dropVao); gl.bindBuffer(gl.ARRAY_BUFFER, dropBuf); gl.enableVertexAttribArray(0); gl.vertexAttribPointer(0, 4, gl.FLOAT, false, 16, 0);
+
+// ---------------- midnight ----------------
+let shells = [], nextShell = 0, show = -1, wasLit = false;      // show: seconds since midnight struck, -1 before
+const HUES = [[1, .55, .18], [1, .25, .16], [.45, .75, 1], [.4, 1, .5], [1, .8, .55], [.95, .4, .9]];
+function fire(dt) {
+  if (show < 0) return []; show += dt; nextShell -= dt;
+  if (show < 150 && nextShell < 0) { nextShell = .25 + 1.1 * random(); const c = HUES[floor(random() * HUES.length)], s = []; const n = 46 + floor(random() * 30); for (let i = 0; i < n; i++) { const z = 2 * random() - 1, a = random() * TAU, q = sqrt(1 - z*z); s.push([q * cos(a), z]); }
+    shells.push({ az: cam.yaw + (random() - .5) * 1.7, el:.05 + (random() < .75 ? .10 : .40) * random(), R:.06 + .07 * random(), t:0, c, s }); boom(); }
+  const out = []; shells = shells.filter(s => (s.t += dt) < 2.6);
+  for (const s of shells) { const g = 1 - exp(-3.2 * s.t), k = exp(-1.5 * s.t) * (s.t < 2 ? 1 : (2.6 - s.t) / .6); for (const p of s.s) { const az = s.az + p[0] * s.R * g, el = s.el + p[1] * s.R * g - .022 * s.t * s.t; out.push(((az + PI) % TAU + TAU) % TAU - PI, el, .0014, .0215, s.c[0] * k * 1.5, s.c[1] * k * 1.5, s.c[2] * k * 1.5); } }
+  return out;
+}
+// sound, only if asked for: the tick of each bubble going, twelve strokes of a bell, thuds a long way off
+let ac = null, sound = false, noise = null;
+const nodeAt = (type, f, q, g, pan) => { const b = ac.createBiquadFilter(), a = ac.createGain(), p = ac.createStereoPanner(); b.type = type; b.frequency.value = f; b.Q.value = q; p.pan.value = pan; b.connect(a); a.connect(p); p.connect(ac.destination); a.gain.value = g; return [b, a]; };
+let lastTick = 0;
+function tick(r) { if (!sound || ac.currentTime - lastTick < .012) return; lastTick = ac.currentTime; const s = ac.createBufferSource(), t = ac.currentTime; s.buffer = noise; const [b, a] = nodeAt('bandpass', 2600 + 120 / r * random(), 7, 0, random() * 1.2 - .6); a.gain.setValueAtTime(.05 + .08 * random(), t); a.gain.exponentialRampToValueAtTime(1e-4, t + .022); s.connect(b); s.start(t, random() * .8, .03); }
+function boom() { if (!sound) return; const s = ac.createBufferSource(), t = ac.currentTime + .8 + random(); s.buffer = noise; const [b, a] = nodeAt('lowpass', 120 + 80 * random(), .7, 0, random() - .5); a.gain.setValueAtTime(.0001, t); a.gain.exponentialRampToValueAtTime(.5, t + .02); a.gain.exponentialRampToValueAtTime(1e-4, t + .9); s.connect(b); s.start(t, 0, 1); }
+function bells() { if (!sound) return; for (let k = 0; k < 12; k++) { const t = ac.currentTime + .1 + k * 2.6; for (const [m, g, d] of [[.5, .5, 7], [1, .45, 4.5], [1.2, .32, 3.2], [1.5, .2, 2.4], [2, .35, 2.2], [2.67, .12, 1.2], [4.1, .06, .6]]) { const o = ac.createOscillator(), a = ac.createGain(); o.frequency.value = 196 * m; a.gain.setValueAtTime(0, t); a.gain.linearRampToValueAtTime(g * .11, t + .008); a.gain.exponentialRampToValueAtTime(1e-4, t + d); o.connect(a); a.connect(ac.destination); o.start(t); o.stop(t + d); } } }
+function strike() { show = 0; nextShell = 0; bells(); }
+const nextMidnight = () => { const d = new Date(); return new Date(d.getFullYear(), d.getMonth(), d.getDate() + 1); };
+let due = nextMidnight();
+
+// ---------------- looking ----------------
+const VIEWS = [[5.6, 84, 27, .12], [14.9, 40, 4, -.21], [11.1, 12, 5, -.21], [17.5, 17, 15, -.21]];
+const cam = { yaw:-.75, pitch:4 * D, y:14.9, dist:40, off:-.21 }, want = { ...cam };
+const look = i => { want.y = VIEWS[i][0]; want.dist = VIEWS[i][1]; want.pitch = VIEWS[i][2] * D; want.off = VIEWS[i][3]; if (i === 0) want.yaw = cam.yaw + ((-.35 - cam.yaw + PI) % TAU + TAU) % TAU - PI; };
+let W = 0, HH = 0, scale = 1, hdr, bl = [], spp = 2, frameMs = 16, sinceAdj = 0, strained = false;
+const param = new URLSearchParams(location.search), fixedQ = param.has('q') ? +param.get('q') : 0;
+function resize() {
+  const dpr = min(devicePixelRatio || 1, 2), w = max(2, floor(innerWidth * dpr * (fixedQ || scale))), h = max(2, floor(innerHeight * dpr * (fixedQ || scale))); if (w === W && h === HH) return; W = w; HH = h; cv.width = floor(innerWidth * dpr); cv.height = floor(innerHeight * dpr);
+  for (const r of [hdr, ...bl]) if (r) { gl.deleteTexture(r.t); gl.deleteFramebuffer(r.f); } hdr = target(W, HH, false); bl = []; let a = W, b = HH; for (let i = 0; i < 6; i++) { a = max(1, a >> 1); b = max(1, b >> 1); bl.push(target(a, b, false)); }
+}
+const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]], unit = a => { const l = hypot(...a); return a.map(x => x / l); };
+let basis;
+const FOV = tan(12 * D);
+function frame3() {
+  const asp = innerWidth / innerHeight, k = cam.dist * max(1, .62 / asp), cp_ = cos(cam.pitch), eye = [-sin(cam.yaw) * cp_ * k, max(.6, cam.y + sin(cam.pitch) * k), cos(cam.yaw) * cp_ * k];
+  // the glass stands a little to the right, out of the way of the words
+  const fw0 = unit([-eye[0], cam.y - eye[1], -eye[2]]), rt = unit(cross(fw0, [0, 1, 0])), off = asp > 1.2 ? cam.off * asp * FOV : 0, fw = unit(fw0.map((x, i) => x + rt[i] * off)), rt2 = unit(cross(fw, [0, 1, 0]));
+  return basis = { eye, fw, rt: rt2, up: cross(rt2, fw), k, asp };
+}
+function vp(b) { const n = 1, f = 300, t = FOV, R = b.rt, U = b.up, F = b.fw, e = b.eye, d = (a) => -(a[0]*e[0] + a[1]*e[1] + a[2]*e[2]); const sx = 1 / (t * b.asp), sy = 1 / t, A = (f + n) / (f - n), Bz = -2*f*n / (f - n), dF = d(F);
+  return [R[0]*sx, U[0]*sy, F[0]*A, F[0], R[1]*sx, U[1]*sy, F[1]*A, F[1], R[2]*sx, U[2]*sy, F[2]*A, F[2], d(R)*sx, d(U)*sy, dF*A + Bz, dF]; }
+
+const RATES = [0, 1/60, 1/20, 1/8, 1/4, 1/2, 1]; let rate = 4, held = false, expo = 1, text = true, wineT = 0, note = '', noteT = 0;
+const say = s => { note = s; noteT = 9; };
+const fmt = s => { s = max(0, floor(s)); const h = floor(s / 3600), m = floor(s / 60) % 60; return (h ? h + ' h ' : '') + (h || m ? m + ' min ' : '') + (s % 60) + ' s'; };
+function hud() {
+  if (!text) return; const now = new Date(), left = (due - now) / 1000, last = now.getMonth() === 11 && now.getDate() === 31;
+  $('l1').textContent = show >= 0 && show < 150 ? 'midnight' + (now.getMonth() === 0 && now.getDate() === 1 ? '. ' + now.getFullYear() : '') : fmt(left) + (last ? ' left of ' + now.getFullYear() : ' to midnight');
+  const alive = trains.filter(t => t.on), n = alive.reduce((a, t) => a + min(floor(t.ph) + 1, t.f * ageAt(LEVEL - t.y0)), 0), sp = RATES[rate];
+  $('l2').textContent = alive.length + ' flecks at work, ' + floor(n) + ' bubbles on their way up, ' + burstN.toLocaleString('en') + ' gone; ' + (held ? 'held' : sp === 1 ? 'at its own speed' : 'slowed ' + Math.round(1 / sp) + ' times');
+  $('l3').textContent = noteT > 0 ? note : 'poured ' + Math.round(minutes) + ' min ago; ' + (!alive.length ? 'too little gas left to start a bubble' : 'a bubble reaches the top in ' + ageAt(LEVEL - 9.5).toFixed(1) + ' s, ' + (rAt(LEVEL - 9.5) * 20).toFixed(1) + ' mm wide');
+}
+
+// ---------------- hands ----------------
+let drag = null; const ptr = new Map(); let pinch = 0;
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.clientX, e.clientY]); drag = { x:e.clientX, y:e.clientY, m:0 }; pinch = 0; });
+cv.addEventListener('pointermove', e => { if (!ptr.has(e.pointerId)) return; ptr.set(e.pointerId, [e.clientX, e.clientY]);
+  if (ptr.size === 2) { const [a, b] = [...ptr.values()], d = hypot(a[0]-b[0], a[1]-b[1]); if (pinch) want.dist = clamp(want.dist * pinch / d, 7, 85); pinch = d; if (drag) drag.m = 99; return; }
+  if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.m += abs(dx) + abs(dy); if (drag.m > 5) { want.yaw -= dx * .005; want.pitch = clamp(want.pitch + dy * .004, 1.5 * D, 58 * D); } });
+const lift = e => { if (!ptr.delete(e.pointerId)) return; if (e.type === 'pointerup' && drag && drag.m <= 5) click(e.clientX, e.clientY); if (!ptr.size) drag = null; };
+cv.addEventListener('pointerup', lift); cv.addEventListener('pointercancel', lift);
+cv.addEventListener('wheel', e => { e.preventDefault(); want.dist = clamp(want.dist * exp(e.deltaY * .001), 7, 85); }, { passive:false });
+function click(x, y) {
+  const b = basis, qx = (2 * x / innerWidth - 1) * b.asp * FOV, qy = (1 - 2 * y / innerHeight) * FOV, d = unit(b.fw.map((f, i) => f + qx * b.rt[i] + qy * b.up[i]));
+  const hz = unit([b.eye[0], 0, b.eye[2]]), t = -(b.eye[0]*hz[0] + b.eye[2]*hz[2]) / (d[0]*hz[0] + d[2]*hz[2]), p = b.eye.map((e, i) => e + d[i] * t), s = p[0]*b.rt[0] + p[2]*b.rt[2], r = p[1] > 9.2 && p[1] < H ? Rin(min(p[1], LEVEL)) : 0;
+  if (abs(s) > r || r === 0) { say('click inside the wine to drop in a fleck of lint'); return; }
+  // the wine magnifies sideways by about its own index, so aim a little inward
+  const u = clamp(s / 1.34, -1.95, 1.95), n = random() * .5; const tr = addTrain(b.rt[0]*u + hz[0]*n, b.rt[2]*u + hz[2]*n, true);
+  say(gas() > tr.th ? 'a fleck settles on the glass and begins, ' + tr.f0.toFixed(0) + ' bubbles a second when the wine is fresh' : 'a fleck settles, but there is not enough gas left to start it');
+}
+addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key;
+  if (k >= '1' && k <= '4') look(+k - 1);
+  else if (k === 'ArrowLeft') rate = max(1, rate - 1); else if (k === 'ArrowRight') rate = min(RATES.length - 1, rate + 1);
+  else if (k === 'ArrowUp' || k === 'ArrowDown') { minutes = clamp(minutes + (k === 'ArrowUp' ? 10 : -10), 2, 240); noteT = 0; }
+  else if (k === 'm' || k === 'M') strike();
+  else if (k === 's' || k === 'S') { if (!ac) { ac = new (window.AudioContext || window.webkitAudioContext)(); noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const q = noise.getChannelData(0); for (let i = 0; i < q.length; i++) q[i] = 2 * random() - 1; } sound = !sound; if (sound) ac.resume(); else ac.suspend(); say(sound ? 'sound on' : 'sound off'); }
+  else if (k === 'e' || k === 'E') expo = expo > 1.6 ? .6 : expo * 1.3;
+  else if (k === 'h' || k === 'H') { text = !text; $('hud').style.display = $('hint').style.display = text ? '' : 'none'; }
+  else if (k === ' ') held = !held; else return; e.preventDefault(); });
+
+// ---------------- running ----------------
+// let the surface fill before anyone looks
+for (let i = 0; i < 900; i++) { wineT += 1/240; stepWine(1/240, wineT); } burstN = 0;
+let last = 0, hudT = 0, clock = 0;
+function draw(now) {
+  const raw = (now - last) / 1000 || 0, dt = min(raw, .1); last = now; clock += dt; frameMs = mix(frameMs, min(raw * 1000, 200), .06); sinceAdj += dt;
+  if (!fixedQ && sinceAdj > 1.5) { if (frameMs > 30 && (spp > 1 || scale > .45)) { strained = true; if (spp > 1) spp >>= 1; else scale = max(.45, scale * .84); sinceAdj = 0; } else if (frameMs < 18 && spp < 4 && sinceAdj > 3) { if (scale < 1) scale = min(1, scale * 1.1); else if (!strained) spp *= 2; sinceAdj = 0; } }
+  resize();
+  if (new Date() >= due) { due = nextMidnight(); strike(); }
+  const e = 1 - exp(-dt * 3.2); if (!drag && !held) want.yaw += dt * .012; for (const k in cam) cam[k] += (want[k] - cam[k]) * e;
+  if (!held) { const d = dt * RATES[rate], n = Math.ceil(d / .006); for (let i = 0; i < n; i++) { wineT += d / n; stepWine(d / n, wineT); } minutes = min(240, minutes + d / 60); }
+  const ex = fire(held ? 0 : dt); if (ex.length || wasLit) drawNight(ex); wasLit = ex.length > 0;
+  caustic();
+  let n = 0; for (const t of trains) if (t.on) { data.set([t.x, t.z, t.y0, t.f], n * 4); data.set([t.ph - floor(t.ph), min(floor(t.ph), 1e5), 0, t.s], (DW + n) * 4); n++; }
+  floats.forEach((b, i) => data.set([b.x, 0, b.z, b.r], (DW * 2 + i) * 4)); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, dataT); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, DW, 3, gl.RGBA, gl.FLOAT, data);
+  const b = frame3(), U = pMain; into(hdr); gl.useProgram(U.p); shapeU(U); gl.uniform3fv(U.uEye, b.eye); gl.uniform3fv(U.uFw, b.fw); gl.uniform3fv(U.uRt, b.rt); gl.uniform3fv(U.uUp, b.up); gl.uniform2f(U.uRes, W, HH); gl.uniform1f(U.uTan, FOV); gl.uniform1f(U.uT, wineT); gl.uniform1f(U.uCS, CPASS / cp); gl.uniform1f(U.uK, kNow); gl.uniform1f(U.uPx, 2 * FOV * b.k / HH);
+  gl.uniform1i(U.uNT, n); gl.uniform1i(U.uNF, floats.length); gl.uniform1i(U.uSpp, spp); bindT(U.uSharp, 0, sharp.t); bindT(U.uSoft, 1, soft.t); bindT(U.uData, 2, dataT); bindT(U.uCau, 3, cau.t); bindT(U.uShd, 4, shd.t); full();
+  if (drops.length) { gl.bindBuffer(gl.ARRAY_BUFFER, dropBuf); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(drops.flatMap(p => [p.x, p.y, p.z, p.r])), gl.DYNAMIC_DRAW); gl.useProgram(pDrop.p); gl.uniformMatrix4fv(pDrop.uVP, false, vp(b)); gl.uniform1f(pDrop.uPix, HH / (2 * FOV)); gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE); gl.bindVertexArray(dropVao); gl.drawArrays(gl.POINTS, 0, drops.length); gl.disable(gl.BLEND); }
+  gl.useProgram(pDown.p); let src = hdr; bl.forEach((r, i) => { into(r); bindT(pDown.uT, 0, src.t); gl.uniform1f(pDown.uL, i === 0 ? 1 : 0); full(); src = r; });
+  into(null); gl.useProgram(pPost.p); bindT(pPost.uT, 0, hdr.t); [1, 2, 4, 5].forEach((k, i) => bindT(pPost['uB' + i], i + 1, bl[k].t)); gl.uniform1f(pPost.uE, expo * 1.15); gl.uniform1f(pPost.uT0, clock); full();
+  if (noteT > 0) noteT -= dt; if ((hudT -= dt) < 0) { hudT = .2; hud(); }
+  requestAnimationFrame(draw);
+}
+if (param.has('spp')) spp = +param.get('spp');
+requestAnimationFrame(t => { last = t; draw(t); });
+})();
+</script>
+</body>
+</html>

@@ -24,6 +24,32 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2026-12-31** — `2026-12-31-toward-midnight.html`: a
+  hundred-and-forty-eighth technique, and the archive's first glass of
+  champagne. A flute on a rooftop table on the last night of the year, with
+  the town out of focus behind it and the time left counted down in the
+  corner. Bubbles do not start in the wine but in flecks of lint on the
+  glass, so they rise in strings, one string to a fleck. A bubble gains
+  radius steadily as it climbs, r = r0 + k t, and climbs as r squared, so its
+  height is a cube that can be turned round and asked which bubble is here;
+  no list of rising bubbles is kept, each ray of light asks the strings it
+  passes. That is why they start crowded and end far apart. Every ray is bent
+  at every surface (air 1, glass 1.52, wine 1.342), so the skyline hangs
+  upside down in the wine, and the bubbles glitter because gas met at a slant
+  from the wet side is a mirror. At the top they drift to the wall and to one
+  another, go, and throw up a few drops. The lantern's light is sent ray by
+  ray through the glass too, and what the shadow loses turns up elsewhere on
+  the table. The sizes and speeds are near published ones; how fast the gas
+  leaves, how the floating bubbles pull together and how long they last are
+  set by eye, the bubbles do not stir the wine or cast shadows, and the blur
+  of the town is painted, not focused. At midnight by your clock there are
+  fireworks, in the sky and in the glass. Click the wine to drop in a fleck
+  and start a new string, drag to turn, wheel closer, 1-4 where to look
+  (whole, bowl, where they start, surface), left and right slower and faster
+  (it opens four times slowed), up and down minutes since it was poured,
+  until it is flat, M midnight now, S sound, E exposure, H hides text, space
+  holds. Open the file directly in a browser (WebGL2).
+
 - **2026-12-30** — `2026-12-30-caught-and-let-go.html`: a
   hundred-and-forty-seventh technique, and the archive's first watch. The
   back of a hand-wound movement in a rose gold case, running, with the beats
