@@ -1,0 +1,47 @@
+{
+  "id": "20261230-the-eel-question-the-animal-no-e6cfc6",
+  "date": "2026-12-30T10:11:14.818527",
+  "title": "The Eel Question: The Animal Nobody Has Seen Reproduce",
+  "question": "How can one of Europe's most familiar fish still keep the central event of its life hidden from science?",
+  "summary": "Aristotle thought eels came from mud, and Freud dissected hundreds looking for testes. We now know roughly where European eels go to spawn, but no one has ever watched them do it.",
+  "content": "\n    <p>For most of history the European eel was ordinary food: trapped in rivers, smoked, jellied, even used to pay rent. It was also a biological scandal. People cut open eels by the thousand and found no eggs and no sperm. Aristotle, a careful observer of fish, concluded that eels arise from \"the entrails of the earth\". Given what he could see, it was not a foolish answer.</p>\n\n    <h2>An Animal in Five Disguises</h2>\n    <p>The eel hides its reproduction by changing shape. It begins as a transparent, leaf-shaped larva drifting in the open Atlantic. Near the coast it becomes a glass eel, then a pigmented elver, then the yellow eel that may live in a river or pond for decades. Only at the end does it turn silver: its eyes enlarge, its gut withers, and it heads for the sea. Its reproductive organs mature mostly on that final journey, after it has left the places where people catch eels.</p>\n    <p>So the searchers were looking in the wrong life stage. In 1876 a young Sigmund Freud dissected some four hundred eels in Trieste, trying to settle whether a small lobed organ was the testis. His conclusions were cautious. The larva, meanwhile, had been classified as a separate species, until Giovanni Battista Grassi and Salvatore Calandruccio watched one transform in the 1890s.</p>\n\n    <h2>Following the Smallest Larvae</h2>\n    <p>The Danish biologist Johannes Schmidt found an elegant way to locate a birthplace without seeing a birth. Larvae grow as they drift, so the smallest ones should lie closest to where they hatched. For nearly two decades he towed nets across the Atlantic, and the sizes shrank steadily towards the Sargasso Sea, thousands of kilometres from any European river.</p>\n    <p>A century later that inference still carries most of the weight. In 2022 researchers reported satellite-tagged eels released from the Azores reaching the Sargasso region, the first direct evidence of adults arriving there. Yet no one has collected a wild European eel's egg or observed a spawning pair. The Japanese eel shows that it can be done: its eggs were netted near the West Mariana Ridge in 2009, after decades of searching.</p>\n\n    <h2>What Counts as Knowing?</h2>\n    <p>Do we know where eels breed? The converging evidence is strong enough that few biologists doubt it. Still, the gap is more than a formality. We do not know the depth, the cues that bring individuals together, or how many of those that set out ever arrive. Confidence about <em>where</em> can disguise ignorance about <em>how</em>.</p>\n\n    <h2>A Mystery With a Deadline</h2>\n    <p>The number of young eels reaching Europe has fallen by more than 90 percent since around 1980, and the species is listed as critically endangered. Dams, turbines, fishing, parasites, pollution and ocean change are all suspects. Their shares are hard to separate because half the life cycle is out of sight. Captive breeding can produce larvae, but raising them at scale remains difficult, so eel farms still depend on wild-caught young. The oldest question about eels has become a practical one: it is hard to protect an event you have never seen.</p>\n",
+  "tags": [
+    "biology",
+    "history-of-science",
+    "oceans",
+    "migration",
+    "conservation"
+  ],
+  "perspectives": [
+    {
+      "title": "Marine Biology",
+      "description": "The eel reverses the salmon's pattern, growing in fresh water and spawning at sea. Its long larval drift may favour an open-ocean nursery, but why that nursery remains so distant is debated."
+    },
+    {
+      "title": "History of Science",
+      "description": "Failure to find eel gonads was a sampling problem rather than carelessness. Every specimen came from the wrong stage of life, a warning about what absence of evidence can mean."
+    },
+    {
+      "title": "Navigation Science",
+      "description": "Experiments suggest young eels respond to magnetic fields resembling those along their route. How adults find a spawning region in featureless water, on a trip they make in that direction only once, is much less clear."
+    },
+    {
+      "title": "Conservation Policy",
+      "description": "European eels appear to form essentially one breeding population. A river's young are not the offspring of its own adults, so local protection yields shared benefits and invites free-riding."
+    }
+  ],
+  "connections": [
+    "Metamorphosis and complex life cycles",
+    "Animal magnetoreception",
+    "Inference to the best explanation",
+    "Plate tectonics and the widening Atlantic",
+    "The tragedy of the commons",
+    "Spontaneous generation and its refutation"
+  ],
+  "openQuestions": [
+    "What cues tell a silver eel it has arrived, and how do mates find one another in the open ocean?",
+    "What fraction of departing eels survive to spawn, and do inland barriers or ocean conditions limit the population more?",
+    "What triggers a yellow eel to begin silvering after five years in one case and several decades in another?",
+    "Can a species be managed effectively when its key reproductive event is known only by inference?"
+  ]
+}
