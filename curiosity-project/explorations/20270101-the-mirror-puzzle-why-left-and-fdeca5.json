@@ -1,0 +1,47 @@
+{
+  "id": "20270101-the-mirror-puzzle-why-left-and-fdeca5",
+  "date": "2027-01-01T10:10:36.810852",
+  "title": "The Mirror Puzzle: Why Left and Right but Not Up and Down?",
+  "question": "If a mirror is perfectly symmetric, why does it seem to swap left and right while leaving up and down alone?",
+  "summary": "A mirror has no idea which way is up, yet it appears to reverse only one axis. Untangling why takes you from optics to psychology to the question of whether left and right can be defined at all.",
+  "content": "<p>Stand before a mirror and raise your right hand. The figure facing you raises what looks like its left. Yet its head is still at the top and its feet are still on the floor. The glass is flat and featureless, and rotating it by ninety degrees changes nothing. So how does it single out the horizontal?</p>\n\n<h2>What the Mirror Actually Does</h2>\n<p>It doesn't. Point east along the surface of the glass and your reflection points east. Point up and it points up. Now point straight at the mirror: your reflection points straight back at you. The only direction that flips is the one perpendicular to the glass. A mirror reverses front and back, and nothing else.</p>\n<p>Picture a rubber glove pushed through itself until it is inside out along one axis. Every fingertip stays level with where it was, but a right-hand glove has become a left-hand one. Reversing any single axis of a three-dimensional object is enough to change its handedness.</p>\n\n<h2>Where Left and Right Sneak In</h2>\n<p>If the physics is that simple, why is the illusion so stubborn? Because we don't compare ourselves with a front-back inverted body. We have never met one. We see something shaped like a person facing us, and we mentally work out how a person could have got there: by walking around behind the glass and turning to face us.</p>\n<p>That imagined turn is about a vertical axis, and it swaps front with back and left with right. Compared with this imagined person, the reflection has the wrong hands. But we could have imagined getting there differently, by tipping forward over the top of the mirror into a headstand. Compared with that upside-down person, left and right agree perfectly, and it is top and bottom that are reversed. We choose the first comparison because people turn around constantly and rarely somersault, and because our bodies are nearly symmetric left to right but not at all head to foot.</p>\n\n<h2>The Case of Writing</h2>\n<p>Text seems like a counterexample, since words in mirrors plainly run backwards. But consider how the page came to face the glass: you turned it around, usually about a vertical axis. Flip it over the top edge instead and the reflected writing is upside down, with its left and right intact. Write on a transparent sheet, hold it up so that you can read it, and the mirror shows it perfectly readable. The reversal was in your wrist.</p>\n\n<h2>A Deeper Asymmetry</h2>\n<p>There is something left over once the puzzle dissolves. Up is fixed by gravity, and front by the way we look and move. Left is defined only after the other two are settled, and even then only by pointing to an example. Kant was struck by this: a left and a right hand can match in every internal measurement and still not fit the same glove.</p>\n<p>Could you explain \"left\" by radio to a distant alien, with no shared object to point at? Until the 1950s, physics seemed to say no, because its known laws looked the same in a mirror. Then in 1956 and 1957 Chien-Shiung Wu and her collaborators found that cobalt-60 nuclei emit electrons preferentially in one direction relative to their spin. The weak force can tell the world from its reflection. Your bathroom mirror, in a small but exact sense, shows a universe that doesn't exist.</p>",
+  "tags": [
+    "physics",
+    "perception",
+    "philosophy",
+    "symmetry",
+    "psychology"
+  ],
+  "perspectives": [
+    {
+      "title": "Optics Perspective",
+      "description": "Reflection reverses only the component of direction perpendicular to the surface. There is no left-right swap to explain, only a front-back inversion that changes handedness."
+    },
+    {
+      "title": "Psychology Perspective",
+      "description": "The apparent swap comes from the comparison we make, typically with a person who has turned to face us. Researchers still disagree about whether one mechanism covers bodies, objects and text alike."
+    },
+    {
+      "title": "Mathematics Perspective",
+      "description": "A reflection has determinant minus one and can never be achieved by rotation in three dimensions. Any reflection equals any other followed by a rotation, which is why the choice of 'swapped' axis is up to us."
+    },
+    {
+      "title": "Philosophy Perspective",
+      "description": "Kant's incongruent counterparts suggest that handedness is not captured by an object's internal relations alone, raising the question of whether space is a thing in itself or a web of relations."
+    }
+  ],
+  "connections": [
+    "Parity violation in the weak interaction",
+    "Chirality in molecules and drugs",
+    "Mental rotation experiments",
+    "Kant and the absolute-relational debate about space",
+    "Orientable and non-orientable surfaces such as the Mobius strip",
+    "Mirror self-recognition in animals"
+  ],
+  "openQuestions": [
+    "Would a creature with no left-right body symmetry find mirrors puzzling at all?",
+    "Do the illusions for faces, objects and writing share one cause or several?",
+    "Is handedness a property of an object, or of the space it sits in?",
+    "Why does nature distinguish left from right only through the weak force?"
+  ]
+}
