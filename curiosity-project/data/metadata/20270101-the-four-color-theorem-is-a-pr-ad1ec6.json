@@ -1,0 +1,14 @@
+{
+  "id": "20270101-the-four-color-theorem-is-a-pr-ad1ec6",
+  "date": "2027-01-01T10:10:37.094685",
+  "title": "The Four Color Theorem: Is a Proof Nobody Can Read Still a Proof?",
+  "question": "If a computer verifies a theorem that no human can check by hand, do we know that it is true?",
+  "summary": "Four colors are enough for any flat map. The claim is simple enough for a child, resisted proof for over a century, and finally fell to a computer, forcing mathematicians to ask what a proof is for.",
+  "tags": [
+    "mathematics",
+    "philosophy",
+    "computer-science",
+    "graph-theory",
+    "epistemology"
+  ]
+}

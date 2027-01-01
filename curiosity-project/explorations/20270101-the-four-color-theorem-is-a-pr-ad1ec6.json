@@ -1,0 +1,48 @@
+{
+  "id": "20270101-the-four-color-theorem-is-a-pr-ad1ec6",
+  "date": "2027-01-01T10:10:37.094685",
+  "title": "The Four Color Theorem: Is a Proof Nobody Can Read Still a Proof?",
+  "question": "If a computer verifies a theorem that no human can check by hand, do we know that it is true?",
+  "summary": "Four colors are enough for any flat map. The claim is simple enough for a child, resisted proof for over a century, and finally fell to a computer, forcing mathematicians to ask what a proof is for.",
+  "content": "<p>In 1852 Francis Guthrie, coloring a map of the counties of England, noticed that four colors were enough to keep neighbors from matching. He wondered whether that was true of every map. His brother passed the question to the mathematician Augustus De Morgan, who could neither prove it nor find an exception. Neither could anyone else for the next 124 years.</p>\n\n<h2>A Proof That Lasted Eleven Years</h2>\n<p>The rules are simple. Each region is a single connected piece, and regions that share a stretch of border must differ, though meeting at a point doesn't count. Three colors fail quickly: surround one country with a ring of three others and you need a fourth. Does some monstrous map need a fifth?</p>\n<p>In 1879 Alfred Kempe published a proof that none does. It was admired and accepted. In 1890 Percy Heawood found a hole in it. Kempe's method of swapping colors along chains of regions could go wrong when two swaps interfered with each other. Heawood salvaged enough to show that five colors always suffice, but the gap between five and four stayed open.</p>\n\n<h2>Cornering the Counterexample</h2>\n<p>Kempe's strategy survived his error. Suppose that five-color maps exist, and take the smallest. Now find a list of local patterns such that every candidate map must contain at least one of them: an unavoidable set. Then show that each pattern is reducible, meaning that a map containing it could be shrunk to a smaller one that still needs five colors. But we had already picked the smallest. Contradiction, and no such map exists.</p>\n<p>The logic fits in a paragraph. The list doesn't. When Kenneth Appel and Wolfgang Haken completed the argument in 1976, with John Koch's help on the programming, it involved well over a thousand configurations and more than a thousand hours of computer time. No person could check those cases by hand.</p>\n\n<h2>The Discomfort</h2>\n<p>Reactions were mixed. Some colleagues worried about bugs. Others had a subtler complaint: even if the result was right, it didn't tell them why. A good proof usually leaves you feeling that the theorem could not have been otherwise. This one left you with a report that every case had been checked. The philosopher Thomas Tymoczko argued in 1979 that it brought something like experiment into mathematics, since our confidence now rested partly on the reliability of a machine.</p>\n<p>Yet human proofs are hardly immune to error. Kempe's stood for eleven years with experts looking at it. And long proofs by people are also taken on trust by nearly everyone who cites them.</p>\n\n<h2>Checking the Checker</h2>\n<p>A team led by Neil Robertson published a simpler version in the 1990s, with 633 configurations, though it still needed a computer. In 2005 Georges Gonthier completed a version in the proof assistant Coq, in which every logical step is verified by a small, general-purpose kernel. You no longer have to trust a special program written for this problem, only a compact core that is tested by everything else built on it.</p>\n<p>So the doubt about correctness has shrunk almost to nothing, while the other complaint stands untouched. We are as sure as we have ever been that four colors suffice. We still have no short answer to the question of why. Certainty and understanding, which mathematics had long delivered together, turn out to be separable goods.</p>",
+  "tags": [
+    "mathematics",
+    "philosophy",
+    "computer-science",
+    "graph-theory",
+    "epistemology"
+  ],
+  "perspectives": [
+    {
+      "title": "Mathematics Perspective",
+      "description": "The map is really a planar graph, and the theorem is a statement about what flatness forbids. On a torus the answer is seven, and that case was settled by ordinary human proof."
+    },
+    {
+      "title": "Computer Science Perspective",
+      "description": "Formal verification moves trust from a large custom program to a small, reusable kernel. Correctness becomes an engineering property that can be steadily improved."
+    },
+    {
+      "title": "Epistemology Perspective",
+      "description": "If knowing a theorem requires surveying its proof, nobody knows this one. If reliable testimony is enough, mathematical knowledge looks more like the rest of science than we assumed."
+    },
+    {
+      "title": "Sociology of Mathematics Perspective",
+      "description": "Proofs are also social objects that persuade a community. Kempe's accepted error shows that peer agreement was never the same thing as certainty."
+    }
+  ],
+  "connections": [
+    "Graph coloring and scheduling problems",
+    "Proof assistants such as Coq and Lean",
+    "The Kepler conjecture and its formal verification",
+    "Euler's formula for planar graphs",
+    "Kempe chains",
+    "The classification of finite simple groups",
+    "Testimony and trust in knowledge"
+  ],
+  "openQuestions": [
+    "Is there a short, illuminating proof waiting to be found, or is the case analysis unavoidable?",
+    "Can a true theorem simply have no good reason behind it?",
+    "As machines produce more proofs, what will mathematicians be for?",
+    "Does explanation in mathematics belong to the proof, or to the reader?"
+  ]
+}
