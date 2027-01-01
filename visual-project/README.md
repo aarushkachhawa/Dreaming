@@ -24,6 +24,35 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2027-01-01** — `2027-01-01-old-long-since.html`: a
+  hundred-and-forty-ninth technique, and the archive's first music box. A
+  walnut box open on a dark table in the first sun of the year, playing Auld
+  Lang Syne. The tune is in the pins: 697 steel pegs on a brass cylinder,
+  each of which comes up under the tip of a steel tooth, lifts it six tenths
+  of a millimetre and runs out of reach, and the tooth falls back and rings.
+  Three tunes share the brass. The pegs of two pass through the gaps between
+  the tips, and in the blank strip at the end of each turn the cylinder
+  slides sideways by another six tenths and brings the next set under the
+  teeth: Nos Galan, the Welsh New Year's Eve tune, then An die Freude. A
+  ringing tooth is silenced when it is touched again, so a note that comes
+  back soon needs more than one tooth; the comb is cut from the tunes, each
+  pitch copied as often as it is wanted, fifty-nine in all. The turning is
+  steady, so the tunes can slow at the close only because the last pegs are
+  set further apart. The way to the nearest peg is kept on a map of the
+  brass unrolled, and light is followed from metal to metal, which is how
+  the card in the lid comes to be readable, backwards, in the comb. The
+  sound is that of a bar clamped at one end (its second and third tones at
+  6.27 and 17.55 times the first), made by rule. The accompaniments are
+  worked out from chords by a few rules, the swinging of the teeth is drawn
+  sixty times too slow, and the spring, the governor and the dampers are
+  left out. Click anywhere to hear it; click the cylinder to set a pin or
+  pull one out, a tooth to pluck it, a line of the card to choose it. Drag to
+  turn, wheel closer, 1-3 tune, V where to look (box, teeth, along the
+  cylinder, card), left and right slower and faster, N pulls every pin of
+  the tune so you can set your own, R puts them back, L light (first sun,
+  snow, one lamp), S sound, E exposure, H hides text, space holds. Open the
+  file directly in a browser (WebGL2).
+
 - **2026-12-31** — `2026-12-31-toward-midnight.html`: a
   hundred-and-forty-eighth technique, and the archive's first glass of
   champagne. A flute on a rooftop table on the last night of the year, with

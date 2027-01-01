@@ -1,0 +1,458 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Old Long Since</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#0b0908; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
+  #hud, #hint { position:fixed; left:16px; color:#ece8e0; font-family:'Courier New', monospace; pointer-events:none; user-select:none;
+    background:rgba(12,10,9,.62); border-radius:4px; width:fit-content; }
+  #hud { top:14px; padding:6px 10px; font-size:12.5px; line-height:1.55; max-width:min(560px, calc(100% - 52px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #hud span { display:block; opacity:.88; }
+  #hud #l3 { color:#f3cd8e; opacity:1; }
+  #hint { bottom:14px; padding:4px 9px; font-size:11.5px; opacity:.85; max-width:calc(100% - 50px); }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#ece8e0;
+    font-family:'Courier New', monospace; font-size:13px; padding:24px; text-align:center; }
+  @media (max-width:640px){ #hud{ font-size:10px; line-height:1.4; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>Old Long Since</b><span id="l1"></span><span id="l2"></span><span id="l3"></span></div>
+<div id="hint">click anywhere to hear it &middot; click the cylinder to set a pin or pull one out &middot; click a tooth to pluck it &middot; drag to turn &middot; wheel closer &middot; 1-3 tune &middot; V where to look &middot; left, right slower, faster &middot; N pull every pin &middot; R put them back &middot; L light &middot; S sound &middot; E exposure &middot; H text &middot; space holds</div>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+// Old long since. A cylinder music box on the first morning of the year.
+//
+// The tune is not in the sound code. It is in the pins. Each is a steel peg standing on a brass cylinder; as the
+// cylinder turns, a peg comes up under the tip of a steel tooth, lifts it, and runs out of reach, and the tooth
+// falls back and rings. Which tooth is which note; where round the cylinder is when. Pull a pin and the note is gone.
+//
+// Three tunes share the cylinder. The pegs of two of them pass through the gaps between the tips, and between tunes
+// the whole cylinder slides sideways by six tenths of a millimetre, which brings another set under the teeth.
+//
+// A tooth that is touched again while it rings is silenced first, so a note that repeats quickly needs several teeth
+// cut to the same pitch. The comb below is made from the tunes: pitches first, then as many copies as each one needs.
+// Millimetres and seconds. x runs along the cylinder, y up, z toward you.
+
+const $ = id => document.getElementById(id), cv = $('c'), param = new URLSearchParams(location.search);
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false, depth:false, powerPreference:'high-performance' });
+const fail = m => { $('err').style.display = 'flex'; $('err').textContent = m; };
+if (!gl) { fail('This piece needs WebGL2.'); return; }
+if (!gl.getExtension('EXT_color_buffer_float')) { fail('This piece needs floating-point render targets (EXT_color_buffer_float).'); return; }
+const { sin, cos, tan, sqrt, abs, hypot, floor, round, min, max, PI, exp, asin, atan2 } = Math, TAU = PI * 2, D = PI / 180;
+const clamp = (x, a, b) => min(b, max(a, x)), mix = (a, b, t) => a + (b - a) * t, mod = (a, b) => ((a % b) + b) % b;
+
+// ---------------- the machine ----------------
+const R = 16, PINH = .9, PINR = .15, RP = R + PINH, PITCH = 1.8, SLIDE = .6;
+// The teeth meet the cylinder above its middle, where the pegs are already leaning away. That is what ends the lift:
+// a peg rises .6 mm under the tooth, and by then its end has drawn back just past the tip.
+const YT = 7.14, LIFT = .6, PHI0 = asin(YT / RP), PHI1 = asin((YT + LIFT) / RP), ZTIP = RP * cos(PHI1);
+
+// ---------------- the tunes, all in F, 64 beats each ----------------
+// melody: note, then beats. chords: one per beat.
+const SEMI = { C:0, D:2, E:4, F:5, G:7, A:9, B:11 };
+const midi = s => { const m = /^([A-G])(b?)(\d)$/.exec(s); return SEMI[m[1]] - (m[2] ? 1 : 0) + 12 * (+m[3] + 1); };
+const NAMES = ['C','C#','D','Eb','E','F','F#','G','Ab','A','Bb','B'], nameOf = m => NAMES[m % 12] + (floor(m / 12) - 1);
+const CH = { F:[5,9,12], C:[0,4,7], C7:[0,4,10], Bb:[10,14,17], Dm:[2,5,9], G7:[7,11,17], F7:[5,9,15], A7:[9,13,16] };
+const rep = s => s.trim().split(/\s+/).flatMap(c => { const [n, k] = c.split('*'); return new Array(+(k || 1)).fill(n); });
+const ALS_END = 'C5 1.5 A4 .5 A4 1 F4 1  G4 1.5 F4 .5 G4 1 A4 1  F4 1.5 D4 .5 D4 1 C4 1  F4 3';
+const NG_A = 'C5 1.5 Bb4 .5 A4 1 G4 1  F4 1 G4 1 A4 1 F4 1 ', NG_1 = NG_A + 'G4 .5 A4 .5 Bb4 .5 G4 .5 A4 1.5 G4 .5  F4 1 E4 1 F4 2 ';
+const ODE = 'A4 1 A4 1 Bb4 1 C5 1  C5 1 Bb4 1 A4 1 G4 1  F4 1 F4 1 G4 1 A4 1 ', ODE2 = ODE + 'G4 1.5 F4 .5 F4 2 ';
+const ODEC = 'F*4 F*2 C7*2 F*4 ';
+const TUNES = [
+  { name:'Auld Lang Syne', sub:'Scotland', pick:1,
+    mel:'C4 1  F4 1.5 F4 .5 F4 1 A4 1  G4 1.5 F4 .5 G4 1 A4 1  F4 1.5 F4 .5 A4 1 C5 1  D5 3 D5 1 ' + ALS_END + ' D5 1  C5 1.5 A4 .5 A4 1 F4 1  G4 1.5 F4 .5 G4 1 D5 1  C5 1.5 A4 .5 A4 1 C5 1  D5 3 D5 1 ' + ALS_END,
+    ch:'C7  F*4 C7*4 F*2 F7*2 Bb*4  F*4 C7*4 Bb*2 C7*2 F*4  F*4 C7*4 F*2 F7*2 Bb*4  F*4 C7*4 Bb*2 C7*2 F*3' },
+  { name:'Nos Galan', sub:'Wales', pick:0,
+    mel:NG_1 + NG_1 + 'G4 1.5 A4 .5 Bb4 1 G4 1  A4 1.5 Bb4 .5 C5 1 G4 1  A4 .5 B4 .5 C5 1 D5 .5 E5 .5 F5 1  E5 1 D5 1 C5 2 ' + NG_A + 'D5 .5 D5 .5 D5 .5 D5 .5 C5 1.5 Bb4 .5  A4 1 G4 1 F4 2',
+    ch:'F*8 C7*2 F*2 C C7 F*2  F*8 C7*2 F*2 C C7 F*2  C7*4 F*2 C*2 Dm C G7 Dm C G7 C*2  F*8 Bb*2 F*2 F C7 F*2' },
+  { name:'An die Freude', sub:'Beethoven', pick:0,
+    mel:ODE + 'A4 1.5 G4 .5 G4 2 ' + ODE2 + 'G4 1 G4 1 A4 1 F4 1  G4 1 A4 .5 Bb4 .5 A4 1 F4 1  G4 1 A4 .5 Bb4 .5 A4 1 G4 1  F4 1 G4 1 C4 2 ' + ODE2,
+    ch:ODEC + 'F C7*3 ' + ODEC + 'C7*2 F*2  C7*2 F*2 C7*2 F*2 C7*2 A7*2 Dm G7 C*2 ' + ODEC + 'C7*2 F*2' } ];
+
+// The cylinder turns steadily, so a tune can only slow down if its pegs are set further apart. The last five beats are.
+const GAP = 4.5, slow = b => b + .055 * max(0, b - 59) ** 2, TURN = slow(64) + GAP, BEAT = .72, PERIOD = TURN * BEAT;
+function arrange(T) {
+  const n = [], put = (b, m, v) => { if (b < 64 && !n.some(q => q.b === b && q.m === m)) n.push({ b, m, v }); };
+  const tk = T.mel.trim().split(/\s+/), ch = rep(T.ch); let b = 0;
+  for (let i = 0; i < tk.length; i += 2) { const m = midi(tk[i]) + 12, len = +tk[i+1]; put(b, m, 0);
+    const c = CH[ch[floor(b)]], bar = mod(b - T.pick, 4);
+    // a chord note a third or a sixth under the tune on the strong beats
+    if (bar % 2 === 0) { let u = m - 3; while (!c.some(k => mod(k - u, 12) === 0)) u--; put(b, u, 1); }
+    // long notes are answered from above, since a tooth cannot be made to hold
+    if (len >= 2) { const up = []; for (let u = m - 5; up.length < 4; u++) if (c.some(k => mod(k - u, 12) === 0) && u !== m) up.push(u); up.forEach((u, j) => { if (b + 1 + j * .5 < b + len) put(b + 1 + j * .5, u, 1); }); }
+    b += len; }
+  T.beats = b; T.chords = ch.length;
+  for (let q = 0; q < 64; q++) { const c = CH[ch[q]], bar = mod(q - T.pick, 4), root = 48 + mod(c[0], 12) + (mod(c[0], 12) < 5 ? 0 : -12) + 0;
+    if (q > 62) continue;
+    if (bar === 0 || ch[q] !== ch[q-1]) put(q, root, 2); else if (bar === 2) put(q, root + 12 > 59 ? root + 7 : root + 12, 2);
+    const mid = c.map(k => 53 + mod(k - 53, 12)).sort((a, b) => a - b); put(q + .5, mid[[1, 2, 0, 2][bar]], 2); if (bar % 2) put(q, mid[bar === 1 ? 0 : 1], 2); }
+  return n.sort((a, b) => a.b - b.b || a.m - b.m);
+}
+const scores = TUNES.map(arrange);
+
+// ---------------- cutting the comb ----------------
+// For each pitch, the most times it is wanted inside any two and a quarter beats of one tune; no more than four copies.
+const teeth = [];
+{ const need = new Map();
+  for (const s of scores) for (const a of s) { const k = s.filter(b => b.m === a.m && b.b >= a.b && b.b < a.b + 2.25).length; need.set(a.m, max(need.get(a.m) || 1, min(4, k))); }
+  [...need.keys()].sort((a, b) => a - b).forEach(m => { for (let i = 0; i < need.get(m); i++) teeth.push({ m, f:440 * 2 ** ((m - 69) / 12), lift:0, amp:0, age:9, touch:false, voice:null, ph:0 }); }); }
+const NT = teeth.length, XL = NT * PITCH / 2, xOf = i => (i + .5) * PITCH - XL;
+teeth.forEach((t, i) => { t.x = xOf(i); t.root = ZTIP + mix(25, 11.5, (i + .5) / NT); });
+let pins = [];
+function setPins() {
+  pins = [];
+  scores.forEach((s, k) => { const used = new Array(NT).fill(-99);
+    for (const n of s) { let best = -1; teeth.forEach((t, i) => { if (t.m === n.m && (best < 0 || used[i] < used[best])) best = i; }); used[best] = n.b; pins.push({ i:best, k, u:(slow(n.b) + 1) / TURN }); } });
+}
+setPins();
+// a peg set for moment u of the turn stands at this angle when the cylinder is at rest
+const angOf = p => PHI1 - p.u * TAU, xPin = p => xOf(p.i) + (1 - p.k) * SLIDE;
+
+// ---------------- shaders ----------------
+const HEAD = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D;
+const float PI = 3.14159265, R = 16.0, RP = ${RP.toFixed(3)}, PR = ${PINR}, XL = ${XL.toFixed(3)}, PITCH = ${PITCH}, YT = ${YT}, ZTIP = ${ZTIP.toFixed(4)}; const int NT = ${NT};
+float h21(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float vn(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0 - 2.0*f); return mix(mix(h21(i), h21(i + vec2(1,0)), f.x), mix(h21(i + vec2(0,1)), h21(i + 1.0), f.x), f.y); }
+float fbm(vec2 p){ return .5*vn(p) + .27*vn(p*2.03 + 7.1) + .15*vn(p*4.1 + 3.7) + .08*vn(p*8.3); }
+`;
+const VS = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2.0 - 1.0, 0, 1); }`;
+const MAIN = HEAD + `
+uniform vec2 uRes; uniform vec3 uEye, uFw, uRt, uUp; uniform float uTan, uRot, uShift, uPx; uniform int uSpp;
+uniform vec3 uSunD, uSunC, uWin, uRoom; uniform float uPane;
+uniform sampler2D uPins, uTeeth, uCard; uniform vec2 uPinSize;
+out vec4 o;
+struct Hit { float t; vec3 n; int m; vec3 a; };   // 1 cylinder, 2 pin, 3 comb, 4 brass fittings, 5 wood, 6 card, 7 iron bed, 8 table
+
+// ---- the room ----
+vec3 env(vec3 d, float r){
+  vec3 c = uRoom * mix(.35, 1.25, smoothstep(-.4, .9, d.y));
+  c *= 1.0 + .5 * smoothstep(.0, 1.0, -d.x);
+  const vec3 W = normalize(vec3(-.52, .66, .54)); vec3 U = normalize(cross(vec3(0,1,0), W)), V = cross(W, U);
+  float w = dot(d, W); if (w > .05) { vec2 q = vec2(dot(d, U), dot(d, V)) / w; float s = .015 + r * .6;
+    float in_ = smoothstep(s, -s, abs(q.x) - .5) * smoothstep(s, -s, abs(q.y) - .62);
+    vec2 g = abs(fract(q * vec2(2.0, 1.6130) + vec2(0.0, .5)) - .5); float bar = smoothstep(.055 + s, .055 - s, min(.5 - g.x, .5 - g.y) + .0) * uPane / (1.0 + r * 12.0);
+    c += uWin * in_ * (1.0 - .8 * bar) * mix(vec3(1.12, .93, .78), vec3(.86, .98, 1.16), smoothstep(-.6, .6, q.y)); }
+  const vec3 W2 = normalize(vec3(.86, .34, .30)); c += uWin * .16 * smoothstep(.86 - r * .3, .97, dot(d, W2));
+  return c;
+}
+// ---- boxes, with a small bevel ----
+bool box(vec3 ro, vec3 rd, vec3 c, vec3 h, float bev, int m, inout Hit H){
+  vec3 k = 1.0 / rd, n = k * (ro - c), e = abs(k) * h, a = -n - e, b = -n + e; float tn = max(max(a.x, a.y), a.z), tf = min(min(b.x, b.y), b.z);
+  if (tn > tf || tn < 1e-3 || tn > H.t) return false;
+  vec3 N = -sign(rd) * step(a.yzx, a.xyz) * step(a.zxy, a.xyz), p = ro + rd * tn - c, q = smoothstep(vec3(bev), vec3(0), h - abs(p)) * sign(p);
+  H.t = tn; H.n = normalize(N + .9 * q * (1.0 - abs(N))); H.m = m; H.a = p + c; return true;
+}
+bool span(vec3 ro, vec3 rd, vec3 lo, vec3 hi, out float a, out float b){
+  vec3 k = 1.0 / rd, u = (lo - ro) * k, v = (hi - ro) * k, x = min(u, v), y = max(u, v); a = max(max(max(x.x, x.y), x.z), 0.0); b = min(min(y.x, y.y), y.z); return a < b;
+}
+float bx2(vec2 p, vec2 h){ vec2 d = abs(p) - h; return length(max(d, 0.0)) + min(max(d.x, d.y), 0.0); }
+float ext(float d, float y, float h, float r){ vec2 w = vec2(d, abs(y) - h) + r; return min(max(w.x, w.y), 0.0) + length(max(w, 0.0)) - r; }
+// ---- the comb ----
+float tooth(vec3 p, int i){
+  if (i < 0 || i >= NT) return 9.0; vec4 T = texelFetch(uTeeth, ivec2(i, 0), 0);
+  float s = clamp((T.y - p.z) / (T.y - ZTIP), 0.0, 1.0), y = p.y - T.x * s*s*(3.0 - s)*.5, th = mix(.40, .24, s), from = p.z - ZTIP;
+  float w = mix(.21, .74, smoothstep(.3, 2.6, from));           // narrow at the tip, to pass between the other tunes' pegs
+  return ext(max(abs(p.x - T.z) - w, max(-from, p.z - T.y - 2.0)), y - YT - th, th, .06) * .9;
+}
+float comb(vec3 p){
+  float f = (p.x + XL) / PITCH, fi = floor(f); int i = int(fi);
+  float d = min(tooth(p, i), tooth(p, i + (fract(f) > .5 ? 1 : -1)));
+  float root = ZTIP + mix(25.0, 11.5, clamp(f / float(NT), 0.0, 1.0));
+  float b = ext(max(abs(p.x) - XL - 1.2, max((root - p.z) * .97, p.z - 50.0)), p.y - YT + .5, 1.4, .25);
+  float sp = XL / 3.0, sx = p.x - clamp(round(p.x / sp - .5) + .5, -2.5, 2.5) * sp; vec2 q = vec2(sx, p.z - 45.6);
+  float sc = ext(length(q) - 2.5, p.y - YT - 1.2, .9, .35); vec2 sq = vec2(q.x * .8 + q.y * .6, q.y * .8 - q.x * .6); sc = max(sc, -max(abs(sq.x) - .32, YT + 1.6 - p.y));
+  return min(d, min(b, sc));
+}
+// ---- end wheel, posts and axle ----
+float fit(vec3 p){
+  float r = length(p.yz), d = ext(r - 1.9, p.x, XL + 9.5, .3), ax = abs(p.x);
+  float post = ext(min(bx2(vec2(p.y + 10.0, p.z), vec2(10.0, mix(6.2, 4.6, smoothstep(-19.0, -2.0, p.y)))), r - 6.0), ax - XL - 6.2, 1.5, .3); d = min(d, post);
+  d = min(d, ext(bx2(vec2(ax - XL - 7.6, p.z), vec2(3.4, 8.5)), p.y + 18.6, 1.2, .3));
+  if (p.x < 0.0) { float a = atan(p.y, p.z) + uRot, c = 2.0*PI/72.0, g = abs(mod(a, c) - .5*c) * r, rim = r - 17.1 - .75 * smoothstep(.52, .22, g);
+    float s5 = 2.0*PI/5.0, b = mod(a, s5) - .5*s5; vec2 q = r * vec2(cos(b), sin(b)); float hole = max(max(r - 14.3, 5.2 - r), 1.3 - (cos(.5*s5) * 0.0 + min(r * sin(.5*s5 - abs(b)), 9.0)));
+    d = min(d, ext(max(rim, -hole), p.x + XL + 2.2, .9, .15) * .8); }
+  else d = min(d, ext(r - 8.5, p.x - XL - 1.6, 1.0, .3));
+  return d;
+}
+vec2 pinOff(vec2 u){                          // from here to the nearest peg, on the unrolled brass
+  vec2 g = vec2((u.x + XL) / (2.0*XL), fract(u.y / (2.0*PI))) * uPinSize, c = floor(g); vec2 k = texelFetch(uPins, ivec2(clamp(c, vec2(0), uPinSize - 1.0)), 0).xy;
+  return k + (c + .5 - g) * vec2(2.0*XL, 2.0*PI*R) / uPinSize;
+}
+Hit trace(vec3 ro, vec3 rd, bool shadow){
+  Hit H; H.t = 1e5; H.m = 0; H.n = vec3(0,1,0); H.a = vec3(0);
+  float a, b;
+  // cylinder and pegs
+  float A = dot(rd.yz, rd.yz), B = dot(ro.yz, rd.yz), C = dot(ro.yz, ro.yz), q = B*B - A*(C - RP*RP);
+  if (q > 0.0) { q = sqrt(q); float t0 = max((-B - q)/A, 0.0), t1 = (-B + q)/A, qi = B*B - A*(C - R*R), ti = 1e5; if (qi > 0.0) { ti = (-B - sqrt(qi))/A; if (ti < 1e-3) ti = 1e5; }
+    float xa = (-XL - ro.x)/rd.x, xb = (XL - ro.x)/rd.x; t0 = max(t0, min(xa, xb)); float t2 = min(min(t1, ti), max(xa, xb));
+    if (t1 > 0.0 && t0 < t2) { float t = t0 + 1e-4;
+      for (int i = 0; i < 40; i++) { vec3 p = ro + rd*t; vec2 u = vec2(p.x - uShift, atan(p.y, p.z) - uRot), k = pinOff(u); float d = length(k) - PR;
+        if (d < .006) { H.t = t; H.m = 2; vec3 rad = vec3(0, p.yz / length(p.yz)), tan_ = vec3(0, rad.z, -rad.y); float h = length(p.yz) - R; H.n = (i == 0 && h > .88) ? rad : normalize(-(k.x * vec3(1,0,0) + k.y * tan_) + rad * .12 * smoothstep(.75, .9, h)); H.a = vec3(h, 0, 0); break; }
+        t += max(d * .96, .012); if (t > t2) break; }
+      if (H.m == 0 && ti < 1e5 && ti >= t0 - 1e-3) { vec3 p = ro + rd*ti; if (abs(p.x) < XL) { H.t = ti; H.m = 1; H.n = vec3(0, p.yz / R); H.a = vec3(p.x - uShift, atan(p.y, p.z) - uRot, 0); } } }
+  }
+  for (float s = -1.0; s < 2.0; s += 2.0) { float t = (s*XL - ro.x)/rd.x; vec3 p = ro + rd*t; if (t > 1e-3 && t < H.t && dot(p.yz, p.yz) < R*R) { H.t = t; H.m = 4; H.n = vec3(s, 0, 0); H.a = p; } }
+  if (shadow && H.m > 0) return H;
+  if (span(ro, rd, vec3(-XL - 1.3, YT - 2.0, ZTIP - .1), vec3(XL + 1.3, YT + 2.2, 50.1), a, b) && a < H.t) { float t = a; b = min(b, H.t);
+    for (int i = 0; i < 70; i++) { vec3 p = ro + rd*t; float d = comb(p); if (d < .004 + uPx*t*.15) { const vec2 e = vec2(.012, -.012); H.t = t; H.m = 3; H.a = p; H.n = normalize(e.xyy*comb(p + e.xyy) + e.yyx*comb(p + e.yyx) + e.yxy*comb(p + e.yxy) + e.xxx*comb(p + e.xxx)); break; } t += max(d, .008); if (t > b) break; } }
+  if (shadow && H.m > 0) return H;
+  for (float s = -1.0; s < 2.0; s += 2.0) { float c = s * (XL + 5.6); if (span(ro, rd, vec3(c - 5.5, -19.8, -18.2), vec3(c + 5.5, 18.2, 18.2), a, b) && a < H.t) { float t = a; b = min(b, H.t);
+    for (int i = 0; i < 64; i++) { vec3 p = ro + rd*t; float d = fit(p); if (d < .005 + uPx*t*.2) { const vec2 e = vec2(.02, -.02); H.t = t; H.m = 4; H.a = p; H.n = normalize(e.xyy*fit(p + e.xyy) + e.yyx*fit(p + e.yyx) + e.yxy*fit(p + e.yxy) + e.xxx*fit(p + e.xxx)); break; } t += max(d, .015); if (t > b) break; } } }
+  box(ro, rd, vec3(0, -6.9, 45.6), vec3(XL + 1.0, 12.6, 4.0), .5, 4, H);
+  box(ro, rd, vec3(0, -21.0, 15.0), vec3(XL + 14.0, 1.2, 40.0), .6, 7, H);
+  float X = XL + 21.0;
+  box(ro, rd, vec3(-X, -9.0, 13.0), vec3(3.0, 20.0, 53.0), .8, 5, H); box(ro, rd, vec3(X, -9.0, 13.0), vec3(3.0, 20.0, 53.0), .8, 5, H);
+  box(ro, rd, vec3(0, -9.0, -37.0), vec3(X, 20.0, 3.0), .8, 5, H); box(ro, rd, vec3(0, -16.0, 63.0), vec3(X, 13.0, 3.0), .8, 5, H);
+  box(ro, rd, vec3(0, -27.0, 13.0), vec3(X, 2.0, 50.0), .5, 5, H);
+  // the lid, leaning back, with the card of tunes inside it
+  const vec3 LN = vec3(0, .2079, .9781), LU = vec3(0, .9781, -.2079), L0 = vec3(0, 11.4, -38.0);
+  { vec3 r2 = vec3(rd.x, dot(rd, LU), dot(rd, LN)), o2 = ro - L0; o2 = vec3(o2.x, dot(o2, LU), dot(o2, LN)); Hit K = H;
+    bool on = box(o2, r2, vec3(0, 44.0, -1.5), vec3(X + 3.0, 44.0, 1.5), .8, 5, K); 
+    for (float s = -1.0; s < 2.0; s += 2.0) on = box(o2, r2, vec3(s * X, 44.0, 2.5), vec3(3.0, 44.0, 2.5), .8, 5, K) || on;
+    on = box(o2, r2, vec3(0, 85.0, 2.5), vec3(X + 3.0, 3.0, 2.5), .8, 5, K) || on;
+    if (box(o2, r2, vec3(0, 41.0, .15), vec3(41.0, 25.6, .15), .1, 6, K)) { K.a = vec3(K.a.x / 82.0 + .5, .5 - (K.a.y - 41.0) / 51.2, 0); on = true; }
+    if (on) { if (K.m == 5) K.a = K.a.xyz + vec3(0, 100.0, 0); K.n = vec3(K.n.x, 0, 0) + LU*K.n.y + LN*K.n.z; H = K; } }
+  if (rd.y < 0.0) { float t = (-29.0 - ro.y)/rd.y; if (t < H.t) { H.t = t; H.m = 8; H.n = vec3(0,1,0); H.a = ro + rd*t; } }
+  return H;
+}
+float ggx(vec3 n, vec3 v, vec3 l, float a){ vec3 h = normalize(v + l); float k = max(dot(n, h), 0.0), a2 = a*a, d = k*k*(a2 - 1.0) + 1.0; return a2 / (PI*d*d) * .25 / max(.15, max(dot(n, l), dot(n, v))); }
+vec3 walnut(vec3 p, vec3 n){
+  vec2 q = abs(n.y) > .6 ? p.xz : abs(n.x) > .6 ? p.zy : p.xy; if (abs(n.x) > .6) q += 37.0;
+  float w = fbm(q * vec2(.022, .09)) * 9.0 + q.y * .11, g = .5 + .5*sin(w * 4.2), f = vn(q * vec2(.5, 9.0)), po = smoothstep(.72, .9, vn(q * vec2(.35, 6.0) + 50.0));
+  return mix(vec3(.020, .0075, .0035), vec3(.088, .040, .020), .25 + .5*g*.8 + .22*f) * (1.0 - .45*po);
+}
+vec3 amb(vec3 n, vec3 p){   // light from the window and the room on something dull; deep in the box there is less
+  float deep = mix(.28, 1.0, smoothstep(-24.0, 14.0, p.y)); const vec3 W = normalize(vec3(-.52, .66, .54));
+  return (uWin * .20 * max(.18 + .82*dot(n, W), .05) + uRoom * (1.0 + .5*n.y)) * deep;
+}
+vec3 render(vec3 ro, vec3 rd, out float dep){
+  vec3 col = vec3(0), thr = vec3(1); float rough = 0.0; dep = 400.0;
+  for (int b = 0; b < 4; b++) {
+    Hit H = trace(ro, rd, false); if (b == 0) dep = min(H.t, 900.0);
+    if (H.m == 0) { col += thr * env(rd, rough); break; }
+    vec3 p = ro + rd*H.t, n = H.n, v = -rd; if (dot(n, v) < 0.0) n = normalize(n - 1.02*dot(n, v)*n*1.0 + v*.02);
+    float sun = 0.0; if (b < 2 && dot(n, uSunD) > 0.0 && uSunC.x > 0.0) sun = trace(p + n*.03, uSunD, true).m > 0 ? 0.0 : 1.0;
+    float nv = max(dot(n, v), 0.0), fr = pow(1.0 - nv, 5.0);
+    if (H.m <= 4 || H.m == 7) {
+      vec3 F0; float r, a; 
+      if (H.m == 1) { // turned brass: the scratches run round it, so they only tip the light sideways
+        float x = H.a.x; n = normalize(n + vec3(.014*(vn(vec2(x*21.0, H.a.y*.6)) - .5) + .012*(vn(vec2(x*63.0, H.a.y*1.3)) - .5), 0, 0));
+        float tar = fbm(vec2(x*.13, H.a.y*2.2) + 4.0); vec2 k = pinOff(H.a.xy); float pd = length(k);
+        F0 = mix(vec3(.96, .71, .34), vec3(.74, .46, .20), smoothstep(.42, .72, tar) * .6); F0 *= mix(.42, 1.0, smoothstep(PR, PR + .42, pd)); r = .09 + .12*tar; a = .34; }
+      else if (H.m == 2) { F0 = vec3(.86, .84, .80) * mix(.5, 1.0, H.a.x); r = .12; a = .3; }
+      else if (H.m == 3) { float g = vn(vec2(p.x*14.0, p.z*.5)); n = normalize(n + vec3(.012*(g - .5), 0, 0) * step(.9, n.y)); F0 = mix(vec3(.60, .62, .66), vec3(.48, .51, .57), fbm(p.xz*.2)); r = .10; a = .28; }
+      else if (H.m == 4) { float g = vn(vec2(length(p.yz)*9.0, p.x*3.0)); n = normalize(n + .03*(g - .5)); F0 = vec3(.90, .66, .33); r = .16; a = .36; }
+      else { F0 = vec3(.11, .095, .08); r = .22; a = .42; vec2 e = vec2(XL + 14.0, 40.0) - abs(p.xz - vec2(0, 15.0)); float ed = min(e.x, e.y); float ln = smoothstep(.34, .24, abs(ed - 3.0)); F0 = mix(F0, vec3(.85, .6, .28), ln);
+        col += thr * vec3(.016, .019, .018) * (1.0 - ln) * (amb(n, p) * 3.0 + uSunC * sun * max(dot(n, uSunD), 0.0) * 1.5); }
+      vec3 F = F0 + (1.0 - F0)*fr;
+      col += thr * F * (uSunC * sun * max(dot(n, uSunD), 0.0) * ggx(n, v, uSunD, a) * .9 + amb(n, p) * .16);
+      thr *= F * .92; rough = max(rough, r); ro = p + n*.02; rd = reflect(rd, n); if (rd.y < -.999) break;
+      if (b == 3) col += thr * amb(n, p) * .5;
+      if (max(thr.x, thr.y) < .03) break;
+      continue;
+    }
+    vec3 al; float coat = .04;
+    if (H.m == 5) { al = walnut(H.a, H.n); 
+      float X = XL + 21.0; if (H.a.y > 60.0) { vec2 e = vec2(X - 7.0, 36.5) - abs(vec2(H.a.x, H.a.y - 141.5)); al = mix(al, vec3(.30, .18, .07), smoothstep(.5, .35, abs(min(e.x, e.y)))); } }
+    else if (H.m == 6) { al = texture(uCard, H.a.xy).rgb; al *= al * .52; coat = .01; }
+    else { al = vec3(.016, .022, .030) * (.7 + .6*vn(p.xz*vec2(3.2, .6))*vn(p.xz*vec2(.6, 3.2) + 9.0)); coat = .005; }
+    float h = H.m == 8 ? smoothstep(0.0, 60.0, max(abs(p.x) - XL - 20.0, max(p.z - 66.0, -40.0 - p.z))) * .7 + .3 : 1.0;
+    col += thr * al * (amb(n, p) * 2.2 * h + uSunC * sun * max(dot(n, uSunD), 0.0));
+    if (H.m != 8) col += thr * (coat + .5*fr) * env(reflect(rd, n), .25) * .55;
+    break;
+  }
+  return col;
+}
+void main(){
+  vec3 c = vec3(0); float d = 0.0;
+  for (int i = 0; i < uSpp; i++) { vec2 j = uSpp == 1 ? vec2(.5) : fract(vec2(.5) + float(i) * vec2(.7548777, .5698403)); vec2 q = ((gl_FragCoord.xy + j - .5) * 2.0 - uRes) / uRes.y * uTan; float z; vec3 rd = normalize(uFw + q.x*uRt + q.y*uUp);
+    vec3 k = render(uEye, rd, z); c += min(k, vec3(14)); d += z * dot(rd, uFw); }
+  o = vec4(c, d) / float(uSpp);
+}`;
+const POST = HEAD + `
+uniform sampler2D uT; uniform vec2 uRes, uSrc; uniform float uE, uFocus, uAp, uT0; out vec4 o;
+float coc(float z){ return clamp(uAp * abs(1.0 - uFocus / z), 0.0, .016) * uRes.y; }
+void main(){
+  vec2 uv = gl_FragCoord.xy / uRes; vec4 s = textureLod(uT, uv, 0.0); float cc = coc(s.a); vec3 c = s.rgb; float w = 1.0, an = h21(gl_FragCoord.xy) * 6.283;
+  // a lens: each point is the average of whatever is blurred enough to reach it
+  for (int i = 1; i < 40; i++) { float r = sqrt(float(i) / 40.0) * .016 * uRes.y, a = an + float(i) * 2.39996; if (r > max(cc, .004*uRes.y) + 1.0) continue; vec4 t = textureLod(uT, uv + r * vec2(cos(a), sin(a)) / uRes, 0.0); float k = t.a > s.a ? min(coc(t.a), cc) : coc(t.a), g = smoothstep(r - 1.0, r + 1.0, k); c += t.rgb * g; w += g; }
+  c /= w;
+  vec3 b = vec3(0); for (int l = 3; l < 7; l++) { vec2 e = exp2(float(l)) / uSrc * .5; b += textureLod(uT, uv + e, float(l)).rgb + textureLod(uT, uv - e, float(l)).rgb + textureLod(uT, uv + e*vec2(1,-1), float(l)).rgb + textureLod(uT, uv - e*vec2(1,-1), float(l)).rgb; }
+  c = mix(c, b / 16.0, .07) * uE; vec2 q = uv - .5; c *= 1.0 - .55*dot(q, q);
+  c = (c*(2.51*c + .03)) / (c*(2.43*c + .59) + .14); c = pow(clamp(c, 0.0, 1.0), vec3(1.0/2.2)); c += (h21(gl_FragCoord.xy + fract(uT0)*97.0) - .5) * .014; o = vec4(c, 1);
+}`;
+function prog(fs) {
+  const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, VS], [gl.FRAGMENT_SHADER, fs]]) { const h = gl.createShader(t); gl.shaderSource(h, s); gl.compileShader(h); if (!gl.getShaderParameter(h, gl.COMPILE_STATUS) && !gl.isContextLost()) { const m = gl.getShaderInfoLog(h); console.error(m); fail('A shader did not compile on this device. ' + m); throw new Error(m); } gl.attachShader(p, h); }
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { const m = gl.getProgramInfoLog(p); fail('A shader did not link on this device. ' + m); throw new Error(m); }
+  const U = { p }; for (let i = 0, n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS); i < n; i++) { const u = gl.getActiveUniform(p, i).name; U[u] = gl.getUniformLocation(p, u); } return U;
+}
+const pMain = prog(MAIN), pPost = prog(POST); gl.bindVertexArray(gl.createVertexArray());
+const tex = (f, wrap) => { const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, f); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, f === gl.NEAREST ? f : gl.LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); return t; };
+const bindT = (u, i, t) => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, t); gl.uniform1i(u, i); };
+
+// the unrolled brass: for every tenth of a millimetre, the way to the nearest peg
+const PW = 900, PH = 1000, pinMap = new Float32Array(PW * PH * 2), pinT = tex(gl.NEAREST), ARC = TAU * R;
+function mapPins() {
+  const sx = 2 * XL / PW, sy = ARC / PH, far = 1.5, nx = Math.ceil(far / sx), ny = Math.ceil(far / sy); pinMap.fill(far * .72);
+  for (const p of pins) { const gx = (xPin(p) + XL) / sx, gy = mod(angOf(p), TAU) / TAU * PH, cx = floor(gx), cy = floor(gy);
+    for (let j = -ny; j <= ny; j++) for (let i = -nx; i <= nx; i++) { const x = cx + i; if (x < 0 || x >= PW) continue; const dx = (gx - x - .5) * sx, dy = (gy - cy - j - .5) * sy, k = (mod(cy + j, PH) * PW + x) * 2; if (dx*dx + dy*dy < pinMap[k]**2 + pinMap[k+1]**2) { pinMap[k] = dx; pinMap[k+1] = dy; } } }
+  gl.bindTexture(gl.TEXTURE_2D, pinT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RG32F, PW, PH, 0, gl.RG, gl.FLOAT, pinMap);
+}
+mapPins();
+const toothT = tex(gl.NEAREST), toothD = new Float32Array(NT * 4); teeth.forEach((t, i) => { toothD[i*4+1] = t.root; toothD[i*4+2] = t.x; });
+
+// the card inside the lid
+const cardT = tex(gl.LINEAR_MIPMAP_LINEAR); let tune = 0;
+function drawCard() {
+  const c = document.createElement('canvas'), W = c.width = 1312, H = c.height = 819, g = c.getContext('2d'); let s = 7; const rn = () => (s = (s * 16807) % 2147483647) / 2147483647;
+  g.fillStyle = '#ecdfc0'; g.fillRect(0, 0, W, H);
+  for (let i = 0; i < 260; i++) { const x = rn()*W, y = rn()*H, r = 10 + rn()*120, q = g.createRadialGradient(x, y, 0, x, y, r); q.addColorStop(0, 'rgba(150,100,40,' + .045*rn() + ')'); q.addColorStop(1, 'rgba(150,100,40,0)'); g.fillStyle = q; g.fillRect(x - r, y - r, 2*r, 2*r); }
+  const ink = '#4a2c22', red = '#8f2f22'; g.strokeStyle = red; g.lineWidth = 7; g.strokeRect(34, 34, W - 68, H - 68); g.lineWidth = 2; g.strokeRect(50, 50, W - 100, H - 100);
+  // corners: little combs of lines that swing round, like engraving
+  g.lineWidth = 1.6; for (const [x, y, a] of [[50, 50, 0], [W - 50, 50, 1], [W - 50, H - 50, 2], [50, H - 50, 3]]) { g.save(); g.translate(x, y); g.rotate(a * PI / 2); for (let i = 1; i <= 15; i++) { g.beginPath(); g.moveTo(i*9, 0); g.quadraticCurveTo(i*3, i*3, 0, (16 - i)*9); g.stroke(); } g.restore(); }
+  g.textAlign = 'center'; g.fillStyle = ink; g.font = 'italic 86px Georgia, "Times New Roman", serif'; g.fillText('Airs for the New Year', W/2, 205);
+  g.beginPath(); for (let x = -250; x <= 250; x++) { const y = 262 + 9*sin(x*.05)*(1 - (x/250)**2); x === -250 ? g.moveTo(W/2 + x, y) : g.lineTo(W/2 + x, y); } g.lineWidth = 3; g.strokeStyle = red; g.stroke();
+  TUNES.forEach((t, i) => { const y = 375 + i*108; g.fillStyle = i === tune ? red : ink; g.textAlign = 'left'; g.font = '62px Georgia, "Times New Roman", serif'; g.fillText((i + 1) + '.', 205, y); g.font = 'italic 66px Georgia, "Times New Roman", serif'; g.fillText(t.name, 290, y); const w = g.measureText(t.name).width; g.textAlign = 'right'; g.font = '40px Georgia, "Times New Roman", serif'; g.fillText(t.sub, W - 205, y); const e = W - 205 - g.measureText(t.sub).width - 20; for (let x = 290 + w + 26; x < e; x += 17) g.fillRect(x, y - 4, 4, 4);
+    if (i === tune) { g.beginPath(); for (let k = 0; k < 8; k++) { const r = k % 2 ? 7 : 22; g.lineTo(163 + r*cos(k*PI/4), y - 20 + r*sin(k*PI/4)); } g.fill(); } });
+  g.textAlign = 'center'; g.fillStyle = ink; g.font = '33px Georgia, "Times New Roman", serif'; g.fillText(NT + ' teeth  ·  ' + scores.reduce((a, q) => a + q.length, 0) + ' pins  ·  1 January', W/2, 714);
+  gl.bindTexture(gl.TEXTURE_2D, cardT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, gl.RGBA, gl.UNSIGNED_BYTE, c); gl.generateMipmap(gl.TEXTURE_2D);
+}
+drawCard();
+
+// ---------------- sound: a tooth is a bar held at one end ----------------
+let ac = null, out = null, sound = false, clickBuf;
+function wake() {
+  if (!ac) { const A = window.AudioContext || window.webkitAudioContext; if (!A) return; ac = new A(); const sr = ac.sampleRate; out = ac.createGain(); out.gain.value = .5;
+    const comp = ac.createDynamicsCompressor(), ir = ac.createBuffer(2, sr * .9, sr), cv2 = ac.createConvolver(), wet = ac.createGain(); wet.gain.value = .32;
+    for (let c = 0; c < 2; c++) { const d = ir.getChannelData(c); for (let i = 0; i < d.length; i++) { const t = i / sr; d[i] = (2*Math.random() - 1) * (.6*exp(-t*26) + .25*exp(-t*6)); } }
+    cv2.buffer = ir; out.connect(comp); out.connect(cv2); cv2.connect(wet); wet.connect(comp); comp.connect(ac.destination);
+    clickBuf = ac.createBuffer(1, sr * .012, sr); const d = clickBuf.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = (2*Math.random() - 1) * exp(-i / sr * 500); }
+  ac.resume(); sound = true;
+}
+function ring(i, when, loud) {
+  const t = teeth[i]; if (!sound) return; const t0 = max(when, ac.currentTime), g = ac.createGain(), pan = ac.createStereoPanner ? ac.createStereoPanner() : ac.createGain(); if (pan.pan) pan.pan.value = .6 * t.x / XL;
+  g.connect(pan); pan.connect(out); const life = clamp(2.6 * sqrt(262 / t.f), .8, 3.6), low = t.f < 300 ? 1.25 : 1;
+  // the second and third ways a clamped bar can bend are 6.27 and 17.55 times the first
+  for (const [k, a, q] of [[1, .30 * low, 1], [2.003, .035 * low, .6], [6.27, .05, .22], [17.55, .018, .07]]) { const f = t.f * k; if (f > 15000) continue; const o = ac.createOscillator(), e = ac.createGain(); o.frequency.value = f; e.gain.setValueAtTime(0, t0); e.gain.linearRampToValueAtTime(a * loud, t0 + .002); e.gain.setTargetAtTime(0, t0 + .002, life * q / 3.2); o.connect(e); e.connect(g); o.start(t0); o.stop(t0 + life * q * 2 + .05); }
+  const n = ac.createBufferSource(), ng = ac.createGain(); n.buffer = clickBuf; ng.gain.value = .035 * loud; n.connect(ng); ng.connect(g); n.start(t0); t.voice = g;
+}
+const damp = t => { if (t.voice && ac) { t.voice.gain.setTargetAtTime(0, ac.currentTime, .018); t.voice = null; } };
+
+// ---------------- turning ----------------
+const SPEEDS = [1/16, 1/8, 1/4, 1/2, 3/4, 1, 1.25, 1.6]; let speed = 5, held = false, turn = 0, done = 0, shift = (0 - 1) * SLIDE, plucked = 0, lastNotes = [];
+const AHEAD = .11;
+const say = s => { note = s; noteT = 8; }; let note = '', noteT = 0;
+const fired = (i, late) => { const t = teeth[i]; t.amp = .42; t.age = max(0, late); t.touch = false; plucked++; lastNotes.push(t.m); if (lastNotes.length > 7) lastNotes.shift(); };
+function step(dt) {
+  const v = SPEEDS[speed] / PERIOD, was = turn; turn += v * dt;
+  // the blank strip at the end of a turn: no peg is near the teeth, and only there may the cylinder slide
+  if (floor(turn - (TURN - 2.2) / TURN) > floor(was - (TURN - 2.2) / TURN)) { tune = (tune + 1) % 3; drawCard(); }
+  for (const p of pins) if (p.k === tune) { const past = mod(turn - p.u, 1); if (past < v * dt) fired(p.i, past / v); }
+  // sound is asked for a tenth of a second early, so that it is not late
+  const e = turn + v * AHEAD; if (e - done > v * (AHEAD + .3) || done > e) done = e - v * dt; if (sound) for (const p of pins) if (p.k === tune) { const past = mod(e - p.u, 1); if (past < e - done) ring(p.i, ac.currentTime + AHEAD - past / v, 1); } done = e;
+}
+function settle(dt) {
+  const want = (tune - 1) * SLIDE; shift += clamp(want - shift, -dt * 1.8, dt * 1.8);
+  for (const t of teeth) { t.lift = 0; t.age += dt; }
+  if (abs(want - shift) < .2) for (const p of pins) if (p.k === tune) { let f = angOf(p) + turn * TAU; f = mod(f + PI, TAU) - PI; if (f > PHI0 && f < PHI1) { const t = teeth[p.i], up = RP * sin(f) - YT; if (up > t.lift) t.lift = up; } }
+  teeth.forEach((t, i) => { if (t.lift > 0 && !t.touch) { t.touch = true; damp(t); t.amp = 0; } if (!t.lift) t.touch = false;
+    // drawn swinging about sixty times slower than it does, or there would be nothing to see
+    toothD[i*4] = t.lift > 0 ? t.lift : t.amp * exp(-t.age * 2.4) * cos(t.age * t.f / 60 * TAU); });
+}
+// a change of tune by hand: lift to the blank strip, slide, begin
+function choose(k) { tune = k; turn = floor(turn) + 1 - 1.2 / TURN; done = turn; teeth.forEach(t => { damp(t); t.amp = 0; }); drawCard(); say(TUNES[k].name + ': the cylinder slides ' + (k === 1 ? 'to the middle' : 'over') + ' and another set of pins meets the comb'); }
+
+// ---------------- looking ----------------
+const VIEWS = [ { name:'the box', at:[-22, 24, 0], yaw:.34, pitch:.56, dist:375, ap:.006 }, { name:'where the pins meet the teeth', at:[-9, 7, 15], yaw:.62, pitch:.50, dist:66, ap:.02 }, { name:'along the cylinder', at:[14, 8, 11], yaw:-.95, pitch:.36, dist:96, ap:.02 }, { name:'the card', at:[0, 44, -40], yaw:-.06, pitch:.24, dist:270, ap:.012 } ];
+let view = clamp(+(param.get('v') || 1) - 1, 0, 3), want = {}, cam = {};
+const look = i => { view = i; const V = VIEWS[i]; want = { x:V.at[0], y:V.at[1], z:V.at[2], yaw:V.yaw, pitch:V.pitch, dist:V.dist, ap:V.ap }; }; look(view); cam = { ...want };
+const FOV = tan(12.5 * D); let basis, idle = 0;
+const cross = (a, b) => [a[1]*b[2] - a[2]*b[1], a[2]*b[0] - a[0]*b[2], a[0]*b[1] - a[1]*b[0]], unit = a => { const l = hypot(...a); return a.map(x => x / l); };
+function aim() { const asp = innerWidth / innerHeight, k = cam.dist * max(1, 1.45 / asp), yaw = cam.yaw + .07 * sin(clock * .11), c = cos(cam.pitch), at = [cam.x, cam.y, cam.z], eye = [at[0] + sin(yaw)*c*k, at[1] + sin(cam.pitch)*k, at[2] + cos(yaw)*c*k], fw = unit(at.map((a, i) => a - eye[i])), rt = unit(cross(fw, [0, 1, 0])); return basis = { eye, fw, rt, up:cross(rt, fw), k, asp }; }
+
+const LIGHTS = [ { name:'first sun', sun:[-.66, .44, .60], sc:[3.6, 2.45, 1.45], win:[1.35, 1.32, 1.36], room:[.10, .083, .074], pane:1 }, { name:'snow light, no sun', sun:[-.5, .6, .6], sc:[0, 0, 0], win:[1.9, 2.2, 2.65], room:[.11, .13, .155], pane:1 }, { name:'one lamp', sun:[.5, .62, .5], sc:[4.6, 2.5, 1.05], win:[.55, .36, .2], room:[.075, .048, .03], pane:0 } ];
+let light = clamp(+(param.get('l') || 1) - 1, 0, 2), expo = 1, text = !param.has('bare');
+if (param.has('k')) { tune = clamp(+param.get('k') - 1, 0, 2); shift = (tune - 1) * SLIDE; drawCard(); } if (param.has('u')) turn = done = +param.get('u');
+
+// ---------------- hands ----------------
+let drag = null, pinch = 0; const ptr = new Map();
+const zoom = f => { want.dist = clamp(want.dist * f, 30, 420); };
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); ptr.set(e.pointerId, [e.clientX, e.clientY]); drag = { x:e.clientX, y:e.clientY, m:ptr.size > 1 ? 99 : 0 }; pinch = 0; });
+cv.addEventListener('pointermove', e => { if (!ptr.has(e.pointerId)) return; ptr.set(e.pointerId, [e.clientX, e.clientY]);
+  if (ptr.size === 2) { const [a, b] = [...ptr.values()], d = hypot(a[0]-b[0], a[1]-b[1]); if (pinch) zoom(pinch / d); pinch = d; if (drag) drag.m = 99; return; }
+  if (!drag) return; const dx = e.clientX - drag.x, dy = e.clientY - drag.y; drag.x = e.clientX; drag.y = e.clientY; drag.m += abs(dx) + abs(dy); if (drag.m > 5) { want.yaw = clamp(want.yaw - dx * .005, -1.15, 1.15); want.pitch = clamp(want.pitch + dy * .004, .2, 1.45); } });
+const lift = e => { if (!ptr.delete(e.pointerId)) return; if (e.type === 'pointerup' && drag && drag.m <= 5) click(e.clientX, e.clientY); if (!ptr.size) drag = null; };
+cv.addEventListener('pointerup', lift); cv.addEventListener('pointercancel', lift);
+cv.addEventListener('wheel', e => { e.preventDefault(); zoom(exp(e.deltaY * .001)); }, { passive:false });
+let muted = false;
+function click(mx, my) {
+  if (!sound && !muted) wake();
+  const b = basis, qx = (2*mx/innerWidth - 1)*b.asp*FOV, qy = (1 - 2*my/innerHeight)*FOV, d = unit(b.fw.map((f, i) => f + qx*b.rt[i] + qy*b.up[i])), e = b.eye, at = t => e.map((v, i) => v + d[i]*t);
+  const tc = (YT + .5 - e[1]) / d[1], c = at(tc), A = d[1]*d[1] + d[2]*d[2], B = e[1]*d[1] + e[2]*d[2], q = B*B - A*(e[1]*e[1] + e[2]*e[2] - R*R), ty = q > 0 ? (-B - sqrt(q)) / A : 1e9, p = at(ty);
+  const i = floor((c[0] + XL) / PITCH); if (tc > 0 && tc < ty && i >= 0 && i < NT && c[2] > ZTIP - .2 && c[2] < teeth[i].root + 4) { const t = teeth[i]; damp(t); fired(i, 0); if (sound) ring(i, 0, 1.1); say(nameOf(t.m) + ', ' + t.f.toFixed(0) + ' times a second; the comb has ' + teeth.filter(q => q.m === t.m).length + ' cut to it'); return; }
+  if (ty < 1e9 && abs(p[0]) < XL) {
+    const j = clamp(round((p[0] - shift - (1 - tune)*SLIDE + XL) / PITCH - .5), 0, NT - 1), u = mod((PHI1 - (atan2(p[1], p[2]) - turn*TAU)) / TAU, 1), arc = q => { const v = mod(q.u - u + .5, 1) - .5; return hypot(v*ARC, (q.i - j)*PITCH); };
+    let near = null; for (const q of pins) if (q.k === tune && (!near || arc(q) < arc(near))) near = q;
+    if (near && arc(near) < .62) { pins.splice(pins.indexOf(near), 1); say('a pin pulled: one ' + nameOf(teeth[near.i].m) + ' gone from ' + TUNES[tune].name); }
+    else { pins.push({ i:j, k:tune, u }); say('a pin set for ' + nameOf(teeth[j].m) + '; it reaches the comb in ' + (mod(u - turn, 1) * PERIOD / SPEEDS[speed]).toFixed(0) + ' s'); }
+    mapPins(); return; }
+  // the card: read which line was pointed at
+  const LN = [0, .2079, .9781], LU = [0, .9781, -.2079], o = [e[0], e[1] - 11.4, e[2] + 38], dot = (a, b) => a[0]*b[0] + a[1]*b[1] + a[2]*b[2], t = -dot(o, LN) / dot(d, LN); if (t > 0) { const h = o.map((v, i) => v + d[i]*t), y = (.5 - (dot(h, LU) - 41) / 51.2) * 819; if (abs(h[0]) < 41) { const k = round((y - 355) / 108); if (k >= 0 && k < 3) choose(k); } }
+}
+addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '3') choose(+k - 1);
+  else if (k === 'v') { look((view + 1) % VIEWS.length); say(VIEWS[view].name); }
+  else if (k === 'arrowleft') speed = max(0, speed - 1); else if (k === 'arrowright') speed = min(SPEEDS.length - 1, speed + 1);
+  else if (k === 'n') { pins = pins.filter(p => p.k !== tune); mapPins(); say('every pin of this tune pulled; the cylinder is yours'); }
+  else if (k === 'r') { setPins(); mapPins(); say('all the pins put back'); }
+  else if (k === 'l') { light = (light + 1) % 3; say(LIGHTS[light].name); }
+  else if (k === 's') { if (sound) { sound = false; muted = true; teeth.forEach(damp); } else { muted = false; wake(); } say(sound ? 'sound on' : 'sound off'); }
+  else if (k === 'e') expo = expo > 1.6 ? .6 : expo * 1.3;
+  else if (k === 'h') { text = !text; showText(); }
+  else if (k === ' ') held = !held; else return; e.preventDefault(); });
+const showText = () => { $('hud').style.display = $('hint').style.display = text ? '' : 'none'; }; showText();
+function hud() {
+  if (!text) return; const mine = pins.filter(p => p.k === tune).length, b = mod(turn, 1) * TURN - 1, sp = SPEEDS[speed];
+  $('l1').textContent = TUNES[tune].name + ', ' + (tune + 1) + ' of 3 on this cylinder' + (b > slow(64) ? '; the blank strip, where it slides' : '');
+  $('l2').textContent = mine + ' pins for this tune, ' + (pins.length - mine) + ' passing between the teeth; ' + (held ? 'held' : 'a turn takes ' + round(PERIOD / sp) + ' s');
+  $('l3').textContent = noteT > 0 ? note : lastNotes.length ? lastNotes.map(nameOf).join(' ') : NT + ' teeth, lowest on the left';
+}
+
+// ---------------- running ----------------
+let W = 0, Hh = 0, scale = +(param.get('q') || .8), spp = +(param.get('spp') || 2), hdr = null, fbo = gl.createFramebuffer(), frameMs = 25, since = 0, strained = false; const fixedQ = param.has('spp');
+function resize() {
+  const dpr = min(devicePixelRatio || 1, 2), cw = round(innerWidth * dpr), ch = round(innerHeight * dpr); if (cv.width !== cw || cv.height !== ch) { cv.width = cw; cv.height = ch; }
+  const w = max(2, round(cw * scale)), h = max(2, round(ch * scale)); if (w === W && h === Hh) return; W = w; Hh = h; if (hdr) gl.deleteTexture(hdr);
+  hdr = tex(gl.LINEAR_MIPMAP_LINEAR); gl.texStorage2D(gl.TEXTURE_2D, max(1, floor(Math.log2(max(w, h)))) + 1, gl.RGBA16F, w, h); gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, hdr, 0);
+}
+let last = 0, hudT = 0, clock = 0;
+function draw(now) {
+  const raw = (now - last) / 1000 || 0, dt = min(raw, .25); last = now; clock += dt; frameMs = mix(frameMs, min(raw * 1000, 250), .06); since += dt;
+  if (!fixedQ && since > 1.5) { if (frameMs > 30 && (spp > 1 || scale > .3)) { strained = true; if (spp > 2) spp = 2; else if (scale > .6) scale *= .85; else if (spp > 1) spp = 1; else scale = max(.3, scale * .85); since = 0; } else if (frameMs < 18 && since > 3 && !strained) { if (scale < 1) scale = min(1, scale * 1.15); else if (spp < 4) spp++; since = 0; } }
+  resize(); const e = 1 - exp(-dt * 3); for (const k in cam) cam[k] += (want[k] - cam[k]) * e;
+  if (!held) step(dt); settle(held ? 0 : dt);
+  gl.bindTexture(gl.TEXTURE_2D, toothT); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA32F, NT, 1, 0, gl.RGBA, gl.FLOAT, toothD);
+  const b = aim(), U = pMain, L = LIGHTS[light]; gl.bindFramebuffer(gl.FRAMEBUFFER, fbo); gl.viewport(0, 0, W, Hh); gl.useProgram(U.p);
+  gl.uniform2f(U.uRes, W, Hh); gl.uniform3fv(U.uEye, b.eye); gl.uniform3fv(U.uFw, b.fw); gl.uniform3fv(U.uRt, b.rt); gl.uniform3fv(U.uUp, b.up); gl.uniform1f(U.uTan, FOV); gl.uniform1f(U.uRot, mod(turn, 1) * TAU); gl.uniform1f(U.uShift, shift); gl.uniform1f(U.uPx, 2 * FOV / Hh); gl.uniform1i(U.uSpp, spp);
+  gl.uniform3fv(U.uSunD, unit(L.sun)); gl.uniform3fv(U.uSunC, L.sc); gl.uniform3fv(U.uWin, L.win); gl.uniform3fv(U.uRoom, L.room); gl.uniform1f(U.uPane, L.pane); gl.uniform2f(U.uPinSize, PW, PH);
+  bindT(U.uPins, 0, pinT); bindT(U.uTeeth, 1, toothT); bindT(U.uCard, 2, cardT); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, hdr); gl.generateMipmap(gl.TEXTURE_2D);
+  const P = pPost; gl.bindFramebuffer(gl.FRAMEBUFFER, null); gl.viewport(0, 0, cv.width, cv.height); gl.useProgram(P.p); bindT(P.uT, 0, hdr); gl.uniform2f(P.uRes, cv.width, cv.height); gl.uniform2f(P.uSrc, W, Hh); gl.uniform1f(P.uE, expo); gl.uniform1f(P.uFocus, b.k); gl.uniform1f(P.uAp, cam.ap); gl.uniform1f(P.uT0, clock); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  if (noteT > 0) noteT -= dt; if ((hudT -= dt) < 0) { hudT = .15; hud(); }
+  requestAnimationFrame(draw);
+}
+if (param.has('test')) window.box = { teeth, scores, TUNES, nameOf, PERIOD, TURN, get pins() { return pins; }, get turn() { return turn; }, get tune() { return tune; }, get shift() { return shift; }, get plucked() { return plucked; }, get sound() { return sound; }, step, settle, slow, get lastNotes(){ return lastNotes; } };
+requestAnimationFrame(t => { last = t; draw(t); });
+})();
+</script>
+</body>
+</html>
