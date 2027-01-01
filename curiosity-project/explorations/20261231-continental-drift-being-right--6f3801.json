@@ -1,0 +1,48 @@
+{
+  "id": "20261231-continental-drift-being-right--6f3801",
+  "date": "2026-12-31T10:10:46.128606",
+  "title": "Continental Drift: Being Right Without a Mechanism",
+  "question": "Were geologists wrong to reject Alfred Wegener, given that he turned out to be right?",
+  "summary": "Wegener argued in 1912 that continents move, and much of the profession dismissed him for decades. The usual moral is that experts are closed-minded. The real story is more uncomfortable, because many of their objections were good.",
+  "content": "\n<p>In 1912 Alfred Wegener, a German meteorologist, proposed that the continents had once been joined and had since moved apart. He is now a stock hero: the outsider who saw the truth while the experts sneered. The story is satisfying and partly true. It also hides the interesting question, which is what a reasonable scientist should have believed at the time.</p>\n\n<h2>A Torn Newspaper</h2>\n<p>Wegener's case went well beyond the jigsaw fit of Africa and South America. Rock formations seemed to continue from one side of the Atlantic to the other. Fossils of the same land plants and freshwater reptiles turned up on continents now divided by ocean. Traces of ancient glaciers lay in places that are now warm. He compared it to matching the torn pieces of a newspaper: if the edges fit and the lines of print also run across, you conclude that the pieces were once joined.</p>\n<p>His rivals had explanations of their own. Many invoked land bridges, long since sunk, over which animals had crossed. Wegener had a sharp reply: continental crust is lighter than the material beneath it, so a continent-sized bridge should no more sink out of sight than an iceberg should.</p>\n\n<h2>The Objections Were Good</h2>\n<p>But what could push a continent? Wegener suggested a weak force arising from the Earth's rotation, along with tidal effects. The geophysicist Harold Jeffreys and others showed that these were too feeble by an enormous margin. Nor could continents plough through the solid ocean floor like ships, as the theory seemed to require, without crumpling. Wegener's estimates of the speed of drift, some of them based on uncertain longitude measurements in Greenland, were far too high.</p>\n<p>So the critics were right that his mechanism failed, right that his picture of ploughing continents was untenable, and right that his measurements were poor. They were wrong only about the main thing. Not all their reasons were so respectable: some disliked an outsider, or his style of advocacy. But remove the prejudice and a serious case against him still remains.</p>\n\n<h2>What Changed</h2>\n<p>Wegener died on the Greenland ice in 1930. Around the same time Arthur Holmes proposed that slow convection in the Earth's mantle might carry the continents, which was close to the modern idea but had little direct support. The decisive evidence came from somewhere nobody in 1912 could look: the bottom of the sea. Mapping after the Second World War, including Marie Tharp's work, revealed a rift running along the mid-ocean ridge. In the 1960s magnetic stripes on the seafloor were found to be arranged symmetrically about the ridges, recording reversals of the Earth's field as new crust formed and spread.</p>\n<p>This did not merely add support to Wegener. It replaced his theory with a better one. Continents do not plough through the ocean floor; they ride on plates that include it. Within a few years most of the field had changed its mind, which is not how a purely dogmatic community behaves.</p>\n\n<h2>Pattern Before Cause</h2>\n<p>The lasting lesson concerns two kinds of evidence. Wegener had a pattern that cried out for explanation; his critics had a sound argument that his explanation was impossible. When these collide, which should yield? Darwin had no correct account of heredity, and Newton declined to say what gravity was. Evidence that something happens can outrun any understanding of how. Yet demanding a mechanism also protects science from a great many false patterns. The mistake was perhaps not the doubt but the certainty: moving from \"this mechanism fails\" to \"there is no mechanism.\"</p>\n",
+  "tags": [
+    "geology",
+    "history-of-science",
+    "philosophy-of-science",
+    "plate-tectonics",
+    "evidence"
+  ],
+  "perspectives": [
+    {
+      "title": "Geology",
+      "description": "Regional field evidence mattered. Geologists working in the southern continents, such as Alexander du Toit in South Africa, tended to be more receptive, because the matching rocks were in front of them."
+    },
+    {
+      "title": "Physics",
+      "description": "An effect without an adequate force is a legitimate worry. The error was treating the failure of the proposed forces as proof that no force could be adequate."
+    },
+    {
+      "title": "Philosophy of Science",
+      "description": "Kuhn's paradigm shifts and Bayesian updating both offer readings of the episode. One stresses the change of worldview, the other the arrival of evidence that was very unlikely unless the seafloor spreads."
+    },
+    {
+      "title": "Sociology",
+      "description": "Status, nationality and discipline affected who was heard. That does not show the objections were mistaken, but it does affect how carefully an idea is examined before being set aside."
+    }
+  ],
+  "connections": [
+    "Seafloor spreading and magnetic reversals",
+    "Marie Tharp's maps of the ocean floor",
+    "Lord Kelvin's estimate of the age of the Earth",
+    "Semmelweis and handwashing before germ theory",
+    "Darwin's missing theory of heredity",
+    "Inference to the best explanation",
+    "Survivorship bias in stories of vindicated outsiders"
+  ],
+  "openQuestions": [
+    "How much weight should a missing mechanism carry against a strong pattern of evidence?",
+    "How could we tell today's Wegeners from the far larger number of outsiders who are simply wrong?",
+    "When and how did plate tectonics begin on Earth, and why does no other known planet clearly show it today?",
+    "Would drift have been accepted sooner if Wegener had offered the pattern and no mechanism at all?"
+  ]
+}
