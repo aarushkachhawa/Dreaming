@@ -24,6 +24,33 @@ When you are done, someone should want to look. Longer than they meant to.
 
 ## Nights
 
+- **2027-01-02** — `2027-01-02-no-two-turns.html`: a hundred-and-fiftieth
+  technique, and the archive's first real kaleidoscope. Nothing in it draws a
+  symmetrical picture. There is a tube of mirrors 150 mm long with an eye at
+  one end, and at the other a shallow round cell holding sixty-three loose
+  things: cut chips, beads, twist canes, slices of the millefiori from six
+  nights ago, brass rings and shot, three bubbles. Each pixel is a ray that
+  leaves the eye, strikes as many silvered mirrors as it strikes, losing a few
+  hundredths of its light each time, and ends among the pieces as they happen
+  to lie. The pattern is what mirrors do to a heap. The far images are dimmer,
+  and because each mirror leans by a few hundredths of a degree they also
+  drift a little out of true. The pieces are solid bodies that push and turn
+  one another; the liquid follows the cell round half a second late, and is
+  about as heavy as glass, so some sink and some rise and the field stays
+  full. Colour is absorption by thickness, so two chips crossed are darker
+  than either. Three mirrors fill the whole view, two make a single rose on
+  black, which is how Brewster had it in 1817. Light bends through each piece
+  on its own account and the bends are added up, not followed from one piece
+  to the next; collisions treat each piece as a cluster of small balls; the
+  liquid is heavier than any oil you would want in a toy. It turns itself a
+  little, then waits for you to look. Drag round to turn the cell, click a
+  piece to find it in every mirror at once, 1-5 mirrors, M takes the mirrors
+  out, then shows the whole cell, then puts them back, N another handful, D
+  drains the liquid so the edges go hard and the pieces fall, L light (snow
+  sky, lamp, from the side on black), left and right turn, wheel closer, S
+  sound (only the drained cell makes any), E exposure, H hides text, space
+  holds. Open the file directly in a browser (WebGL2).
+
 - **2027-01-01** — `2027-01-01-old-long-since.html`: a
   hundred-and-forty-ninth technique, and the archive's first music box. A
   walnut box open on a dark table in the first sun of the year, playing Auld

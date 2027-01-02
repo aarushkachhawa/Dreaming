@@ -1,0 +1,328 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>No Two Turns</title>
+<style>
+  html, body { margin:0; padding:0; overflow:hidden; background:#070608; height:100%; width:100%; }
+  canvas#c { display:block; position:fixed; inset:0; width:100%; height:100%; cursor:grab; touch-action:none; }
+  #hud, #hint { position:fixed; left:16px; color:#ece8e0; font-family:'Courier New', monospace; pointer-events:none; user-select:none;
+    background:rgba(10,9,12,.66); border-radius:4px; width:fit-content; }
+  #hud { top:14px; padding:6px 10px; font-size:12.5px; line-height:1.55; max-width:min(560px, calc(100% - 52px)); }
+  #hud b { font-weight:normal; color:#fff; letter-spacing:.04em; }
+  #hud span { display:block; opacity:.88; }
+  #hud #l3 { color:#f3cd8e; opacity:1; }
+  #hint { bottom:14px; padding:4px 9px; font-size:11.5px; opacity:.85; max-width:calc(100% - 50px); }
+  #err { position:fixed; inset:0; display:none; align-items:center; justify-content:center; color:#ece8e0;
+    font-family:'Courier New', monospace; font-size:13px; padding:24px; text-align:center; }
+  @media (max-width:640px){ #hud{ font-size:10px; line-height:1.4; } #hint{ font-size:10px; } }
+</style>
+</head>
+<body>
+<canvas id="c"></canvas>
+<div id="hud"><b>No Two Turns</b><span id="l1"></span><span id="l2"></span><span id="l3"></span></div>
+<div id="hint">drag round to turn the cell &middot; click a piece to find it everywhere &middot; wheel closer &middot; 1-5 mirrors &middot; M take the mirrors out &middot; N another handful &middot; D drain the oil &middot; L light &middot; left, right turn &middot; S sound &middot; E exposure &middot; H text &middot; space holds</div>
+<div id="err"></div>
+<script>
+(function(){
+"use strict";
+// No two turns. A kaleidoscope, looked into.
+//
+// Nothing here draws a symmetrical picture. There is a tube of mirrors 150 mm long, an eye at one end, and at the other
+// a shallow round cell with a few dozen pieces of glass and brass in it, lying as they fell. Each pixel is a ray that
+// leaves the eye, strikes as many mirrors as it strikes, losing a little light each time, and ends among the pieces.
+//
+// The pieces are solid bodies with weight. The cell turns, the oil goes round with it a little late, and they slide.
+// Millimetres and seconds. z runs along the tube toward the eye; the mirrors end at z = 0 and the cell lies below.
+
+const $ = id => document.getElementById(id), cv = $('c'), param = new URLSearchParams(location.search);
+const gl = cv.getContext('webgl2', { antialias:false, alpha:false, depth:false, powerPreference:'high-performance' });
+const fail = m => { $('err').style.display = 'flex'; $('err').textContent = m; };
+if (!gl) { fail('This piece needs WebGL2.'); return; }
+const { sin, cos, sqrt, abs, hypot, floor, round, min, max, PI, exp, atan2 } = Math, TAU = PI * 2, RAD = PI / 180;
+const clamp = (x, a, b) => min(b, max(a, x)), mix = (a, b, t) => a + (b - a) * t;
+let seed = 1; const rnd = () => { seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ seed >>> 15, 1 | seed); t = t + Math.imul(t ^ t >>> 7, 61 | t) ^ t; return ((t ^ t >>> 14) >>> 0) / 4294967296; };
+const rr = (a, b) => a + (b - a) * rnd(), pick = a => a[floor(rnd() * a.length)];
+
+const LEN = 150, CELL = 19, TOP = -1.2, FLOOR = -6.6, MAXN = 64, GRID = 32, SPAN = 20;
+
+// ---------------- the mirrors ----------------
+const on = a => [16.4 * cos(a * RAD), 16.4 * sin(a * RAD)], wedge = a => [[0, -16], [30 * sin(a / 2 * RAD), -16 + 30 * cos(a / 2 * RAD)], [-30 * sin(a / 2 * RAD), -16 + 30 * cos(a / 2 * RAD)]];
+const TUBES = [
+  { name:'three mirrors, 60 60 60', v:[on(-90), on(30), on(150)], glass:[1, 1, 1], z:.30 },
+  { name:'three mirrors, 45 90 45', v:[on(-90), on(0), on(90)], glass:[1, 1, 1], z:.30 },
+  { name:'three mirrors, 30 90 60', v:[on(-90), on(30), on(90)], glass:[1, 1, 1], z:.30 },
+  { name:'two mirrors at 36 degrees', v:wedge(36), glass:[1, 0, 1], z:.235 },
+  { name:'two mirrors at 22.5 degrees', v:wedge(22.5), glass:[1, 0, 1], z:.235 } ];
+// Mirrors are held by hand-cut card, so each leans by a few hundredths of a degree and far images drift off true.
+const LEAN = [.0009, -.0006, .0007];
+function walls(T) { return T.v.map((a, i) => { const b = T.v[(i + 1) % 3], dx = b[0] - a[0], dy = b[1] - a[1], l = hypot(dx, dy), nx = -dy / l, ny = dx / l, s = LEAN[i], m = 1 / hypot(1, s);
+  return [nx * m, ny * m, s * m, (nx * a[0] + ny * a[1]) * m]; }); }
+function eyeOf(T) { const c = [0, 1].map(k => (T.v[0][k] + T.v[1][k] + T.v[2][k]) / 3), w = T.glass[1] ? .8 : .22; return [mix(T.v[0][0], c[0], w), mix(T.v[0][1], c[1], w)]; }
+
+// ---------------- the pieces ----------------
+// Colour is absorption per millimetre of red, green and blue, so a thick piece is deeper than a thin one.
+const GLASS = { cobalt:[1.7, 1.0, .06], ruby:[.06, 2.3, 1.55], emerald:[1.5, .17, 1.05], amber:[.03, .42, 1.9], amethyst:[.5, 1.3, .22], aqua:[.9, .12, .13], cranberry:[.05, 1.15, .55],
+  topaz:[.05, .2, .95], peacock:[1.9, .28, .3], olive:[.5, .2, 1.4], rose:[.03, .5, .28], violet:[.95, 1.7, .1], clear:[.03, .015, .03] };
+const TRAYS = [
+  { name:'cathedral', g:['cobalt', 'ruby', 'amber', 'emerald', 'cobalt', 'ruby', 'topaz', 'violet'] },
+  { name:'January', g:['cobalt', 'aqua', 'peacock', 'cranberry', 'violet', 'aqua', 'clear', 'topaz'] },
+  { name:'orchard', g:['ruby', 'amber', 'olive', 'emerald', 'topaz', 'rose', 'cranberry', 'peacock'] },
+  { name:'sweet shop', g:['cranberry', 'aqua', 'topaz', 'amethyst', 'rose', 'emerald', 'cobalt', 'amber'] },
+  { name:'evening', g:['violet', 'amethyst', 'cranberry', 'cobalt', 'amber', 'rose', 'ruby', 'peacock'] } ];
+const CHIP = 0, BEAD = 1, ROD = 2, SLICE = 3, RING = 4, SHOT = 5, BUBBLE = 6;
+let bodies = [], tray = 0, handful = 0;
+const turnQ = (ax, ay, az, a) => { const s = sin(a / 2); return [ax * s, ay * s, az * s, cos(a / 2)]; };
+const mulQ = (a, b) => [a[3]*b[0]+a[0]*b[3]+a[1]*b[2]-a[2]*b[1], a[3]*b[1]-a[0]*b[2]+a[1]*b[3]+a[2]*b[0], a[3]*b[2]+a[0]*b[1]-a[1]*b[0]+a[2]*b[3], a[3]*b[3]-a[0]*b[0]-a[1]*b[1]-a[2]*b[2]];
+function rot(q, x, y, z, o) { const tx = 2 * (q[1]*z - q[2]*y), ty = 2 * (q[2]*x - q[0]*z), tz = 2 * (q[0]*y - q[1]*x);
+  o[0] = x + q[3]*tx + q[1]*tz - q[2]*ty; o[1] = y + q[3]*ty + q[2]*tx - q[0]*tz; o[2] = z + q[3]*tz + q[0]*ty - q[1]*tx; return o; }
+
+function body(type, name, sig, par, br, dens, balls, sides) {
+  const a = rr(0, TAU), r = sqrt(rnd()) * (CELL - br - .5);
+  return { type, name, sig, par, br, dens, balls, sides:sides || [], p:[r * cos(a), r * sin(a), rr(FLOOR + 1.5, TOP - 1.5)], q:mulQ(turnQ(0, 0, 1, rr(0, TAU)), turnQ(1, 0, 0, rr(-.25, .25) + (rnd() < .5 ? PI : 0))),
+    v:[0, 0, 0], w:[0, 0, 0], im:1 / (dens * br * br), ii:1 / (dens * br * br * .4 * br * br), at:new Float64Array(balls.length * 3), pp:[0, 0, 0], pq:[0, 0, 0, 1], sd:rnd() * 100,
+    sink:type === BUBBLE ? -9 * br : type === RING ? 4 : type === SHOT ? 6 : rr(-1.5, 2.1) }; // mm a second; the liquid is as heavy as middling glass, so some of it floats
+}
+function chip(kind) {
+  const h = rr(.6, .95), n = pick([3, 4, 4, 5, 6]), base = rr(2.5, 4.9), a0 = rr(0, TAU), sides = [], balls = [[0, 0, 0, h]];
+  for (let i = 0; i < n; i++) sides.push([a0 + (i + rr(-.17, .17)) / n * TAU, base * rr(.78, 1.12) * (n === 3 ? .72 : 1)]);
+  const cor = sides.map((s, i) => { const t = sides[(i + 1) % n], d = sin(t[0] - s[0]); return [(s[1] * sin(t[0]) - t[1] * sin(s[0])) / d, (t[1] * cos(s[0]) - s[1] * cos(t[0])) / d]; });
+  let br = 0; cor.forEach((c, i) => { const l = hypot(...c), d = cor[(i + 1) % n]; br = max(br, l); const k = max(.2, (l - h * 1.25) / l); balls.push([c[0] * k, c[1] * k, 0, h]); balls.push([(c[0] + d[0]) * .5 * .66, (c[1] + d[1]) * .5 * .66, 0, h]); });
+  return body(CHIP, kind + ' chip', GLASS[kind].map(x => x * .5), [h, n, .62, 0], hypot(br, h), 2.5, balls, sides);
+}
+function bead(kind) { const a = rr(1.3, 2.35), b = a * rr(.8, 1), c = a * rr(.75, 1); return body(BEAD, kind + ' bead', GLASS[kind].map(x => x * .6), [a, b, c, 0], a, 2.5, [[0, 0, 0, (a + b + c) / 3]]); }
+function rod(kind) { const r = rr(.7, 1.05), L = rr(3.4, 6.4), balls = []; for (let i = -3; i <= 3; i++) balls.push([0, 0, (L - r) * i / 3, r]);
+  const b = body(ROD, kind + ' twist cane', GLASS[kind].map(x => x * .55), [r, L, rr(.9, 1.7) * (rnd() < .5 ? -1 : 1), pick([2, 3, 4])], hypot(L, r), 2.5, balls); b.q = mulQ(turnQ(0, 0, 1, rr(0, TAU)), turnQ(0, 1, 0, PI / 2)); return b; }
+function slice(kind) { const r = rr(2.4, 3.5), h = .75, balls = [[0, 0, 0, h]]; for (let i = 0; i < 6; i++) balls.push([(r - h) * cos(i * PI / 3), (r - h) * sin(i * PI / 3), 0, h]); return body(SLICE, kind + ' flower slice', GLASS[kind], [r, h, pick([5, 6, 8]), 0], hypot(r, h), 2.5, balls); }
+function ring() { const R = rr(1.5, 2.7), r = rr(.26, .36), balls = []; for (let i = 0; i < 8; i++) balls.push([R * cos(i * PI / 4), R * sin(i * PI / 4), 0, r]); return body(RING, 'brass ring', [0, 0, 0], [R, r, 0, 0], R + r, 5, balls); }
+function shot() { const r = rr(.55, .85); return body(SHOT, 'brass shot', [0, 0, 0], [r, r, r, 0], r, 8, [[0, 0, 0, r]]); }
+function bubble(r) { return body(BUBBLE, 'bubble of air', [0, 0, 0], [r, r, r, 0], r, .7, [[0, 0, 0, r]]); }
+function fill(s) {
+  seed = s; handful = s; tray = s === 20270102 ? 0 : floor(rnd() * TRAYS.length); const g = TRAYS[tray].g; bodies = []; let i = 0; const next = () => g[i++ % g.length];
+  for (let k = 0; k < 30; k++) bodies.push(chip(next())); for (let k = 0; k < 9; k++) bodies.push(bead(next())); for (let k = 0; k < 7; k++) bodies.push(rod(next()));
+  for (let k = 0; k < 7; k++) bodies.push(slice(next())); for (let k = 0; k < 3; k++) bodies.push(ring()); for (let k = 0; k < 4; k++) bodies.push(shot());
+  if (!dry) for (const r of [1.5, .8, .55]) bodies.push(bubble(r)); sel = -1; settle(1.6);
+}
+
+// ---------------- falling ----------------
+let dry = false, sel = -1, omega = 0, oil = 0, turned = 0, knocks = [];
+const off = [0, 0, 0], gone = [0, 0, 0];
+function place(b) { for (let i = 0; i < b.balls.length; i++) { const s = b.balls[i]; rot(b.q, s[0], s[1], s[2], off); b.at[i*3] = off[0]; b.at[i*3+1] = off[1]; b.at[i*3+2] = off[2]; } }
+function spin(b, x, y, z) { const q = b.q, h = .5, a = q[0], c = q[1], d = q[2], w = q[3]; q[0] += h * (x*w + y*d - z*c); q[1] += h * (y*w + z*a - x*d); q[2] += h * (z*w + x*c - y*a); q[3] -= h * (x*a + y*c + z*d); const l = 1 / hypot(q[0], q[1], q[2], q[3]); q[0] *= l; q[1] *= l; q[2] *= l; q[3] *= l; }
+// How far has the point of b at offset r moved since the step began?
+function slid(b, x, y, z) { const q = b.q, p = b.pq, s = q[0]*p[0]+q[1]*p[1]+q[2]*p[2]+q[3]*p[3] < 0 ? -2 : 2;
+  const wx = s * (-q[3]*p[0]+q[0]*p[3]-q[1]*p[2]+q[2]*p[1]), wy = s * (-q[3]*p[1]+q[0]*p[2]+q[1]*p[3]-q[2]*p[0]), wz = s * (-q[3]*p[2]-q[0]*p[1]+q[1]*p[0]+q[2]*p[3]);
+  gone[0] = b.p[0]-b.pp[0] + wy*z - wz*y; gone[1] = b.p[1]-b.pp[1] + wz*x - wx*z; gone[2] = b.p[2]-b.pp[2] + wx*y - wy*x; return gone; }
+function push(b, x, y, z, ix, iy, iz) { b.p[0] += ix * b.im; b.p[1] += iy * b.im; b.p[2] += iz * b.im; spin(b, (y*iz - z*iy) * b.ii, (z*ix - x*iz) * b.ii, (x*iy - y*ix) * b.ii); }
+const ease = (b, x, y, z, nx, ny, nz) => { const a = y*nz - z*ny, c = z*nx - x*nz, d = x*ny - y*nx; return b.im + (a*a + c*c + d*d) * b.ii; };
+function touch(a, ax, ay, az, b, bx, by, bz, nx, ny, nz, deep, h, mu, wx, wy) { // n points from b into a; b may be the cell
+  const w = ease(a, ax, ay, az, nx, ny, nz) + (b ? ease(b, bx, by, bz, nx, ny, nz) : 0), l = deep / w;
+  let g = slid(a, ax, ay, az), dx = g[0], dy = g[1], dz = g[2]; if (b) { g = slid(b, bx, by, bz); dx -= g[0]; dy -= g[1]; dz -= g[2]; } else { dx -= wx; dy -= wy; }
+  const dn = dx*nx + dy*ny + dz*nz; if (dry && -dn / h > 55 && knocks.length < 6) knocks.push([-dn / h, min(a.br, b ? b.br : 9), a.type >= RING || (b && b.type >= RING), a.p[0]]);
+  dx -= dn*nx; dy -= dn*ny; dz -= dn*nz; const s = hypot(dx, dy, dz), k = s > 1e-9 ? -min(1, mu * deep / s) * .8 / w : 0;
+  const ix = nx*l + dx*k, iy = ny*l + dy*k, iz = nz*l + dz*k; push(a, ax, ay, az, ix, iy, iz); if (b) push(b, bx, by, bz, -ix, -iy, -iz);
+}
+function step(h) {
+  oil += (omega - oil) * (1 - exp(-h / .45)); const mu = dry ? .35 : .12;
+  for (const b of bodies) { let g, tau;
+    if (dry) { g = -9810; tau = .5; } else { tau = .004; g = -b.sink / tau; } // in the liquid what matters is how fast each one sinks, or rises
+    const k = 1 / (1 + h / tau), u = dry ? 0 : oil, kw = 1 / (1 + h / (dry ? .25 : .01));
+    b.v[0] = (b.v[0] + h * (-u * b.p[1]) / tau) * k; b.v[1] = (b.v[1] + h * (g + u * b.p[0] / tau)) * k; b.v[2] *= k;
+    b.w[0] *= kw; b.w[1] *= kw; b.w[2] = u + (b.w[2] - u) * kw;
+    for (let i = 0; i < 3; i++) { b.pp[i] = b.p[i]; b.p[i] += b.v[i] * h; } for (let i = 0; i < 4; i++) b.pq[i] = b.q[i]; spin(b, b.w[0]*h, b.w[1]*h, b.w[2]*h); place(b); }
+  for (let pass = 0; pass < 2; pass++) { if (pass) bodies.forEach(place);
+  for (let i = 0; i < bodies.length; i++) { const a = bodies[i];
+    for (let j = 0; j < i; j++) { const b = bodies[j], R = a.br + b.br, X = a.p[0]-b.p[0], Y = a.p[1]-b.p[1], Z = a.p[2]-b.p[2]; if (X*X + Y*Y + Z*Z > R*R) continue;
+      let best = 0, bi = 0, bj = 0, bd = 1; for (let m = 0; m < a.balls.length; m++) for (let n = 0; n < b.balls.length; n++) {
+        const x = X + a.at[m*3]-b.at[n*3], y = Y + a.at[m*3+1]-b.at[n*3+1], z = Z + a.at[m*3+2]-b.at[n*3+2], r = a.balls[m][3] + b.balls[n][3], d = x*x + y*y + z*z;
+        if (d < r*r) { const e = r - sqrt(d); if (e > best) { best = e; bi = m; bj = n; bd = max(1e-5, sqrt(d)); } } }
+      if (best > 0) { const nx = (X + a.at[bi*3]-b.at[bj*3]) / bd, ny = (Y + a.at[bi*3+1]-b.at[bj*3+1]) / bd, nz = (Z + a.at[bi*3+2]-b.at[bj*3+2]) / bd, ra = a.balls[bi][3], rb = b.balls[bj][3];
+        touch(a, a.at[bi*3]-nx*ra, a.at[bi*3+1]-ny*ra, a.at[bi*3+2]-nz*ra, b, b.at[bj*3]+nx*rb, b.at[bj*3+1]+ny*rb, b.at[bj*3+2]+nz*rb, nx, ny, nz, min(best, .12), h, mu, 0, 0); } } }
+  }
+  for (const b of bodies) { place(b); for (let m = 0; m < b.balls.length; m++) { const r = b.balls[m][3], ax = b.at[m*3], ay = b.at[m*3+1], az = b.at[m*3+2], x = b.p[0]+ax, y = b.p[1]+ay, z = b.p[2]+az, wx = -omega*y*h, wy = omega*x*h;
+      const l = hypot(x, y); if (l + r > CELL) { const nx = -x / l, ny = -y / l; touch(b, ax-nx*r, ay-ny*r, az, null, 0, 0, 0, nx, ny, 0, l + r - CELL, h, mu, wx, wy); }
+      if (z + r > TOP) touch(b, ax, ay, az + r, null, 0, 0, 0, 0, 0, -1, z + r - TOP, h, mu, wx, wy); else if (z - r < FLOOR) touch(b, ax, ay, az - r, null, 0, 0, 0, 0, 0, 1, FLOOR - z + r, h, mu, wx, wy); }
+    const q = b.q, p = b.pq, s = (q[0]*p[0]+q[1]*p[1]+q[2]*p[2]+q[3]*p[3] < 0 ? -2 : 2) / h; let sp = 0;
+    for (let i = 0; i < 3; i++) { b.v[i] = (b.p[i] - b.pp[i]) / h; sp += b.v[i] * b.v[i]; } sp = sqrt(sp); if (sp > 900) for (let i = 0; i < 3; i++) b.v[i] *= 900 / sp;
+    b.w[0] = s * (-q[3]*p[0]+q[0]*p[3]-q[1]*p[2]+q[2]*p[1]); b.w[1] = s * (-q[3]*p[1]+q[0]*p[2]+q[1]*p[3]-q[2]*p[0]); b.w[2] = s * (-q[3]*p[2]-q[0]*p[1]+q[1]*p[0]+q[2]*p[3]);
+    const wl = hypot(...b.w); if (wl > 90) b.w = b.w.map(x => x * 90 / wl); }
+}
+function settle(t) { const o = omega; omega = 0; for (let i = 0; i < t * 240; i++) step(1 / 240); omega = o; knocks = []; }
+
+// ---------------- light ----------------
+const VS = `#version 300 es
+void main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2. - 1., 0., 1.); }`;
+const FS = `#version 300 es
+precision highp float; precision highp int; precision highp sampler2D; precision highp usampler2D;
+uniform vec2 uRes, uEye, uAim; uniform float uZoom, uMir, uWhole, uExpo, uDry; uniform int uSpp, uSel, uLight;
+uniform vec4 uWall[3]; uniform vec3 uGlass; uniform vec2 uV[3]; uniform float uRot;
+uniform sampler2D uObj; uniform usampler2D uBin; out vec4 o;
+const float LEN = ${LEN}., CELL = ${CELL}., FL = ${FLOOR}, SPAN = ${SPAN}.; const vec3 SUN = vec3(.30, .40, -.866);
+float h21(vec2 p){ vec3 q = fract(vec3(p.xyx) * .1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
+float ns(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.-2.*f); return mix(mix(h21(i), h21(i+vec2(1,0)), f.x), mix(h21(i+vec2(0,1)), h21(i+vec2(1,1)), f.x), f.y); }
+vec3 rot(vec4 q, vec3 v){ return v + 2. * cross(q.xyz, cross(q.xyz, v) + q.w * v); }
+// What arrives from direction d at the place p on the frosted back of the cell, or from its clear rim.
+vec3 env(vec2 p, vec3 d){
+  vec3 rim = uLight == 1 ? vec3(1.2,.72,.34) : uLight == 2 ? vec3(1.5,1.45,1.35) : vec3(.62,.72,.88);
+  vec3 side = rim * exp(-abs(d.z + .1) * 5.) * (.45 + .55 * smoothstep(-.6, .9, dot(d.xy, vec2(.5,.8))));
+  if (d.z > 0.) return side * .8;
+  p = clamp(p, -24., 24.); float s = max(dot(d, SUN), 0.), y = p.y / 20.;
+  vec3 b;
+  if (uLight == 1) { float r = length(p - vec2(-4., -3.)); b = vec3(1.25,.72,.33) * (.34 + 1.05 * exp(-r*r / 210.)) + vec3(1.,.55,.2) * pow(s, 12.) * .9; }
+  else if (uLight == 2) b = vec3(.004,.0042,.007);
+  else { b = mix(vec3(.95,.83,.70), vec3(.58,.72,.95), smoothstep(-1., 1., y + .25 * p.x / 20.)) * (.62 + .3 * s*s) + vec3(1.,.82,.55) * pow(s, 14.) * .75; }
+  b *= .96 + .08 * ns(p * 5.);
+  return b + side * .35;
+}
+vec3 refr(vec3 d, vec3 n, float eta, out float T){ float c = -dot(d, n), k = 1. - eta*eta*(1. - c*c); if (k < 0.) { T = 0.; return reflect(d, n); }
+  float ct = sqrt(k), rs = (eta*c - ct) / (eta*c + ct), rp = (c - eta*ct) / (c + eta*ct); T = 1. - .5 * (rs*rs + rp*rp); return eta * d + (eta*c - ct) * n; }
+vec3 petals(vec2 p, float R, float n, float sd, vec3 sig, out float milk){ // a flower drawn in cane
+  float r = length(p) / R, a = atan(p.y, p.x), w = .5 + .5 * cos(a * n + sd), e = .47 + .27 * w, px = .03; vec3 tint = exp(-sig * 1.1), pale = vec3(1.,.97,.9); milk = .75;
+  vec3 c = mix(tint * .75, pale, smoothstep(e + px, e - px, r)); c = mix(c, tint, smoothstep(e - .11, e - .11 - px, r)); c = mix(c, pale, smoothstep(.30, .27, r)); c = mix(c, vec3(1.,.62,.12), smoothstep(.2, .17, r));
+  c = mix(c, pale, smoothstep(.86, .89, r)); return c; }
+vec3 brass(vec3 n, vec3 d, vec2 p){ vec3 r = reflect(d, n); float f = pow(1. - max(-dot(n, d), 0.), 5.); vec3 F = mix(vec3(.93,.70,.33), vec3(1), f); return F * (env(p, r) * 1.1 + env(p, vec3(r.xy, -.1)) * .35 + .02); }
+
+vec3 cell(vec3 p, vec3 d){
+  float nl = uDry > .5 ? 1. : 1.47; vec3 rd = uDry > .5 ? d : normalize(vec3(d.xy / 1.47, -sqrt(1. - dot(d.xy, d.xy) / 2.16)));
+  float tb = (FL - p.z) / rd.z; vec2 g = (p.xy / SPAN * .5 + .5) * ${GRID}.;
+  if (length(p.xy) > CELL + 3.) return vec3(.0);
+  uvec2 m0 = texelFetch(uBin, ivec2(clamp(g, 0., ${GRID - 1}.)), 0).rg;
+  float to = 1e9; vec3 no = vec3(0); int io = -1;
+  // brass first: it stops the light
+  for (int w = 0; w < 2; w++) { uint m = w == 0 ? m0.r : m0.g; for (int k = 0; k < 32 && m != 0u; k++) { uint low = m & (~m + 1u); m ^= low; int i = int(log2(float(low)) + .5) + w * 32;
+    vec4 a = texelFetch(uObj, ivec2(i, 0), 0); if (a.w < 3.5 || a.w > 5.5) continue; vec4 q = texelFetch(uObj, ivec2(i, 1), 0), c = texelFetch(uObj, ivec2(i, 2), 0), u = texelFetch(uObj, ivec2(i, 3), 0);
+    vec3 oc = p - a.xyz; float b = dot(oc, rd), dd = b*b - dot(oc, oc) + c.w*c.w; if (dd < 0.) continue; dd = sqrt(dd);
+    if (a.w > 4.5) { if (-b - dd < to) { to = -b - dd; no = normalize(oc + rd * to); io = i; } continue; }
+    vec3 O = rot(vec4(-q.xyz, q.w), oc), D = rot(vec4(-q.xyz, q.w), rd); float t = -b - dd, te = -b + dd;
+    for (int s = 0; s < 26; s++) { vec3 x = O + D*t; vec2 e = vec2(length(x.xy) - u.x, x.z); float l = length(e) - u.y; if (l < .006) { if (t < to) { to = t; no = rot(q, normalize(vec3(normalize(x.xy) * e.x, e.y))); io = i; } break; } t += l; if (t > te) break; } } }
+  vec3 T = vec3(1), add = vec3(0), dir = rd; float hot = io == uSel && io >= 0 ? 1. : 0.;
+  for (int w = 0; w < 2; w++) { uint m = w == 0 ? m0.r : m0.g; for (int k = 0; k < 32 && m != 0u; k++) { uint low = m & (~m + 1u); m ^= low; int i = int(log2(float(low)) + .5) + w * 32;
+    vec4 a = texelFetch(uObj, ivec2(i, 0), 0); if (a.w > 3.5 && a.w < 5.5) continue; vec4 c = texelFetch(uObj, ivec2(i, 2), 0);
+    vec3 oc = p - a.xyz; float b = dot(oc, rd); if (b*b - dot(oc, oc) + c.w*c.w < 0.) continue;
+    vec4 q = texelFetch(uObj, ivec2(i, 1), 0), u = texelFetch(uObj, ivec2(i, 3), 0); vec4 iq = vec4(-q.xyz, q.w); vec3 O = rot(iq, oc), D = rot(iq, rd), n0 = vec3(0), n1 = vec3(0); float t0 = -1e9, t1 = 1e9, sd = texelFetch(uObj, ivec2(i, 7), 0).x;
+    if (a.w < .5) { // cut chip: two faces, and a pair of bevels for each side
+      float s = sign(D.z), ta = (-s*u.x - O.z) / D.z, tc = (s*u.x - O.z) / D.z; t0 = ta; t1 = tc; n0 = vec3(0,0,-s); n1 = vec3(0,0,s); float cb = cos(u.z), sb = sin(u.z); int N = int(u.y);
+      for (int e = 0; e < N; e++) { vec4 pr = texelFetch(uObj, ivec2(i, 4 + e/2), 0); vec2 sa = (e & 1) == 0 ? pr.xy : pr.zw; vec2 dr = vec2(cos(sa.x), sin(sa.x)) * cb;
+        for (int f = -1; f < 2; f += 2) { vec3 n = vec3(dr, float(f) * sb); float dn = dot(n, D), h = sa.y * cb - dot(n, O), t = h / dn; if (dn < 0.) { if (t > t0) { t0 = t; n0 = n; } } else if (t < t1) { t1 = t; n1 = n; } } }
+      if (t0 >= t1) continue;
+      vec2 x0 = (O + D*t0).xy, x1 = (O + D*t1).xy; // hand-rolled sheet is never quite flat
+      if (abs(n0.z) > .99) n0 = normalize(n0 + vec3(ns(x0*.9 + sd) - .5, ns(x0*.9 + sd + 40.) - .5, 0) * .34); if (abs(n1.z) > .99) n1 = normalize(n1 + vec3(ns(x1*.9 + sd + 9.) - .5, ns(x1*.9 + sd + 70.) - .5, 0) * .34);
+    } else if (a.w < 1.5 || a.w > 5.5) { vec3 Oe = O / u.xyz, De = D / u.xyz; float A = dot(De, De), B = dot(Oe, De), dd = B*B - A * (dot(Oe, Oe) - 1.); if (dd < 0.) continue; dd = sqrt(dd); t0 = (-B - dd) / A; t1 = (-B + dd) / A; n0 = normalize((Oe + De*t0) / u.xyz); n1 = normalize((Oe + De*t1) / u.xyz); }
+    else { float R = u.x, H = u.y, A = dot(D.xy, D.xy), B = dot(O.xy, D.xy), dd = B*B - A * (dot(O.xy, O.xy) - R*R); if (dd < 0.) continue; dd = sqrt(dd); A = max(A, 1e-6); t0 = (-B - dd) / A; t1 = (-B + dd) / A; n0 = vec3((O + D*t0).xy / R, 0); n1 = vec3((O + D*t1).xy / R, 0);
+      float s = D.z < 0. ? -1. : 1., dz = abs(D.z) < 1e-5 ? 1e-5 * s : D.z, ta = (-s*H - O.z) / dz, tc = (s*H - O.z) / dz; if (ta > t0) { t0 = ta; n0 = vec3(0,0,-s); } if (tc < t1) { t1 = tc; n1 = vec3(0,0,s); } if (t0 >= t1) continue; }
+    if (t0 > to) continue; if (i == uSel) hot = 1.;
+    bool air = a.w > 5.5; float eta = air ? 1.47 : nl / 1.53, f0, f1; vec3 r = refr(D, n0, eta, f0), e = refr(r, -n1, 1. / eta, f1); if (f0 == 0.) { e = r; f1 = 1.; f0 = .9; } else if (f1 == 0.) f1 = .8;
+    float lng = t1 - t0; vec3 tr = exp(-c.rgb * lng) * f0 * f1;
+    if (a.w > 1.5 && a.w < 2.5) { // threads of white wound round the cane
+      vec3 x0 = O + D*t0, x1 = O + D*t1; float c0 = cos(atan(x0.y, x0.x) * u.w + x0.z * u.z), c1 = cos(atan(x1.y, x1.x) * u.w + x1.z * u.z), m1 = smoothstep(.5, .68, c1), m2 = smoothstep(.5, .68, c0); vec3 lit = env(p.xy + rd.xy * 6., rd);
+      tr *= (1. - .62 * m1) * (1. - .8 * m2); add += T * lit * vec3(.95,.93,.88) * (.5 * m2 + .22 * m1 * (1. - m2)); }
+    else if (a.w > 2.5 && a.w < 3.5) { float milk; vec3 pt = petals((O + D * (t0 + t1) * .5).xy, u.x, u.z, sd, c.rgb, milk); tr = pt * .74 * f0 * f1; }
+    if (uLight == 2 && !air) { float edge = pow(1. - abs(dot(D, n0)), 2.) + pow(1. - abs(dot(D, n1)), 2.); vec3 body = a.w > 2.5 ? tr : exp(-c.rgb * (1.1 + .4 * lng)); add += T * body * env(p.xy, normalize(vec3(rot(q, n0 + n1 * .5).xy + .001, -.12))) * (.16 + .75 * edge); }
+    T *= tr; dir += rot(q, e - D);
+  } }
+  dir = normalize(dir); vec3 col;
+  if (io >= 0) col = brass(no, rd, p.xy + rd.xy * to); else { vec2 b = p.xy + rd.xy * tb + dir.xy / max(-dir.z, .25) * 1.5; col = env(b, dir); float l = length(p.xy + rd.xy * tb); col *= smoothstep(CELL + .3, CELL - .5, l); }
+  col = col * T + add; if (uSel >= 0) col = hot > .5 ? col * 1.35 + .04 : vec3(dot(col, vec3(.3,.5,.2))) * .17; return col;
+}
+vec3 look(vec2 uv){
+  vec3 p = vec3(uEye, LEN), d = normalize(vec3(uv * uZoom + (uAim - uEye) / LEN, -1.)), T = vec3(1); int n = 0;
+  if (uWhole > .5) { p += d * (-LEN / d.z); float l = length(p.xy); if (l > CELL) { float a = atan(p.y, p.x) - uRot, s = smoothstep(CELL + 2.6, CELL + 2.3, l), kn = .75 + .25 * sin(a * 90.); vec3 n = normalize(vec3(p.xy / l * sin((l - CELL - 1.3) * 1.1), .8)); return s * vec3(.5,.34,.14) * (.12 + .5 * pow(max(dot(n, normalize(vec3(.3,.6,.7))), 0.), 6.)) * (l > CELL + 1.2 ? kn : 1.); }
+    vec3 c = cell(p, d); float e = 1e9; for (int i = 0; i < 3; i++) e = min(e, dot(uWall[i].xy, p.xy) - uWall[i].w); return c * (e > 0. ? 1. : .42) + vec3(.9,.7,.4) * smoothstep(.16, .06, abs(e)) * .7; }
+  for (int b = 0; b < 40; b++) { float tz = -p.z / d.z, t = tz; int w = -1;
+    for (int i = 0; i < 3; i++) { float dn = dot(uWall[i].xyz, d); if (dn < 0.) { float s = (uWall[i].w - dot(uWall[i].xyz, p)) / dn; if (s < t) { t = max(s, 0.); w = i; } } }
+    p += d * t; if (w < 0) { float vis = n == 0 ? 1. : smoothstep(float(n) - 1., float(n) + .6, uMir); return vis > 0. ? cell(vec3(p.xy, 0.), d) * T * vis : vec3(0); }
+    float gap = 1e9; for (int i = 0; i < 3; i++) gap = min(gap, distance(p.xy, uV[i])); T *= mix(.45, 1., smoothstep(.0, .09, gap));
+    if (uGlass[w] < .5) return T * vec3(.010,.009,.011) * (.3 + 2. * exp(-p.z / 9.));
+    vec3 N = uWall[w].xyz; float c = abs(dot(d, N)); T *= mix(vec3(.962,.952,.925), vec3(1), pow(1. - c, 5.)); d = reflect(d, N); n++; }
+  return vec3(0);
+}
+void main(){
+  vec3 s = vec3(0); float j = h21(gl_FragCoord.xy) ; vec2 uv0 = (gl_FragCoord.xy - .5*uRes) / (.5*uRes.y);
+  for (int i = 0; i < uSpp; i++) { vec2 k = uSpp == 1 ? vec2(.5) : uSpp == 2 ? (i == 0 ? vec2(.25,.25) : vec2(.75,.75)) : uSpp <= 4 ? vec2(float(i) + .5, float((i * 2 + 1) % 5) + .5) * .25 : vec2(fract((float(i) + .5) * .7548777), fract((float(i) + .5) * .5698403));
+    vec3 c = look((gl_FragCoord.xy - .5 + k - .5*uRes + .5 - .5) / (.5*uRes.y)); s += c / (1. + .25 * max(c.r, max(c.g, c.b))); }
+  s /= float(uSpp); s = s / (1. - .25 * min(max(s.r, max(s.g, s.b)), 3.)); float r = length(uv0); s *= 1. - .30 * smoothstep(.55, 1.9, r);
+  s *= uExpo; float L = dot(s, vec3(.25,.6,.15)); s = max(mix(vec3(L), s, 1.08), 0.); s = 1. - exp(-s * (1. + .35 * s)); s = mix(s * 12.92, 1.055 * pow(s + 1e-6, vec3(1. / 2.4)) - .055, step(.0031308, s)); o = vec4(s + (j - .5) / 255., 1);
+}`;
+function program(vs, fs) { const p = gl.createProgram(); for (const [t, s] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]]) { const x = gl.createShader(t); gl.shaderSource(x, s); gl.compileShader(x); if (!gl.getShaderParameter(x, gl.COMPILE_STATUS)) { const e = gl.getShaderInfoLog(x); console.error(e); fail('Shader: ' + e); return null; } gl.attachShader(p, x); }
+  gl.linkProgram(p); if (!gl.getProgramParameter(p, gl.LINK_STATUS)) { fail('Link: ' + gl.getProgramInfoLog(p)); return null; } return p; }
+const prog = program(VS, FS); if (!prog) return; const U = {}; for (let i = 0, n = gl.getProgramParameter(prog, gl.ACTIVE_UNIFORMS); i < n; i++) { const a = gl.getActiveUniform(prog, i), k = a.name.replace('[0]', ''); U[k] = gl.getUniformLocation(prog, a.name); }
+gl.useProgram(prog); gl.bindVertexArray(gl.createVertexArray());
+const tex = u => { const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0 + u); gl.bindTexture(gl.TEXTURE_2D, t); for (const k of ['MIN_FILTER', 'MAG_FILTER']) gl.texParameteri(gl.TEXTURE_2D, gl['TEXTURE_' + k], gl.NEAREST); return t; };
+const ROWS = 8, obj = new Float32Array(MAXN * ROWS * 4), bin = new Uint32Array(GRID * GRID * 2);
+tex(0); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RGBA32F, MAXN, ROWS); tex(1); gl.texStorage2D(gl.TEXTURE_2D, 1, gl.RG32UI, GRID, GRID); gl.uniform1i(U.uObj, 0); gl.uniform1i(U.uBin, 1);
+function upload() { // the pieces, and for each small square of the cell's face which of them a ray entering there could meet
+  obj.fill(0); bin.fill(0); const put = (i, r, a, b, c, d) => { const k = (r * MAXN + i) * 4; obj[k] = a; obj[k+1] = b; obj[k+2] = c; obj[k+3] = d; }, lean = dry ? .75 : .45, cw = 2 * SPAN / GRID;
+  bodies.forEach((b, i) => { put(i, 0, ...b.p, b.type); put(i, 1, ...b.q); put(i, 2, ...b.sig, b.br); put(i, 3, ...b.par); for (let k = 0; k < 3; k++) { const s = b.sides[2*k] || [0, 0], t = b.sides[2*k+1] || [0, 0]; put(i, 4 + k, s[0], s[1], t[0], t[1]); } put(i, 7, b.sd, 0, 0, 0);
+    const R = b.br + lean * (-b.p[2] + b.br) + .02, lo = k => clamp(floor((b.p[k] - R + SPAN) / cw), 0, GRID - 1), hi = k => clamp(floor((b.p[k] + R + SPAN) / cw), 0, GRID - 1);
+    for (let y = lo(1); y <= hi(1); y++) for (let x = lo(0); x <= hi(0); x++) { const dx = max(0, abs(-SPAN + (x + .5) * cw - b.p[0]) - cw / 2), dy = max(0, abs(-SPAN + (y + .5) * cw - b.p[1]) - cw / 2); if (dx*dx + dy*dy < R*R) bin[(y * GRID + x) * 2 + (i >> 5)] |= 1 << (i & 31); } });
+  gl.activeTexture(gl.TEXTURE0); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, MAXN, ROWS, gl.RGBA, gl.FLOAT, obj); gl.activeTexture(gl.TEXTURE1); gl.texSubImage2D(gl.TEXTURE_2D, 0, 0, 0, GRID, GRID, gl.RG_INTEGER, gl.UNSIGNED_INT, bin);
+}
+
+// ---------------- the hand ----------------
+const LIGHTS = ['held up to a snow sky', 'held up to a lamp', 'lit from the side, on black'];
+let tube = 0, whole = false, mir = 0, mirGoal = 14, zoom = .30, zoomT = .30, lamp = 0, expo = 1, text = true, held = false, sound = false, note = '', noteT = 0;
+let eye = [0, 0], look = [0, 0], drag = null, keys = 0, clock = 0, handT = -9, T = 0; eye = eyeOf(TUBES[0]);
+const say = (s, t) => { note = s; noteT = t || 4; }, aim = () => whole ? [0, 0] : TUBES[tube].v[0];
+function setTube(i) { tube = i; zoomT = TUBES[i].z; sel = -1; mir = 0; whole = false; mirGoal = 14; say(TUBES[i].name); }
+// Left alone it is turned as a person turns one: a little, then a look.
+const PERIOD = 9, auto = t => { const u = (t % PERIOD) / 4.2; return u < 1 ? 50 * RAD / 4.2 * 2 * sin(PI * u) ** 2 : 0; };
+function uvOf(e) { const r = cv.getBoundingClientRect(); return [(e.clientX - r.left - r.width / 2) / (r.height / 2), -(e.clientY - r.top - r.height / 2) / (r.height / 2)]; }
+function trace(uv) { const A = aim(), E = whole ? [0, 0] : eye, d = [uv[0] * zoom + (A[0] - E[0]) / LEN, uv[1] * zoom + (A[1] - E[1]) / LEN, -1], l = hypot(...d), p = [E[0], E[1], LEN], Wl = walls(TUBES[tube]); for (let i = 0; i < 3; i++) d[i] /= l; let n = 0;
+  for (let b = 0; b < 40; b++) { let t = -p[2] / d[2], w = -1; if (!whole) Wl.forEach((W, i) => { const dn = W[0]*d[0]+W[1]*d[1]+W[2]*d[2]; if (dn < 0) { const s = (W[3] - W[0]*p[0]-W[1]*p[1]-W[2]*p[2]) / dn; if (s < t) { t = max(0, s); w = i; } } });
+    for (let i = 0; i < 3; i++) p[i] += d[i] * t; if (w < 0) return { p, d, n }; if (!TUBES[tube].glass[w]) return null; const W = Wl[w], dn = 2 * (W[0]*d[0]+W[1]*d[1]+W[2]*d[2]); for (let i = 0; i < 3; i++) d[i] -= dn * W[i]; n++; } return null; }
+function pickAt(uv) { const h = trace(uv); if (!h) { sel = -1; say('only the dark side of the tube'); return; } const n = dry ? 1 : 1.47, d = [h.d[0] / n, h.d[1] / n, 0]; d[2] = -sqrt(1 - d[0]*d[0] - d[1]*d[1]); let best = -1, bt = 1e9;
+  bodies.forEach((b, i) => { place(b);
+    if (b.type === CHIP || b.type === SLICE) { const c = [-b.q[0], -b.q[1], -b.q[2], b.q[3]], O = rot(c, h.p[0]-b.p[0], h.p[1]-b.p[1], h.p[2]-b.p[2], []), D = rot(c, ...d, []), t = -O[2] / D[2], x = O[0] + D[0]*t, y = O[1] + D[1]*t; // through its middle plane, inside its outline
+      if (t > 0 && t < bt && (b.type === SLICE ? hypot(x, y) < b.par[0] : b.sides.every(s => x * cos(s[0]) + y * sin(s[0]) < s[1]))) { bt = t; best = i; } return; }
+    b.balls.forEach((s, m) => { const o = [0, 1, 2].map(k => h.p[k] - b.p[k] - b.at[m*3+k]), B = o[0]*d[0]+o[1]*d[1]+o[2]*d[2], q = B*B - (o[0]*o[0]+o[1]*o[1]+o[2]*o[2]) + (s[3] * 1.15) ** 2; if (q > 0 && -B - sqrt(q) < bt) { bt = -B - sqrt(q); best = i; } }); });
+  if (best < 0 || best === sel) { sel = -1; if (best < 0) say('nothing there but light'); return; } sel = best; say((/^[aeiou]/.test(bodies[best].name) ? 'an ' : 'a ') + bodies[best].name + ', ' + (h.n ? 'seen there by way of ' + h.n + (h.n === 1 ? ' mirror' : ' mirrors') : 'the piece itself, no mirror between'), 1e9); }
+cv.addEventListener('pointerdown', e => { cv.setPointerCapture(e.pointerId); const u = uvOf(e); drag = { u, a:atan2(u[1], u[0]), far:0, w:0, t:performance.now(), x:e.clientX, y:e.clientY }; cv.style.cursor = 'grabbing'; if (sound) wake(); });
+cv.addEventListener('pointermove', e => { const u = uvOf(e); if (!drag) { look = u; return; } drag.far = max(drag.far, hypot(e.clientX - drag.x, e.clientY - drag.y)); const a = atan2(u[1], u[0]); let da = a - drag.a; da -= TAU * round(da / TAU); drag.a = a; if (drag.far > 5) drag.w += clamp(da, -.5, .5); });
+const drop = e => { if (!drag) return; if (e.type === 'pointerup' && drag.far <= 5) pickAt(drag.u); else handT = T; drag = null; cv.style.cursor = 'grab'; };
+cv.addEventListener('pointerup', drop); cv.addEventListener('pointercancel', drop);
+cv.addEventListener('wheel', e => { e.preventDefault(); zoomT = clamp(zoomT * exp(clamp(e.deltaY, -120, 120) * .0011), .05, .62); }, { passive:false });
+addEventListener('keyup', e => { if (e.key.startsWith('Arrow')) { keys = 0; handT = T; } }); addEventListener('blur', () => keys = 0);
+addEventListener('keydown', e => { if (e.ctrlKey || e.metaKey || e.altKey) return; const k = e.key.toLowerCase();
+  if (k >= '1' && k <= '5') setTube(+k - 1);
+  else if (k === 'm') { if (whole) { whole = false; mir = 0; mirGoal = 14; zoomT = TUBES[tube].z; say('the mirrors back'); } else if (mirGoal > 0) { mirGoal = 0; say('no reflections: this is all there is'); } else { whole = true; zoomT = .17; say('the whole cell, and the part the mirrors stand over'); } }
+  else if (k === 'n') { fill((Math.random() * 1e9) | 0); say('another handful: ' + TRAYS[tray].name); }
+  else if (k === 'd') drain(!dry); else if (k === 'l') { lamp = (lamp + 1) % 3; say(LIGHTS[lamp]); }
+  else if (k === 'arrowleft') keys = 1; else if (k === 'arrowright') keys = -1;
+  else if (k === 's') { sound = !sound; if (sound) wake(); say(sound ? dry ? 'sound on' : 'sound on; the oil is quiet, drain it to hear the glass' : 'sound off'); }
+  else if (k === 'e') expo = expo > 1.7 ? .6 : expo * 1.25; else if (k === 'h') { text = !text; $('hud').style.display = $('hint').style.display = text ? '' : 'none'; }
+  else if (k === ' ') held = !held; else return; e.preventDefault(); });
+function drain(d) { dry = d; if (dry) bodies = bodies.filter(b => b.type !== BUBBLE); else for (const r of [1.5, .8, .55]) bodies.push(bubble(r)); if (sel >= bodies.length) sel = -1; say(dry ? 'drained: in air every edge bends the light, and they fall' : 'filled with oil: the edges go, and they drift'); }
+
+// ---------------- the sound of glass, when there is no oil to hush it ----------------
+let ac = null, out = null, lastKnock = 0;
+function wake() { if (!ac) { const A = window.AudioContext || window.webkitAudioContext; if (!A) return; ac = new A(); out = ac.createGain(); out.gain.value = .5; const c = ac.createDynamicsCompressor(); out.connect(c); c.connect(ac.destination); } ac.resume(); }
+function ring1(v, size, metal, x) { const t = ac.currentTime, f = (metal ? 5200 : 3900) * 2.4 / clamp(size, .8, 5) * (.9 + .2 * Math.random()) + 900, g = clamp((v - 40) / 500, .01, .5) * .22, pan = ac.createStereoPanner(); pan.pan.value = clamp(x / 24, -.7, .7); pan.connect(out);
+  [[1, 1, 1], [2.32, .5, .6], [4.25, .25, .35]].forEach(([m, a, l]) => { if (f * m > 17000) return; const o = ac.createOscillator(), e = ac.createGain(), d = (metal ? .11 : .045) * l; o.frequency.value = f * m; e.gain.setValueAtTime(g * a, t); e.gain.exponentialRampToValueAtTime(1e-5, t + d * 3); o.connect(e); e.connect(pan); o.start(t); o.stop(t + d * 3 + .01); }); }
+
+// ---------------- running ----------------
+let W = 0, H = 0, scale = +(param.get('q') || 1), spp = +(param.get('spp') || 2), fixed = param.has('spp') || param.has('q'), ms = 16, since = 0;
+function resize() { const r = min(window.devicePixelRatio || 1, 2), w = max(2, round(innerWidth * r * scale)), h = max(2, round(innerHeight * r * scale)); if (w !== W || h !== H) { W = cv.width = w; H = cv.height = h; } }
+function advance(dt) {
+  T += dt; noteT -= dt; const k = 1 - exp(-dt * 5); zoom = zoom * Math.pow(zoomT / zoom, k); mir += clamp(mirGoal - mir, -dt * 7, dt * 2.6);
+  const B = eyeOf(TUBES[tube]), s = TUBES[tube].glass[1] ? 2.2 : .7; for (let i = 0; i < 2; i++) eye[i] += (B[i] + (drag ? 0 : clamp(look[i], -1, 1) * s) - eye[i]) * (1 - exp(-dt * 3));
+  let want; if (drag) { want = clamp(drag.w / max(dt, .004), -7, 7); drag.w = 0; omega += (want - omega) * (1 - exp(-dt * 18)); } else { if (keys) { want = keys * 1.5; handT = T; } else if (held || T - handT < 4) want = 0; else { clock += dt; want = auto(clock); } omega += (want - omega) * (1 - exp(-dt * 9)); }
+  turned += abs(omega) * dt; spun += omega * dt; const n = max(1, Math.ceil(dt * (dry ? 480 : 200))); for (let i = 0; i < n; i++) step(dt / n);
+  if (ac && sound) for (const q of knocks) if (ac.currentTime - lastKnock > .012) { lastKnock = ac.currentTime; ring1(...q); } knocks = [];
+}
+let spun = 0;
+function draw() { upload(); const TB = TUBES[tube], A = aim(); gl.viewport(0, 0, W, H); gl.uniform2f(U.uRes, W, H); gl.uniform2f(U.uEye, whole ? 0 : eye[0], whole ? 0 : eye[1]); gl.uniform2f(U.uAim, A[0], A[1]); gl.uniform1f(U.uZoom, W < H ? zoom * min(1.5, sqrt(H / W)) : zoom); gl.uniform1f(U.uMir, mir); gl.uniform1f(U.uWhole, whole ? 1 : 0); gl.uniform1f(U.uExpo, expo * 1.22); gl.uniform1f(U.uDry, dry ? 1 : 0); gl.uniform1f(U.uRot, spun);
+  gl.uniform1i(U.uSpp, spp); gl.uniform1i(U.uSel, sel); gl.uniform1i(U.uLight, lamp); gl.uniform4fv(U.uWall, walls(TB).flat()); gl.uniform3fv(U.uGlass, TB.glass); gl.uniform2fv(U.uV, TB.v.flat()); gl.drawArrays(gl.TRIANGLES, 0, 3); }
+function hud() { if (!text) return; const n = bodies.length; $('l1').textContent = (whole || !mirGoal ? 'mirrors out' : TUBES[tube].name) + ', ' + LIGHTS[lamp]; $('l2').textContent = n + ' pieces ' + (dry ? 'in air' : 'in oil') + ', ' + TRAYS[tray].name + '; ' + (held ? 'held' : 'turned ' + (turned / TAU).toFixed(2) + ' times'); $('l3').textContent = noteT > 0 ? note : 'this one will not come again'; }
+let last = performance.now();
+function frame(now) { requestAnimationFrame(frame); if (api.manual) return; const raw = (now - last) / 1000; last = now; resize(); advance(clamp(raw, .001, .04)); draw(); hud();
+  if (!fixed && raw < .5) { ms += (raw * 1000 - ms) * .06; if (++since > 50) { if (ms > 27) { if (spp > 2) spp = 2; else if (scale > .45) scale *= .84; else spp = 1; since = 0; } else if (ms < 17.5 && spp === 2 && scale === 1 && !tried) { spp = 4; tried = true; since = 0; } } } }
+let tried = false;
+const api = window.SCOPE = { manual:param.has('manual'), pickAt, setTube, fill, drain, trace, get bodies() { return bodies; }, get state() { return { sel, note, tube, mir, turned, spp, scale, T }; },
+  set(o) { if ('mir' in o) { mir = mirGoal = o.mir; } if ('whole' in o) { whole = o.whole; zoom = zoomT = whole ? .17 : TUBES[tube].z; } if ('lamp' in o) lamp = o.lamp; if ('zoom' in o) zoom = zoomT = o.zoom; if ('spp' in o) spp = o.spp; if ('sel' in o) sel = o.sel; if ('omega' in o) omega = o.omega; },
+  run(t) { for (let i = 0; i < t * 60; i++) advance(1 / 60); }, shot() { resize(); draw(); hud(); gl.finish(); return gl.getError(); } };
+fill(+(param.get('seed') || 20270102)); note = 'the mirrors, one reflection at a time'; noteT = 6; requestAnimationFrame(frame);
+})();
+</script>
+</body>
+</html>
