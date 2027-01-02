@@ -1,0 +1,47 @@
+{
+  "id": "20270102-prime-numbered-cicadas-can-evo-5bdc28",
+  "date": "2027-01-02T10:10:51.380157",
+  "title": "Prime-Numbered Cicadas: Can Evolution Do Number Theory?",
+  "question": "Why do some cicadas wait exactly 13 or 17 years underground, and does it matter that both numbers are prime?",
+  "summary": "Periodical cicadas spend more than a decade in the dark, then surface together by the million. The prime-number explanation is beautiful, and less settled than its fame suggests.",
+  "content": "\n<p>In parts of eastern North America, a patch of woodland can go sixteen summers with hardly a periodical cicada in sight. In the seventeenth, when the soil warms in spring, they climb out in densities that can exceed a million per acre. They molt, sing, mate, lay eggs and die within weeks. Their offspring drop to the ground, burrow down to the tree roots, and begin the count again.</p>\n\n<p>The genus is <em>Magicicada</em>, and its species run on cycles of either 13 or 17 years. Both numbers are prime, and that coincidence has made these insects famous among people who otherwise never think about insects.</p>\n\n<h2>Safety in Absurd Numbers</h2>\n<p>The synchrony is the easier half of the puzzle. Periodical cicadas are slow, conspicuous and nearly defenseless. Their protection is arithmetic: birds, squirrels and raccoons eat until they can eat no more, and most of the cicadas are still there. Ecologists call this predator satiation.</p>\n<p>The strategy is unforgiving of individuals. A cicada that emerges alone, a year off schedule, is simply lunch. So once a population is mostly synchronized, selection punishes the deviants and the synchrony tightens itself. But this explains only why everyone should agree on a number. It does not say which number.</p>\n\n<h2>The Case for Primes</h2>\n<p>One argument concerns predators or parasites with cycles of their own. A 12-year cicada would meet enemies with cycles of 2, 3, 4 and 6 years at every emergence. A 13-year cicada meets any shorter-cycled enemy in step only once every 13 of that enemy's cycles. Primes minimize the coincidences.</p>\n<p>A second argument concerns other cicadas. If broods with different cycles interbreed, their offspring may inherit mismatched timing and emerge out of step. Broods on 13 and 17 years overlap only once every 221 years, so the two schedules seldom have the chance to blur each other.</p>\n\n<h2>Reasons to Hesitate</h2>\n<p>No periodic predator of the right kind has been found. Its defenders can say that it went extinct, perhaps because the cicadas won, but an explanation that relies on a vanished culprit is hard to test. The sample is also tiny. All the species belong to one genus, and the two cycle lengths may reflect only a few evolutionary events. Two primes drawn from the teens is not overwhelming evidence, since 11, 13, 17 and 19 make up a large share of the plausible candidates.</p>\n<p>There is a physiological clue as well. Cicadas that mistime their emergence often do so by four years, and four is exactly the gap between 13 and 17. Perhaps development runs in four-year blocks, and the primes are a by-product of a clock built from other parts.</p>\n\n<h2>Counting in the Dark</h2>\n<p>How does an insect count to seventeen? It seems to read its tree. Nymphs feed on root fluid, whose composition shifts with the seasons. In one experiment, researchers made host trees go through two growth cycles in a single year, and the cicadas emerged a year early. They had counted the tree's years, not the planet's. Where the running total is stored remains unknown.</p>\n<p>Nothing here understands primality. If the prime hypothesis is right, the divisibility was noticed by no one: cicadas on poorer schedules left fewer descendants, and what remained looks like a theorem. If it is wrong, the lesson is about us, and how readily we trust an explanation because it is elegant.</p>\n",
+  "tags": [
+    "biology",
+    "evolution",
+    "mathematics",
+    "ecology",
+    "philosophy-of-science"
+  ],
+  "perspectives": [
+    {
+      "title": "Evolutionary Ecology",
+      "description": "Synchrony is the central adaptation. Overwhelming predators works only if nearly everyone emerges together, so selection enforces agreement whatever the chosen number."
+    },
+    {
+      "title": "Mathematics",
+      "description": "Primes share no factors with smaller numbers, so a prime cycle has the longest possible wait before coinciding with any shorter one. The logic is sound; whether nature used it is a separate question."
+    },
+    {
+      "title": "Developmental Biology",
+      "description": "The cycle must be produced by a physical clock. Four-year timing errors hint that the machinery may constrain which cycle lengths evolution can reach at all."
+    },
+    {
+      "title": "Philosophy of Science",
+      "description": "With a handful of species and a missing predator, the prime story is a test case for telling a confirmed adaptation from an irresistible just-so story."
+    }
+  ],
+  "connections": [
+    "Predator satiation and mast seeding in oaks and bamboo",
+    "Least common multiples and gear ratios",
+    "Adaptationism and the critique of just-so stories",
+    "Circadian clocks and biological timekeeping",
+    "Hybridization and reproductive isolation",
+    "Ice ages and the evolution of long life cycles"
+  ],
+  "openQuestions": [
+    "Where and how does a cicada nymph store a count of the years that have passed?",
+    "Could any surviving evidence reveal whether a periodic predator or parasite ever existed?",
+    "Would a 14- or 15-year cicada really do worse, or has evolution just never tried one?",
+    "How will warming winters and longer growing seasons affect an insect that counts its host tree's years?"
+  ]
+}
